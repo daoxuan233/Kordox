@@ -1,0 +1,993 @@
+/* ============================================================================
+   Arrangement Studio · NodesModal 算力池与模型映射（FE-07）
+   - 视觉基线：docs/V1.0/prototype.html「统一 AgentRunner 算力池与模型映射」模态（.modal-box / .modal-tabs /
+     .clean-table / .warn-callout）。模态骨架、表格、状态胶囊与 .node-name / .node-id 沿用 feedback.css 与 layout.css，
+     本文件只做 FE-07 增量：双页签、U-01 锁状态条与只读开关、探测工具条、live 二次确认、执行器 / 节点表增量、
+     mac-bridge 传输行、校验问题与 verified 矩阵、指令预览（args 占位符高亮）。
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01：scripts/fe-lint-tokens.mjs）。
+     半透明叠色一律 color-mix(in srgb, var(--token) N%, transparent)。
+   - 宽度：模态最宽 1080px（1100px 视口下约 1060px）；宽表格在 .table-wrap 内横向滚动，页面本身不横向溢出。
+   ============================================================================ */
+
+/* ── 模态尺寸：固定高度，页签切换不跳动；内容区自身滚动 ───────────────── */
+.modal-box.nodes-modal {
+  max-width: 1080px;
+  height: min(88vh, 920px);
+  max-height: none;
+  overflow: hidden;
+  gap: 12px;
+}
+.nodes-modal .modal-head code {
+  font-size: 11px;
+}
+
+/* ── 双页签（prototype .modal-tabs · 精密滑轨分段器） ─────────────────── */
+.np-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.np-tab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 14px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    box-shadow 0.14s;
+}
+.np-tab:hover {
+  color: var(--text-primary);
+}
+.np-tab[aria-selected="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.np-tab:focus-visible {
+  outline-offset: 0;
+}
+.np-tab-sub {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+/* ── 页签内容区 ─────────────────────────────────────────────────────── */
+.np-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 留出焦点环空间（滚动容器会裁切溢出的 outline） */
+  margin: 0 -6px;
+  padding: 2px 6px 6px;
+}
+.np-panel[hidden] {
+  display: none;
+}
+.np-pool,
+.np-aliases {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.np-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.np-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.np-section-head h3 {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.np-section-head h3 > .ico {
+  align-self: center;
+  color: var(--text-secondary);
+}
+.np-section-sub {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.np-count {
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.np-note {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.np-note-err {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-err);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.np-empty {
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.np-muted,
+.np-unrec {
+  color: var(--text-muted);
+}
+.np-status {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ── U-01 锁状态条 + 只读开关 ───────────────────────────────────────── */
+.np-lock {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--signal-border);
+  border-left: 3px solid var(--signal);
+  background: var(--signal-soft);
+}
+.np-lock.is-breach {
+  border-color: color-mix(in srgb, var(--st-warn) 50%, transparent);
+  border-left-color: var(--st-warn);
+  background: var(--st-warn-soft);
+}
+/* V1.1：安全策略允许本机运行 Claude 等工具时的「已开放」状态 */
+.np-lock.is-open {
+  border-color: color-mix(in srgb, var(--st-ok) 45%, transparent);
+  border-left-color: var(--st-ok);
+  background: var(--st-ok-soft);
+}
+.np-lock.is-open .np-lock-ico {
+  border-color: color-mix(in srgb, var(--st-ok) 45%, transparent);
+  color: var(--st-ok);
+}
+.np-lock-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.np-setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.np-lock-ico {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--signal-border);
+  background: var(--bg-card);
+  color: var(--signal);
+}
+.np-lock-body {
+  min-width: 0;
+}
+.np-lock-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+.np-lock-row strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.np-lock-text {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.np-lock-note {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.np-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.np-switch {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 30px;
+  height: 17px;
+  margin: 0;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  cursor: not-allowed;
+}
+.np-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.14s;
+}
+.np-switch:checked {
+  border-color: var(--st-warn);
+  background: var(--st-warn-soft);
+}
+.np-switch:checked::after {
+  transform: translateX(13px);
+  background: var(--st-warn);
+}
+
+/* ── 探测工具条 ─────────────────────────────────────────────────────── */
+.np-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.np-tool-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.np-tool-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.np-tool-label .ico {
+  color: var(--st-warn);
+}
+.np-tool-note {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.np-toolbar [aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+.np-toolbar [aria-expanded="true"] {
+  border-color: var(--st-warn);
+  color: var(--text-primary);
+}
+.np-btn-remote {
+  border-style: dashed;
+}
+
+/* ── Live 探针二次确认 ──────────────────────────────────────────────── */
+.np-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--st-warn) 45%, transparent);
+  border-left: 3px solid var(--st-warn);
+  background: var(--st-warn-soft);
+  /* M2-FE-06 · L-β：backwards（终点帧 = 自身样式），入场结束即释放动画对象 */
+  animation: revealUp 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.np-confirm.scope-remote {
+  border-left-color: var(--st-err);
+}
+.np-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--st-warn);
+}
+.np-confirm-head h3 {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.np-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.np-confirm-warn {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.np-confirm-detail {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.np-confirm-scope,
+.np-confirm-excluded {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.np-confirm-excluded .ico {
+  color: var(--signal);
+}
+.np-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── 芯片（变量名只显示名称） ───────────────────────────────────────── */
+.np-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.np-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.np-chip.is-env {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+}
+.np-live-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* ── 表格增量（执行器 / 节点 / 探测结果 / 校验问题 / 矩阵） ──────────── */
+.np-table th,
+.np-table td {
+  vertical-align: top;
+}
+.np-table tbody th {
+  white-space: normal;
+}
+.np-exe {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.np-exe > .ico {
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+.np-row-locked .np-exe > .ico {
+  color: var(--signal);
+}
+.np-row-locked > * {
+  background: color-mix(in srgb, var(--signal) 5%, transparent);
+}
+.np-row-muted > * {
+  color: var(--text-muted);
+}
+.np-path {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.np-path.np-sub {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.np-kind {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.np-locked {
+  gap: 4px;
+}
+.np-detail {
+  display: block;
+  max-width: 260px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* FE-09 · FE-07/FE-08 FA-05 走查：执行器表「状态」列移到第 2 列，1100px 视口默认无需横向滚动即可见；
+   胶囊不折行，补充说明（锁定原因 / detail）在胶囊下方折行显示。 */
+.np-exec .np-state-cell {
+  min-width: 128px;
+  max-width: 240px;
+  white-space: normal;
+}
+.np-exec .np-state-cell > .pill-badge {
+  white-space: nowrap;
+}
+.np-detail-cell {
+  min-width: 180px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* ── mac-bridge 传输行 / 元数据（键值网格） ─────────────────────────── */
+.np-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 9px 16px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.np-kv {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.np-kv.wide {
+  grid-column: 1 / -1;
+}
+.np-kv dt {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+.np-kv dd {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.np-kv dd.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.np-hash {
+  word-break: break-all;
+}
+.np-sub-inline {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* ── 角色 × 别名 × effort 矩阵 ─────────────────────────────────────── */
+.np-role {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.np-role-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  font-size: 12px;
+}
+.np-role-head strong {
+  font-weight: 700;
+}
+.np-route {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.np-route code {
+  margin-left: 2px;
+  padding: 0.5px 6px;
+  border-radius: 4px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.np-role-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.np-alias-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.np-default {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+}
+.np-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+.np-model {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.np-vf {
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.np-vf.vf-live {
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+}
+.np-vf.vf-listed {
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+}
+.np-vf.vf-pending {
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+}
+.np-vf-meta {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.np-matrix tr.is-disabled > * {
+  opacity: 0.62;
+}
+
+/* ── 指令预览 ───────────────────────────────────────────────────────── */
+.np-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.np-preview-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.np-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 130px;
+}
+.np-field-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.np-field-hint {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+.np-field select {
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.np-field select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.np-preview-run {
+  margin-left: auto;
+}
+.np-preview-out {
+  min-width: 0;
+  transition: opacity 0.14s;
+}
+.np-preview-out[aria-busy="true"] {
+  opacity: 0.66;
+}
+.np-preview-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.np-preview-result .np-kv-grid {
+  box-shadow: none;
+  background: var(--bg-surface);
+}
+.np-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.np-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.np-code {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.np-sub-title {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.np-args {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.np-args li {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+}
+.np-arg-idx {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+.np-arg {
+  padding: 1px 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.np-arg.is-ph {
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-weight: 600;
+}
+.np-env-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 16px;
+}
+.np-env-col {
+  min-width: 0;
+}
+.np-warnings {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.np-warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-warn);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.np-warnings .ico {
+  margin-top: 2.5px;
+  color: var(--st-warn);
+}
+
+/* ── M2-FE-06 · mac-bridge 不可用：IMG-01 bridge-offline 插画（宽 ≤ 240px）+ 文字说明 ─────── */
+.np-bridge-offline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--st-warn) 45%, var(--border-default));
+  background: var(--bg-subtle);
+}
+.np-bridge-illus {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: 240px;
+  min-width: 0;
+}
+.np-bridge-offline-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.np-bridge-offline-text strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.np-bridge-offline-text p {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* ── M2-FE-06 ·「隔离引用」页（bridge_iso_gc / bridge_task_discard · N4） ─────────────────── */
+.np-iso {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.np-iso-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--signal);
+  background: var(--bg-surface);
+}
+.np-iso-intro strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.np-iso-table th,
+.np-iso-table td {
+  vertical-align: top;
+}
+.np-iso-check {
+  width: 1%;
+  white-space: nowrap;
+}
+.np-iso-check input {
+  margin-top: 2px;
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+.np-iso-check input:disabled {
+  cursor: not-allowed;
+}
+.np-iso-ref {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.np-iso-sha {
+  white-space: nowrap;
+}
+.np-iso-sha [data-sha-moved="true"] {
+  color: var(--st-err);
+  font-weight: 600;
+}
+.np-iso-action {
+  margin-top: 6px;
+}
+.np-iso-errors,
+.np-iso-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.np-iso-errors {
+  border-left: 3px solid var(--st-err);
+}
+.np-iso-errors ul,
+.np-iso-skipped {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.np-iso-errors li,
+.np-iso-skipped li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.np-iso-exec {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--st-err) 32%, var(--border-hairline));
+  background: var(--bg-surface);
+}
+.np-iso-ack {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-right: auto;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.np-iso-ack input {
+  margin-top: 2px;
+  accent-color: var(--signal);
+}
+.np-iso-confirm ul.np-chips {
+  list-style: none;
+}
+
+/* ── 窄视口（1100–1279px）：锁状态条开关换到第二行，工具条两组上下排列 ── */
+@media (max-width: 1279px) {
+  .np-lock {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .np-switch-wrap,
+  .np-lock-side {
+    grid-column: 2;
+  }
+  .np-lock-side {
+    flex-direction: row;
+    align-items: center;
+  }
+  .np-tool-note {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-confirm {
+    animation: none !important;
+  }
+  .np-switch::after {
+    transition: none;
+  }
+}

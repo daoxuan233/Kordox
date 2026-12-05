@@ -1,0 +1,1519 @@
+/* ============================================================================
+   Arrangement Studio · 编排拓扑画布完整版（M2-FE-05 · m2-plan §3.5）
+   - 由 src/components/canvas/TopologyCanvas.tsx 自行 import，随画布懒加载 chunk 一起加载（不进入入口 CSS，FA-13）。
+   - 视觉基线：docs/V1.0/prototype.html「视图 3：可视化编排画布」——工程蓝图细网格、SESSION DOMAIN / PLANNING PHASE
+     区域框、精密模块卡（编号抬头栏 + 参数舱 + 四向触点端口圆环）、贝塞尔连线、硬件拨码门禁胶囊、底部悬浮控制岛。
+   - 只引用 tokens.css 的变量；本文件零颜色字面量（FA-01）。半透明叠色一律 color-mix(in srgb, var(--token) N%, …)。
+     双主题只切换变量取值，本文件不区分主题（FA-02）。
+   - 静止优先（§4.6.2 L-β）：唯一的动画是 .edge-path.active-flow 的 stroke-dashoffset 流光，只在实时跟随且该边
+     有在跑步骤时由组件加上；空闲 / 回放静态帧不出现该类名；prefers-reduced-motion 下全部关闭。
+   - 宽度：画板按容器宽度等比缩放（设计坐标 990 × 676，JS 计算 scale 写入内联 transform）；画布容器 < 820px
+     或视口 < 1100px 时切换为纵向堆叠（内联的定位 / transform 由下方 !important 规则覆盖）。
+   - 空态（.topo-*）沿用 FE-08 的结构；这里自带完整规则，board.css 的旧 .topo-* 规则被 FE-06 删除后画布样式不受影响。
+   ============================================================================ */
+
+/* ── 舞台与工程蓝图细网格 ───────────────────────────────────────────────── */
+.stage-canvas {
+  position: relative;
+  min-width: 0;
+}
+.canvas-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 28px 40px;
+  background-color: var(--bg-base);
+  background-image:
+    linear-gradient(to right, var(--grid-line, var(--border-hairline)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line, var(--border-hairline)) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.canvas-stage.is-dag {
+  align-items: stretch;
+  padding: 18px 24px 96px;
+}
+
+/* ── 空态骨架（FE-08 结构） ─────────────────────────────────────────────── */
+.topo-wrap {
+  width: 100%;
+  max-width: 920px;
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.topo-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 14px;
+  padding: 14px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-float, var(--shadow-card));
+}
+.topo-header-text {
+  min-width: 0;
+}
+.topo-header-text h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.topo-header-text p {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.topo-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+/* IMG-01 插画挂载位：FE-06 接入 <Illustration scene="canvas-idle"> 之前不占空间 */
+.canvas-idle-scene {
+  display: flex;
+  justify-content: center;
+}
+.canvas-idle-scene:empty {
+  display: none;
+}
+
+.topo-graph {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  padding: 30px 18px 18px;
+  border-radius: 16px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--bg-subtle);
+}
+.topo-graph-title {
+  position: absolute;
+  top: -10px;
+  left: 18px;
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.topo-fork {
+  grid-column: 1 / -1;
+  position: relative;
+  display: block;
+  height: 36px;
+}
+.topo-fork::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 50%;
+  border-left: 1.5px solid var(--border-strong);
+}
+.topo-fork::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  bottom: 0;
+  left: calc((100% - 18px) / 4);
+  right: calc((100% - 18px) / 4);
+  border: 1.5px solid var(--border-strong);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+}
+.topo-node {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.topo-node.is-dispatcher {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(100%, 460px);
+  border-color: color-mix(in srgb, var(--r-ctrl, var(--signal)) 45%, var(--border-default));
+}
+.topo-port {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.8px solid var(--border-strong);
+  background: var(--bg-card);
+  transform: translateX(-50%);
+}
+.topo-port.top {
+  top: -5px;
+}
+.topo-port.bottom {
+  bottom: -5px;
+}
+.topo-node.is-dispatcher .topo-port.top,
+.topo-node:not(.is-dispatcher) .topo-port.bottom {
+  display: none;
+}
+.topo-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: 10px 10px 0 0;
+  background: var(--bg-surface);
+}
+.topo-mod-id,
+.node-mod-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.topo-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.topo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.topo-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px 12px;
+}
+.topo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.topo-head h3 {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.topo-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.topo-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.topo-bay {
+  display: grid;
+  grid-template-columns: 1.3fr 0.8fr 1fr;
+  gap: 1px;
+  margin-top: auto;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--border-hairline);
+}
+.topo-cell {
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--bg-inset);
+}
+.topo-cell dt {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.topo-cell dd {
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.topo-zones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.zone-tag {
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.topo-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: center;
+}
+.topo-note .ico {
+  flex-shrink: 0;
+  color: var(--signal);
+}
+
+/* ── 节点参数舱默认预览（无 run） ───────────────────────────────────────── */
+.bay-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+}
+.bay-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.bay-preview-head h3 {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+.bay-preview-mode {
+  color: var(--st-run);
+  font-size: 11px;
+  font-weight: 600;
+}
+.bay-preview-mode[data-route-mode="manual"] {
+  color: var(--signal);
+}
+.bay-preview-note {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.bay-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+/* ── 精密模块卡（画板与预览共用） ───────────────────────────────────────── */
+.dag-node {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s,
+    opacity 0.16s;
+}
+.dag-node.is-configurable {
+  cursor: pointer;
+}
+.dag-node.is-configurable:hover {
+  border-color: var(--border-strong);
+}
+.dag-node.selected {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 1px var(--signal), var(--shadow-float, var(--shadow-card));
+}
+/* 运行中的模块：静态信号描边（不做呼吸动画） */
+.dag-node.running {
+  border-color: var(--signal);
+  box-shadow:
+    0 0 0 3px var(--signal-soft),
+    var(--shadow-float, var(--shadow-card));
+}
+.dag-node.dimmed {
+  opacity: 0.56;
+}
+.dag-node.node-guard {
+  border-style: dashed;
+}
+.dag-node.node-controller {
+  border-color: color-mix(in srgb, var(--r-ctrl, var(--signal)) 45%, var(--border-default));
+}
+.dag-node.node-controller.running,
+.dag-node.node-controller.selected {
+  border-color: var(--signal);
+}
+
+.node-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px 5px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: 10px 10px 0 0;
+  background: var(--bg-surface);
+}
+.node-strip-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.node-strip .pill-badge {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dn-config {
+  color: var(--text-muted);
+}
+.dn-config:hover {
+  color: var(--text-primary);
+}
+.node-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px 10px;
+}
+.dn-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dn-title {
+  flex-shrink: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.dn-sub-node {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.dn-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dn-adjust {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--st-warn);
+  font-size: 11px;
+}
+.dn-adjust > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 三格刻度参数舱 */
+.param-bay {
+  display: grid;
+  grid-template-columns: 1.3fr 0.8fr 1fr;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--border-hairline);
+}
+.pb-cell {
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--bg-inset);
+}
+.pb-cell dt {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pb-cell dd {
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.pb-cell dd.is-auto {
+  color: var(--st-run);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+.pb-cell dd.is-pin {
+  color: var(--signal);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+.pb-cell dd.is-default {
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+.pb-cell dd.unrecorded {
+  color: var(--text-muted);
+}
+
+/* 物理端口圆环：只用描边变量；被连线占用的端口实描边，活跃边的端口用信号色。
+   画布 chunk 在启动时即被预取（MainStage），本文件的规则会全局生效：通用类名一律限定在画布 / 节点抽屉作用域内。 */
+.dag-node .port {
+  position: absolute;
+  z-index: 4;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.8px solid var(--border-strong);
+  background: var(--bg-card);
+  pointer-events: none;
+}
+.dag-node .port.top {
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.dag-node .port.bottom {
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.dag-node .port.left {
+  top: 50%;
+  left: -5px;
+  transform: translateY(-50%);
+}
+.dag-node .port.right {
+  top: 50%;
+  right: -5px;
+  transform: translateY(-50%);
+}
+.dag-node .port:not(.is-linked) {
+  border-color: var(--border-default);
+  opacity: 0.55;
+}
+.dag-node .port.is-live {
+  border-color: var(--signal);
+}
+
+/* 角色识别色点（中控沿用 layout.css 的 .dot.ctrl；只作用于画布与节点抽屉） */
+.stage-canvas .dot.claude,
+.node-drawer .dot.claude {
+  background: var(--r-claude, var(--signal));
+}
+.stage-canvas .dot.gemini,
+.node-drawer .dot.gemini {
+  background: var(--r-gemini, var(--signal));
+}
+.stage-canvas .dot.codex,
+.node-drawer .dot.codex {
+  background: var(--r-codex, var(--signal));
+}
+
+/* ── DAG 画板 ───────────────────────────────────────────────────────────── */
+.canvas-wrap {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.canvas-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.canvas-header-text {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+.canvas-header h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.canvas-header p {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.canvas-header .topo-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.canvas-triage {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.canvas-header .canvas-note {
+  color: var(--st-warn);
+}
+.canvas-header .canvas-note.is-err {
+  color: var(--st-err);
+}
+
+.dag-shell {
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: dag;
+}
+.dag-viewport {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  cursor: grab;
+  touch-action: none;
+}
+.dag-viewport:active {
+  cursor: grabbing;
+}
+.dag-board {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 990px;
+  height: 676px;
+  transform-origin: 0 0;
+}
+.dag-board .dag-node {
+  position: absolute;
+  z-index: 3;
+}
+
+/* 语义域：建筑蓝图式区域框 */
+.dag-zone {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+}
+.dag-zone.zone-session {
+  border-radius: 16px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--bg-subtle);
+}
+.dag-zone.zone-planning {
+  border-radius: 13px;
+  border: 1px solid var(--border-default);
+  background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+}
+.dag-zone-tag {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 贝塞尔连线（SVG 只用 class，颜色来自变量） */
+.dag-edges {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.dag-arrow path {
+  fill: var(--text-muted);
+}
+.edge-path {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  transition:
+    stroke 0.2s,
+    opacity 0.2s;
+}
+.edge-path.dashed {
+  stroke-dasharray: 5 5;
+}
+.edge-path.is-done {
+  stroke: color-mix(in srgb, var(--st-ok) 55%, var(--border-strong));
+}
+/* 活跃（在跑）边：静态高亮；回放帧只用这一层 */
+.edge-path.is-active {
+  stroke: var(--signal);
+  stroke-width: 2.4;
+}
+/* 门禁短路：弱化虚线 */
+.edge-path.muted {
+  opacity: 0.32;
+  stroke-dasharray: 3 5;
+}
+/* R1 关闭（D4 铁律）：Gemini 独立提案仍沿此边交给 Claude，弱化但保留识别色 */
+.edge-path.muted.proposal-only {
+  opacity: 0.78;
+  stroke: var(--r-gemini, var(--signal));
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+/* 流光：唯一的动画，只在实时跟随且该边有在跑步骤时出现 */
+.edge-path.active-flow {
+  stroke: var(--signal);
+  stroke-width: 2.4;
+  stroke-dasharray: 7 5;
+  animation: canvas-flow-dash 0.75s linear infinite;
+}
+@keyframes canvas-flow-dash {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+/* 硬件拨码门禁胶囊（R1 / R2 在连线中点；role=switch） */
+.gate-pill {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  transform: translate(-50%, -50%);
+  transition:
+    border-color 0.14s,
+    color 0.14s;
+}
+.gate-pill:hover {
+  border-color: var(--signal);
+}
+.gate-pill.on {
+  border-color: var(--r-gemini, var(--signal));
+  color: var(--r-gemini, var(--signal));
+}
+.gate-pill.d4-keep {
+  border-style: dashed;
+  border-color: var(--r-gemini, var(--signal));
+  color: var(--r-gemini, var(--signal));
+}
+.gate-pill.off {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.gate-next {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-size: 10px;
+  font-weight: 600;
+}
+/* GUARD 内的 R3 开关 */
+.gate-r3 {
+  width: 100%;
+  justify-content: center;
+  margin-top: auto;
+  font-size: 11.5px;
+}
+.gate-r3.is-on {
+  border-color: color-mix(in srgb, var(--r-claude, var(--signal)) 55%, var(--border-default));
+  color: var(--text-primary);
+}
+.gate-r3.is-off {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+/* ── V1.1 M0 · 蓝图常态底部：快速开始 + 返回 / 设备与模型 ───────────────── */
+.canvas-blueprint-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.canvas-blueprint-foot .canvas-idle-scene {
+  flex: 0 0 auto;
+  max-width: 160px;
+}
+.canvas-blueprint-foot .canvas-idle-illus {
+  width: 100%;
+  height: auto;
+}
+.canvas-quickstart {
+  flex: 1 1 280px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.canvas-blueprint-foot .topo-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* ── 底部悬浮控制岛 ─────────────────────────────────────────────────────── */
+.canvas-float-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-float, var(--shadow-card));
+  transform: translateX(-50%);
+}
+.canvas-float-dock .dock-btn {
+  border-color: var(--border-hairline);
+  background: var(--bg-surface);
+  font-size: 11.5px;
+  transition:
+    color 0.14s,
+    border-color 0.14s,
+    background-color 0.14s;
+}
+.canvas-float-dock .dock-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.canvas-float-dock .dock-btn[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+.canvas-float-dock .dock-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.canvas-float-dock .dock-seg .dock-btn {
+  border-color: transparent;
+  background: transparent;
+}
+.canvas-float-dock .dock-replay-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.canvas-float-dock .dock-replay {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.canvas-float-dock .dock-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-default);
+}
+.canvas-float-dock .dock-zoom {
+  min-width: 38px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+/* ── 节点配置抽屉（DrawerSlot 内的 'node' 面板） ───────────────────────── */
+.node-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.nd-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.nd-head h3 > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nd-sub {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.nd-summary {
+  display: grid;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  font-size: 11.5px;
+}
+.nd-summary > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+}
+.nd-summary dt {
+  color: var(--text-muted);
+}
+.nd-summary dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+.nd-lock {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.nd-lock .ico {
+  margin-top: 2px;
+  color: var(--signal);
+}
+.nd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.nd-label {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.node-drawer .choice-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.node-drawer .choice-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 0.13s,
+    border-color 0.13s,
+    background-color 0.13s;
+}
+.node-drawer .choice-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.node-drawer .choice-btn.active {
+  border-color: transparent;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+.node-drawer .choice-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+.nd-empty {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.nd-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.nd-note.is-warn {
+  color: var(--st-warn);
+}
+.nd-reasons {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.nd-reasons li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.nd-reasons code {
+  flex-shrink: 0;
+}
+.nd-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.node-drawer .code-box {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.nd-preview-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  font-size: 11px;
+}
+.nd-preview-meta dt {
+  color: var(--text-muted);
+}
+.nd-preview-meta dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.nd-warnings {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--st-warn);
+  font-size: 11px;
+}
+.nd-warnings li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.nd-status {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.nd-status.is-err {
+  color: var(--st-err);
+}
+.nd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nd-foot {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 「定位待决策」：短暂描边高亮对话中的决策卡（无动画） */
+[data-canvas-locate] {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+/* ── 纵向堆叠：画布容器 < 820px（侧栏 + 抽屉同开等）或视口 < 1100px ─────── */
+@container dag (max-width: 819.98px) {
+  .dag-viewport {
+    height: auto !important;
+    overflow: visible;
+    cursor: default;
+    touch-action: auto;
+  }
+  .dag-board {
+    position: relative;
+    width: auto;
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 22px 14px 16px;
+    border-radius: 16px;
+    border: 1.5px dashed var(--border-strong);
+    background: var(--bg-subtle);
+    transform: none !important;
+  }
+  .dag-zone,
+  .dag-edges,
+  .dag-zone-tag.tag-planning {
+    display: none;
+  }
+  .dag-zone-tag {
+    position: absolute;
+    top: -11px !important;
+    left: 14px !important;
+  }
+  .dag-board .dag-node {
+    position: relative;
+    top: auto !important;
+    left: auto !important;
+    width: auto !important;
+    height: auto !important;
+  }
+  .dag-board .port.left,
+  .dag-board .port.right {
+    display: none;
+  }
+  .gate-pill {
+    position: relative;
+    top: auto !important;
+    left: auto !important;
+    align-self: center;
+    transform: none;
+  }
+  .gate-pill:hover {
+    transform: none;
+  }
+  .dag-board .node-controller {
+    order: 1;
+  }
+  .dag-board .node-claude {
+    order: 2;
+  }
+  .dag-board .gate-pill[data-gate="r1"] {
+    order: 3;
+  }
+  .dag-board .node-gemini {
+    order: 4;
+  }
+  .dag-board .gate-pill[data-gate="r2"] {
+    order: 5;
+  }
+  .dag-board .node-assign {
+    order: 6;
+  }
+  .dag-board .node-codex {
+    order: 7;
+  }
+  .dag-board .node-guard {
+    order: 8;
+  }
+}
+
+@media (max-width: 1099.98px) {
+  .dag-viewport {
+    height: auto !important;
+    overflow: visible;
+    cursor: default;
+    touch-action: auto;
+  }
+  .dag-board {
+    position: relative;
+    width: auto;
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 22px 14px 16px;
+    border-radius: 16px;
+    border: 1.5px dashed var(--border-strong);
+    background: var(--bg-subtle);
+    transform: none !important;
+  }
+  .dag-zone,
+  .dag-edges,
+  .dag-zone-tag.tag-planning {
+    display: none;
+  }
+  .dag-zone-tag {
+    position: absolute;
+    top: -11px !important;
+    left: 14px !important;
+  }
+  .dag-board .dag-node {
+    position: relative;
+    top: auto !important;
+    left: auto !important;
+    width: auto !important;
+    height: auto !important;
+  }
+  .dag-board .port.left,
+  .dag-board .port.right {
+    display: none;
+  }
+  .gate-pill {
+    position: relative;
+    top: auto !important;
+    left: auto !important;
+    align-self: center;
+    transform: none;
+  }
+  .gate-pill:hover {
+    transform: none;
+  }
+  .dag-board .node-controller {
+    order: 1;
+  }
+  .dag-board .node-claude {
+    order: 2;
+  }
+  .dag-board .gate-pill[data-gate="r1"] {
+    order: 3;
+  }
+  .dag-board .node-gemini {
+    order: 4;
+  }
+  .dag-board .gate-pill[data-gate="r2"] {
+    order: 5;
+  }
+  .dag-board .node-assign {
+    order: 6;
+  }
+  .dag-board .node-codex {
+    order: 7;
+  }
+  .dag-board .node-guard {
+    order: 8;
+  }
+}
+
+/* ── 主工作区容器查询（空态与预览） ─────────────────────────────────────── */
+@container main (max-width: 720px) {
+  .topo-header {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .topo-header .topo-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .canvas-float-dock {
+    bottom: 10px;
+    gap: 4px;
+  }
+  .canvas-float-dock .dock-replay {
+    max-width: 200px;
+  }
+}
+
+@container main (max-width: 600px) {
+  .topo-graph,
+  .bay-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .topo-fork::before {
+    height: 100%;
+  }
+  .topo-fork::after {
+    display: none;
+  }
+  .topo-node.is-remote {
+    margin-top: 28px;
+  }
+  .topo-node.is-remote::before {
+    content: "";
+    position: absolute;
+    top: -29px;
+    left: 50%;
+    height: 24px;
+    border-left: 1.5px solid var(--border-strong);
+  }
+  .topo-node.is-remote .topo-port.top {
+    display: block;
+  }
+}
+
+@container main (max-width: 560px) {
+  .canvas-stage {
+    padding: 18px 16px 32px;
+  }
+  .canvas-stage.is-dag {
+    padding: 16px 14px 120px;
+  }
+}
+
+/* ── V1.1 · 编排模板工具栏（模板列表就绪后才出现） ─────────────────────── */
+.wf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.wf-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-cap {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.wf-picker select,
+.wf-input {
+  min-width: 0;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.wf-actions,
+.wf-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.wf-danger {
+  color: var(--st-err);
+}
+.wf-hint {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.wf-hint.is-err {
+  color: var(--st-err);
+}
+
+/* ── V1.1 · 自定义编排拓扑（CustomDagView；共用 .dag-* 画板骨架） ───────── */
+.cdag-node.is-sandbox {
+  border-style: dashed;
+}
+.cdag-node .node-body {
+  gap: 4px;
+  padding: 7px 12px 8px;
+}
+.cdag-binding {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.cdag-slot {
+  align-self: flex-start;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: help;
+}
+.cdag-guard {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cdag-edge-label,
+.cdag-gate {
+  position: absolute;
+  z-index: 4;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cdag-edge-label {
+  transform: translate(-50%, -50%);
+}
+.cdag-edge-label.cond-on_reject,
+.cdag-edge-label.cond-on_dispute {
+  border-style: dashed;
+  color: var(--st-warn);
+}
+.cdag-edge-label.cond-on_approve {
+  color: var(--st-ok);
+}
+.cdag-gate {
+  border-style: dashed;
+  color: var(--text-muted);
+  pointer-events: auto;
+  cursor: help;
+}
+.cdag-gate.is-limit {
+  border-color: var(--st-warn);
+  color: var(--st-warn);
+}
+.edge-path.cdag-edge.cond-on_reject,
+.edge-path.cdag-edge.cond-on_dispute {
+  opacity: 0.72;
+}
+@container dag (max-width: 819.98px) {
+  .cdag-edge-label,
+  .cdag-gate {
+    display: none;
+  }
+}
+@media (max-width: 1099.98px) {
+  .cdag-edge-label,
+  .cdag-gate {
+    display: none;
+  }
+}
+
+/* ── 无障碍：减少动态效果时彻底关闭画布内的动画与过渡 ───────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .edge-path.active-flow {
+    animation: none !important;
+  }
+  .stage-canvas *,
+  .stage-canvas *::before,
+  .stage-canvas *::after,
+  .node-drawer * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,49 @@
+[package]
+name = "arr-core"
+version = "1.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arr-cnp = { path = "../arr-cnp" }
+arr-drivers = { path = "../arr-drivers" }
+asnode = { path = "../asnode" }
+ring = "0.17"
+semver = "1"
+arc-swap = "1"
+async-trait = "0.1"
+base64 = "0.23"
+dunce = "1"
+encoding_rs = "0.8"
+hex = "0.4"
+ignore = "0.4"
+mime_guess = "2"
+notify = "9"
+notify-debouncer-full = "0.8"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+similar = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "fs"] }
+tracing = "0.1"
+ts-rs = { version = "12", features = ["serde-compat"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+which = "8"
+
+[dev-dependencies]
+jsonschema = { version = "0.63", default-features = false }
+pretty_assertions = "1"
+sysinfo = "0.38"
+
+[[test]]
+name = "v12_m3_transport_sidecar"
+harness = false
+
+[[test]]
+name = "v12_m5_security"
+harness = false

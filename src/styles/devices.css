@@ -1,0 +1,276 @@
+/* ============================================================================
+   Arrangement Studio · 跨端算力设备 / 共享本机算力 / 添加算力设备向导（V1.2）
+   - 由 ComputeDevicesPanel / AddDeviceWizard 按需加载（独立 CSS chunk，不计入入口 CSS）。
+     模态骨架、表单字段、开关沿用 feedback.css / nodes.css / policy.css。
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01）。
+   ============================================================================ */
+
+/* ── 设备列表 ─────────────────────────────────────────────────────── */
+.cdv-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cdv-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+}
+.cdv-row.is-local {
+  background: var(--bg-surface);
+}
+.cdv-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.cdv-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cdv-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.cdv-name {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.cdv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.cdv-endpoint {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.cdv-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ── 共享本机算力卡片 ─────────────────────────────────────────────── */
+.cdv-share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cdv-share-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.cdv-share-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cdv-share-item > dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.cdv-share-item > dd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.cdv-code {
+  padding: 2px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  line-height: 1.4;
+}
+.cdv-fp {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: help;
+}
+.cdv-copy-note {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* ── 添加算力设备向导 ─────────────────────────────────────────────── */
+.adw-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.adw-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.adw-tab[aria-selected="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.adw-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.adw-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.adw-modes > legend {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.adw-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  cursor: pointer;
+}
+.adw-mode.is-on {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.adw-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.adw-mode-title {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.adw-mode-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.adw-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.adw-code-input {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.3em;
+}
+.adw-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-ok);
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+.adw-result strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.adw-exec-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.adw-exec-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.adw-plugins {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.adw-plugins > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+@media (max-width: 1279px) {
+  .cdv-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .cdv-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}

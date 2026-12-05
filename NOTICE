@@ -1,0 +1,10 @@
+Kordox
+Copyright 2026 Kordox contributors (daoxuan233/Kordox)
+
+The Open-Core distribution includes software developed by the Kordox
+contributors under the Apache License, Version 2.0.
+
+Bundled third-party components retain their own license and attribution notices.
+See the dependency manifests and lockfiles for component identities and versions.
+
+Sync Console is distributed separately under its own commercial terms.

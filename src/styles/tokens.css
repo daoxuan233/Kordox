@@ -1,0 +1,152 @@
+/* ============================================================================
+   Arrangement Studio · 设计 token（FE-01 · D-01 / D-02 / E-12）
+   来源 docs/V1.0/prototype.html 第 13–107 行，色值 1:1 移植；仅以下偏离：
+   - --text-muted（D-02 / 统一定稿 §9.2）：保持色相，RGB 等比调整明度，对 6 种背景 ≥ 4.5:1（FA-03）
+       暗 #706d66 → #918d84（最差：对 --bg-elevated ≈ 4.59:1）
+       亮 #8a8478 → #6b665d（最差：对 --bg-sidebar ≈ 4.58:1）
+   - --ev-* / --ev-stroke（E-12）：prototype EVENT_SHAPES 中硬编码的填充 / 描边改为主题 token；
+       暗色 = prototype 原值；亮色 = 同色相加深，描边取卡片底色（保持镂空描边观感）
+   - --topbar-h / --sidebar-w / --drawer-w：prototype .topbar / .workbench 的 48 / 272 / 396 px
+   结构（FA-02，由 src/styles/__tests__/tokens.test.ts 守护）：
+     ① :root                       与主题无关：字体栈、布局尺寸
+     ② :root, [data-theme="dark"]  暗色 · Warm Charcoal（默认；局部 data-theme="dark" 亦可覆盖）
+     ③ [data-theme="light"]        亮色 · Archival Cotton（与 ② 特异性相同，必须位于 ② 之后）
+     ② 与 ③ 键集合完全相同，只含颜色 / 阴影 / 不透明度类 token。
+   FA-01：src/ 下唯一允许出现颜色字面量的文件（scripts/fe-lint-tokens.mjs）。
+   ============================================================================ */
+
+:root {
+  --font-sans: "IBM Plex Sans", "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+
+  --topbar-h: 48px;
+  --sidebar-w: 272px;
+  --drawer-w: 396px;
+}
+
+/* 暗色 · Warm Charcoal：暖火山炭黑 + 阳极磨砂面 + 国际信号朱砂橙 */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-base: #111110;
+  --bg-sidebar: #161614;
+  --bg-surface: #1b1b19;
+  --bg-card: #1f1f1c;
+  --bg-elevated: #262622;
+  --bg-inset: #131311;
+  --bg-hover: rgba(242, 240, 236, 0.055);
+  --bg-subtle: rgba(242, 240, 236, 0.032);
+  --bg-glass: rgba(22, 22, 20, 0.88);
+
+  --border-hairline: #272623;
+  --border-default: #33322e;
+  --border-strong: #47453f;
+  --highlight-top: inset 0 1px 0 rgba(255, 252, 245, 0.045);
+
+  --text-primary: #f2f0ec;
+  --text-secondary: #a8a49b;
+  --text-muted: #918d84; /* D-02：prototype 原值 #706d66 */
+
+  --signal: #e85d2a;
+  --signal-hover: #f26c3a;
+  --signal-soft: rgba(232, 93, 42, 0.14);
+  --signal-border: rgba(232, 93, 42, 0.36);
+  --signal-ink: #ffffff;
+
+  --solid-bg: #f2f0ec;
+  --solid-ink: #111110;
+
+  --st-run: #4b8bf5;
+  --st-run-soft: rgba(75, 139, 245, 0.14);
+  --st-ok: #2ea873;
+  --st-ok-soft: rgba(46, 168, 115, 0.14);
+  --st-warn: #d89b28;
+  --st-warn-soft: rgba(216, 155, 40, 0.15);
+  --st-err: #dc5252;
+  --st-err-soft: rgba(220, 82, 82, 0.15);
+
+  --r-ctrl: #e85d2a;
+  --r-claude: #d9825b;
+  --r-gemini: #36a394;
+  --r-codex: #6f86e8;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 8px 22px -12px rgba(0, 0, 0, 0.65);
+  --shadow-float: 0 16px 40px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-default);
+  --shadow-pop: 0 14px 36px -6px rgba(0, 0, 0, 0.78), 0 0 0 1px var(--border-strong);
+
+  --grid-line: rgba(242, 240, 236, 0.045);
+  --noise-opacity: 0.032;
+
+  /* E-12 事件形状（prototype EVENT_SHAPES 原值） */
+  --ev-file: #2ea873;
+  --ev-skill: #7c6be6;
+  --ev-mcp: #2b9d8f;
+  --ev-tool: #d4d0c8;
+  --ev-approval: #d89b28;
+  --ev-subtask: #8a8478;
+  --ev-stroke: #111110;
+}
+
+/* 亮色 · Archival Cotton：温润棉纸 + 宣白实体卡 + 石墨黑墨 + 朱砂印橙 */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-base: #f2efe9;
+  --bg-sidebar: #eae6de;
+  --bg-surface: #faf8f4;
+  --bg-card: #fdfcf9;
+  --bg-elevated: #f3f0e9;
+  --bg-inset: #ece8df;
+  --bg-hover: rgba(24, 23, 21, 0.05);
+  --bg-subtle: rgba(24, 23, 21, 0.028);
+  --bg-glass: rgba(242, 239, 233, 0.9);
+
+  --border-hairline: #dfd9ce;
+  --border-default: #cfc8ba;
+  --border-strong: #b4ac9c;
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --text-primary: #181715;
+  --text-secondary: #59554d;
+  --text-muted: #6b665d; /* D-02：prototype 原值 #8a8478 */
+
+  --signal: #d14819;
+  --signal-hover: #bc3e13;
+  --signal-soft: rgba(209, 72, 25, 0.1);
+  --signal-border: rgba(209, 72, 25, 0.34);
+  --signal-ink: #ffffff;
+
+  --solid-bg: #181715;
+  --solid-ink: #fdfcf9;
+
+  --st-run: #2563d8;
+  --st-run-soft: rgba(37, 99, 216, 0.1);
+  --st-ok: #1b8758;
+  --st-ok-soft: rgba(27, 135, 88, 0.1);
+  --st-warn: #b87b12;
+  --st-warn-soft: rgba(184, 123, 18, 0.12);
+  --st-err: #c93838;
+  --st-err-soft: rgba(201, 56, 56, 0.1);
+
+  --r-ctrl: #d14819;
+  --r-claude: #b85c34;
+  --r-gemini: #168274;
+  --r-codex: #4258c9;
+
+  --shadow-card: 0 1px 2px rgba(24, 23, 21, 0.05), 0 6px 18px -8px rgba(24, 23, 21, 0.08);
+  --shadow-float: 0 12px 32px -8px rgba(24, 23, 21, 0.14), 0 0 0 1px var(--border-default);
+  --shadow-pop: 0 14px 36px -6px rgba(24, 23, 21, 0.18), 0 0 0 1px var(--border-default);
+
+  --grid-line: rgba(24, 23, 21, 0.055);
+  --noise-opacity: 0.025;
+
+  /* E-12 事件形状（亮色适配：同色相加深；描边 = --bg-card） */
+  --ev-file: #1b8758;
+  --ev-skill: #6654cf;
+  --ev-mcp: #1a8a7c;
+  --ev-tool: #a19b8f;
+  --ev-approval: #b87b12;
+  --ev-subtask: #6b665d;
+  --ev-stroke: #fdfcf9;
+}

@@ -1,0 +1,247 @@
+{
+  "$schema": "./model-aliases.schema.json",
+  "schemaVersion": "2.0",
+  "revision": "2026-11-28.m1-unified.3",
+  "efforts": ["low", "medium", "high", "xhigh", "max"],
+  "limits": { "maxPromptBytes": 131072, "defaultTimeoutSec": 1800, "historyMaxTurns": 6, "historyMaxBytes": 24576 },
+
+  "policies": {
+    "allowLocalAnthropic": false,
+    "envStrip": { "patterns": ["*_API_KEY"], "names": ["ANTHROPIC_AUTH_TOKEN"] },
+    "notes": "U-01 / D-05。allowLocalAnthropic=false 时，加载器（V-19）与解析器不变量双重拒绝 anthropic 模型落到 runner=local 的节点。envStrip 是代码内置下限，JSON 只能追加，不能削弱。"
+  },
+
+  "providers": {
+    "google":    { "display": "Google · Gemini" },
+    "anthropic": { "display": "Anthropic · Claude" },
+    "openai":    { "display": "OpenAI · GPT / Codex" },
+    "custom":    { "display": "自定义 CLI 槽位" }
+  },
+
+  "executables": {
+    "agy": {
+      "display": "Antigravity CLI", "command": "agy",
+      "enabled": true, "localEnabled": true, "bridgeAgent": null,
+      "supportsProviders": ["google", "anthropic"],
+      "probe": { "versionArgs": ["--version"], "listModelsArgs": ["models"] },
+      "invoke": {
+        "baseArgs": ["--output-format", "stream-json", "--model", "{cliModel}"],
+        "effortDelivery": "model-suffix",
+        "effortArgs": [],
+        "prompt": { "mode": "arg", "argMarker": "--print", "closeStdin": true },
+        "parser": "agy-stream-json"
+      },
+      "profiles": { "readonly-chat": { "extraArgs": [], "verified": "pending" } },
+      "env": { "inherit": true, "remove": [], "set": {}, "warnIfMissingAnyOf": ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] },
+      "errorHints": [
+        {
+          "match": "FAILED_PRECONDITION",
+          "code": "AGY_PROXY_PRECONDITION",
+          "hint": "agy 返回 FAILED_PRECONDITION (400)。请检查子进程的 HTTPS_PROXY 和服务支持的账号或网络地区；已配置代理并不代表请求能通过。"
+        }
+      ],
+      "timeoutSec": 1800, "maxConcurrent": 3
+    },
+    "codex": {
+      "display": "OpenAI Codex CLI", "command": "codex",
+      "enabled": true, "localEnabled": true, "bridgeAgent": null,
+      "supportsProviders": ["openai"],
+      "probe": { "versionArgs": ["--version"] },
+      "invoke": {
+        "baseArgs": ["exec", "--json", "-m", "{cliModel}"],
+        "effortDelivery": "args",
+        "effortArgs": ["-c", "model_reasoning_effort={effort}"],
+        "prompt": { "mode": "stdin", "argMarker": "-", "closeStdin": true },
+        "parser": "codex-exec-json"
+      },
+      "profiles": {
+        "readonly-chat": { "extraArgs": ["--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config"], "verified": "live" },
+        "sandbox-write": { "extraArgs": ["--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", "-c", "windows.sandbox=\"elevated\"", "-c", "approval_policy=\"never\""], "verified": "live" }
+      },
+      "env": { "inherit": true, "remove": [], "set": {} },
+      "timeoutSec": 1800, "maxConcurrent": 2
+    },
+    "claude": {
+      "display": "Claude Code CLI", "command": "claude",
+      "enabled": true, "localEnabled": false, "localDisabledReason": "U-01", "bridgeAgent": "claude",
+      "supportsProviders": ["anthropic"],
+      "invoke": {
+        "baseArgs": ["-p", "--output-format", "stream-json", "--verbose", "--model", "{cliModel}"],
+        "effortDelivery": "args",
+        "effortArgs": ["--effort", "{effort}"],
+        "prompt": { "mode": "stdin", "closeStdin": true },
+        "parser": "claude-stream-json"
+      },
+      "profiles": { "readonly-chat": { "extraArgs": ["--permission-mode", "plan"], "verified": "pending" } },
+      "env": { "inherit": true, "remove": [], "set": {} },
+      "timeoutSec": 1800, "maxConcurrent": 2,
+      "notes": "U-01：本机禁用，不探测、不调用（包括 --version）。invoke 与 profiles 仅为将来解除约束保留，未经实测。远端经 runners.mac-bridge 以 --agent claude 调用。"
+    },
+    "custom-deepseek": {
+      "display": "DeepSeek-Flash 自定义 CLI", "command": null,
+      "enabled": false, "localEnabled": false, "bridgeAgent": null,
+      "supportsProviders": ["custom"],
+      "notes": "ADR-08 预留槽位，V1.0 不启用"
+    }
+  },
+
+  "runners": {
+    "local": { "display": "LocalTransport（本机直调）", "enabled": true },
+    "mac-bridge": {
+      "display": "Remote Mac",
+      "enabled": true,
+      "timeoutSec": 1920,
+      "maxConcurrent": 2
+    }
+  },
+
+  "aliases": {
+    "hydrogen": {
+      "display": "Gemini 4 Hydrogen", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {
+        "low":    { "cliModel": "gemini-4-hydrogen-low",    "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "medium": { "cliModel": "gemini-4-hydrogen-medium", "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "high":   { "cliModel": "gemini-4-hydrogen-high",   "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "xhigh":  { "cliModel": "gemini-4-hydrogen-xhigh",  "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      }
+    },
+    "neon": {
+      "display": "Gemini 4 Neon", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {
+        "low":    { "cliModel": "gemini-4-neon-low",    "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "medium": { "cliModel": "gemini-4-neon-medium", "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "high":   { "cliModel": "gemini-4-neon-high",   "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "xhigh":  { "cliModel": "gemini-4-neon-xhigh",  "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      }
+    },
+    "carbon": {
+      "display": "Gemini 4 Carbon", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {
+        "low":    { "cliModel": "gemini-4-carbon-low",    "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "medium": { "cliModel": "gemini-4-carbon-medium", "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "high":   { "cliModel": "gemini-4-carbon-high",   "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      }
+    },
+    "argon": {
+      "display": "Gemini 4 Argon", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {
+        "low":    { "cliModel": "gemini-4-argon-low",    "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "medium": { "cliModel": "gemini-4-argon-medium", "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "high":   { "cliModel": "gemini-4-argon-high",   "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      },
+      "notes": "GP 列举的实测 ID 中未出现；以 BE-05a 的 agy models 差异报告为准，不存在则降为 pending"
+    },
+    "flash": {
+      "display": "Gemini 3.8 Flash", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {
+        "low":    { "cliModel": "gemini-3.8-flash-low",    "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "medium": { "cliModel": "gemini-3.8-flash-medium", "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "high":   { "cliModel": "gemini-3.8-flash-high",   "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      },
+      "notes": "D-13：中控可选轻量别名"
+    },
+    "opus": {
+      "display": "Claude Opus 5.5", "provider": "anthropic", "executable": "claude", "enabled": true,
+      "cliModel": "claude-opus-5-5",
+      "efforts": {
+        "high":  { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "mac-bridge@mac-1" },
+        "xhigh": { "verified": "live", "verifiedAt": "2026-11-30", "verifiedVia": "mac-bridge@mac-2" },
+        "max":   { "verified": "listed", "verifiedVia": "mac-bridge@mac-1" }
+      },
+      "notes": "U-01：只经 runners.mac-bridge 运行。high 经 M1 P-01 实测；xhigh 经 M3-PROBE-02 实测；max 保留 listed。"
+    },
+    "fable": {
+      "display": "Claude Fable 5.2", "provider": "anthropic", "executable": "claude", "enabled": true,
+      "cliModel": "claude-fable-5-2",
+      "efforts": {
+        "high": { "verified": "live", "verifiedAt": "2026-11-30", "verifiedVia": "mac-bridge@mac-1" },
+        "xhigh": { "verified": "pending" }, "max": { "verified": "pending" }
+      },
+      "notes": "high 经 M3-PROBE-02 实测。"
+    },
+    "opus-via-agy": {
+      "display": "Claude Opus 5.5（经 agy · 同厂商备用通道）", "provider": "anthropic", "executable": "agy", "enabled": false,
+      "efforts": {
+        "low":    { "cliModel": "claude-opus-5-5-low",    "verified": "listed" },
+        "medium": { "cliModel": "claude-opus-5-5-medium", "verified": "listed" },
+        "high":   { "cliModel": "claude-opus-5-5-high",   "verified": "listed" }
+      },
+      "notes": "D-06 默认关闭。属于本机运行 Claude 模型，受 U-01 锁定：启用需要同时满足 policies.allowLocalAnthropic=true，且 local-win 回到角色和节点白名单（用户再次授权，C-3）。最高只到 high。"
+    },
+    "sol": {
+      "display": "GPT-6.2 Sol", "provider": "openai", "executable": "codex", "enabled": true,
+      "cliModel": "gpt-6.2-sol",
+      "efforts": {
+        "high":  { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "xhigh": { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "max":   { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      }
+    },
+    "astra": {
+      "display": "GPT-6.2 Astra", "provider": "openai", "executable": "codex", "enabled": true,
+      "cliModel": "gpt-6.2-astra",
+      "efforts": {
+        "high":  { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "xhigh": { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" },
+        "max":   { "verified": "live", "verifiedAt": "2026-11-26", "verifiedVia": "local" }
+      }
+    },
+    "deepseek-flash": {
+      "display": "DeepSeek-Flash（预留槽位）", "provider": "custom", "executable": "custom-deepseek", "enabled": false,
+      "cliModel": null, "efforts": { "low": { "verified": "pending" } }
+    }
+  },
+
+  "roles": {
+    "controller": {
+      "display": "中控 Dispatcher", "providers": ["google", "custom"],
+      "aliases": ["hydrogen", "flash", "deepseek-flash"],
+      "efforts": ["low", "medium"],
+      "default": { "alias": "hydrogen", "effort": "low", "node": "local-win" },
+      "nodes": ["local-win"]
+    },
+    "claude": {
+      "display": "Claude 主控", "providers": ["anthropic"],
+      "aliases": ["opus", "fable", "opus-via-agy"],
+      "efforts": ["high", "xhigh", "max"],
+      "default": { "alias": "opus", "effort": "xhigh", "node": "mac-1" },
+      "nodes": ["mac-1", "mac-2"],
+      "notes": "U-01：不含 local-win。M1 经 MacBridgeCliRunner-lite 走 mac-1；同厂商回落到 mac-2 归 M3"
+    },
+    "gemini": {
+      "display": "Gemini 协同审查", "providers": ["google"],
+      "aliases": ["neon", "carbon", "argon"],
+      "efforts": ["high", "xhigh"],
+      "default": { "alias": "neon", "effort": "high", "node": "local-win" },
+      "nodes": ["local-win"]
+    },
+    "codex": {
+      "display": "Codex 后端 & /imagegen", "providers": ["openai"],
+      "aliases": ["sol", "astra"],
+      "efforts": ["high", "xhigh", "max"],
+      "default": { "alias": "sol", "effort": "xhigh", "node": "local-win" },
+      "nodes": ["local-win"],
+      "skills": ["/imagegen"]
+    }
+  },
+
+  "nodes": {
+    "local-win": { "display": "Local Win", "runner": "local", "enabled": true,
+                   "providers": ["google", "openai", "custom"], "notes": "U-01：不含 anthropic" },
+    "mac-1":     { "display": "mac-1", "runner": "mac-bridge", "bridgeNode": "mac-1", "enabled": true,
+                   "providers": ["anthropic"], "agents": ["claude"],
+                   "notes": "M1 起承接 Claude 角色（X-lite）；bridgeNode 的真实名称以 P-13 为准" },
+    "mac-2":     { "display": "mac-2", "runner": "mac-bridge", "bridgeNode": "mac-2", "enabled": true,
+                   "providers": ["anthropic"], "agents": ["claude"], "notes": "M3 仅启用 Claude（Q-M3-01=A）" }
+  },
+
+  "routing": {
+    "triage": { "l1Max": 4.5, "l3Min": 8.0, "llmReviewBands": [[4.2, 5.2], [7.4, 8.4]], "reviewerRole": "controller" },
+    "tiers": {
+      "L1": { "claude": { "alias": "fable", "effort": "high" },  "gemini": { "alias": "carbon", "effort": "high" },  "codex": { "alias": "sol", "effort": "high" } },
+      "L2": { "claude": { "alias": "opus",  "effort": "high" },  "gemini": { "alias": "carbon", "effort": "high" },  "codex": { "alias": "sol", "effort": "xhigh" } },
+      "L3": { "claude": { "alias": "opus",  "effort": "xhigh" }, "gemini": { "alias": "neon",   "effort": "xhigh" }, "codex": { "alias": "sol", "effort": "max" } }
+    },
+    "fallback": { "policy": "same-provider-only", "auto": true }
+  }
+}

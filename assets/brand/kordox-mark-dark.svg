@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="192 192 640 640" shape-rendering="geometricPrecision">
+  <title>Kordox</title>
+  <rect x="236" y="256" width="116" height="512" rx="18" ry="18" fill="#E04F2E" />
+  <path d="M 408 512 L 664 256 L 788 256 L 532 512 L 788 768 L 664 768 Z" fill="#F2F0EC" />
+  <path d="M 612 512 L 700 424 L 788 512 L 700 600 Z" fill="#E04F2E" />
+</svg>

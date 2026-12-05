@@ -1,0 +1,11 @@
+[package]
+name = "fake-cli"
+version = "1.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(arrangement_private_fixture)'] }

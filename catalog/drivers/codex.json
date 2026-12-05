@@ -1,0 +1,63 @@
+{
+  "display": "OpenAI Codex CLI",
+  "command": "codex",
+  "enabled": true,
+  "localEnabled": true,
+  "bridgeAgent": null,
+  "supportsProviders": [
+    "openai"
+  ],
+  "probe": {
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  "invoke": {
+    "baseArgs": [
+      "exec",
+      "--json",
+      "-m",
+      "{cliModel}"
+    ],
+    "effortDelivery": "args",
+    "effortArgs": [
+      "-c",
+      "model_reasoning_effort={effort}"
+    ],
+    "prompt": {
+      "mode": "stdin",
+      "argMarker": "-",
+      "closeStdin": true
+    },
+    "parser": "codex-exec-json"
+  },
+  "profiles": {
+    "readonly-chat": {
+      "extraArgs": [
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "--ignore-user-config"
+      ]
+    },
+    "sandbox-write": {
+      "extraArgs": [
+        "--sandbox",
+        "workspace-write",
+        "--skip-git-repo-check",
+        "--ignore-user-config",
+        "-c",
+        "windows.sandbox=\"elevated\"",
+        "-c",
+        "approval_policy=\"never\""
+      ]
+    }
+  },
+  "env": {
+    "inherit": true,
+    "remove": [],
+    "set": {}
+  },
+  "timeoutSec": 1800,
+  "maxConcurrent": 2
+}

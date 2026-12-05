@@ -1,0 +1,77 @@
+{
+  "$schema": "./model-aliases.schema.json",
+  "schemaVersion": "2.0", "revision": "be09-offline",
+  "efforts": ["low", "high", "max"],
+  "limits": {"maxPromptBytes": 131072, "defaultTimeoutSec": 60, "historyMaxTurns": 6, "historyMaxBytes": 24576},
+  "policies": {"allowLocalAnthropic": false, "envStrip": {"patterns": ["*_API_KEY"], "names": ["ANTHROPIC_AUTH_TOKEN"]}},
+  "providers": {"google": {"display": "Fixture Google"}, "anthropic": {"display": "Fixture Anthropic"}, "openai": {"display": "Fixture OpenAI"}},
+  "executables": {
+    "agy": {
+      "display": "Local replay", "command": "fake-cli", "enabled": true, "localEnabled": true,
+      "supportsProviders": ["google"], "probe": {"versionArgs": ["--exit-code", "0"]},
+      "invoke": {"baseArgs": ["script", "--role", "{cliModel}", "--format", "agy"], "effortDelivery": "model-suffix",
+        "effortArgs": [], "prompt": {"mode": "arg", "closeStdin": true, "maxBytes": 24576}, "parser": "agy-stream-json"},
+      "profiles": {"readonly-chat": {"extraArgs": [], "verified": "live"}},
+      "timeoutSec": 30, "maxConcurrent": 3
+    },
+    "codex": {
+      "display": "Sandbox replay", "command": "fake-cli", "enabled": true, "localEnabled": true,
+      "supportsProviders": ["openai"], "probe": {"versionArgs": ["--exit-code", "0"]},
+      "invoke": {"baseArgs": ["exec", "--json", "-m", "{cliModel}"], "effortDelivery": "args",
+        "effortArgs": ["-c", "model_reasoning_effort={effort}"],
+        "prompt": {"mode": "stdin", "argMarker": "-", "closeStdin": true}, "parser": "codex-exec-json"},
+      "profiles": {
+        "readonly-chat": {"extraArgs": ["--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config"], "verified": "live"},
+        "sandbox-write": {"extraArgs": ["--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", "-c", "windows.sandbox=\"elevated\"", "-c", "approval_policy=\"never\""], "verified": "live"}
+      },
+      "timeoutSec": 30, "maxConcurrent": 2
+    },
+    "claude": {"display": "Remote only", "command": "claude", "enabled": true, "localEnabled": false,
+      "localDisabledReason": "U-01", "bridgeAgent": "claude", "supportsProviders": ["anthropic"]}
+  },
+  "runners": {
+    "local": {"display": "Local", "enabled": true},
+    "mac-bridge": {
+      "display": "Offline bridge", "enabled": true, "command": "fake-cli", "scriptPath": "C:\\be09-fixture\\bridge",
+      "probe": {"doctorArgs": ["doctor", "--json"], "nodesArgs": ["nodes", "list", "--json"], "timeoutSec": 30, "verified": "live"},
+      "invoke": {"createArgs": ["tasks", "create", "--project", "{bridgeProject}", "--agent", "{agent}", "--node", "{bridgeNode}",
+        "--model", "{cliModel}", "--effort", "{effort}", "--prompt-file", "{promptFile}", "--title", "{taskTitle}",
+        "--kind", "git", "--mode", "headless", "--target-branch", "{targetBranch}", "--json"],
+        "prompt": {"mode": "file-ref", "closeStdin": true}, "promptSuffix": "Read only. Report the final answer.", "parser": "mac-bridge-json", "verified": "live"},
+      "cancel": {"args": ["tasks", "cancel", "{taskId}", "--json"], "requiresConfirm": false, "verified": "live"},
+      "readback": {"args": ["tasks", "list", "--project", "{bridgeProject}", "--json"], "verified": "live"},
+      "projectsList": {"args": ["projects", "list", "--json"], "verified": "live"},
+      "exitCodes": {"0": "ok", "3": "confirm-required", "4": "result-unknown"}, "timeoutSec": 60, "maxConcurrent": 2
+    }
+  },
+  "aliases": {
+    "hydrogen": {"display": "Hydrogen", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {"low": {"cliModel": "controller", "verified": "live", "verifiedVia": "local"}}},
+    "opus": {"display": "Opus", "provider": "anthropic", "executable": "claude", "enabled": true,
+      "cliModel": "claude-opus-5-5", "efforts": {"high": {"verified": "live", "verifiedVia": "mac-bridge@mac-1"}}},
+    "carbon": {"display": "Carbon", "provider": "google", "executable": "agy", "enabled": true,
+      "efforts": {"high": {"cliModel": "gemini", "verified": "live", "verifiedVia": "local"}}},
+    "sol": {"display": "Sol", "provider": "openai", "executable": "codex", "enabled": true, "cliModel": "gpt-6.2-sol",
+      "efforts": {"high": {"verified": "live", "verifiedVia": "local"}, "max": {"verified": "live", "verifiedVia": "local"}}}
+  },
+  "roles": {
+    "controller": {"display": "Controller", "providers": ["google"], "aliases": ["hydrogen"], "efforts": ["low"],
+      "nodes": ["local-win"], "default": {"alias": "hydrogen", "effort": "low", "node": "local-win"}},
+    "claude": {"display": "Claude", "providers": ["anthropic"], "aliases": ["opus"], "efforts": ["high"],
+      "nodes": ["mac-1"], "default": {"alias": "opus", "effort": "high", "node": "mac-1"}},
+    "gemini": {"display": "Gemini", "providers": ["google"], "aliases": ["carbon"], "efforts": ["high"],
+      "nodes": ["local-win"], "default": {"alias": "carbon", "effort": "high", "node": "local-win"}},
+    "codex": {"display": "Codex", "providers": ["openai"], "aliases": ["sol"], "efforts": ["high", "max"],
+      "nodes": ["local-win"], "default": {"alias": "sol", "effort": "high", "node": "local-win"}}
+  },
+  "nodes": {
+    "local-win": {"display": "Local", "runner": "local", "enabled": true, "providers": ["google", "openai"]},
+    "mac-1": {"display": "Mac", "runner": "mac-bridge", "bridgeNode": "mac-1", "enabled": true, "providers": ["anthropic"], "agents": ["claude"]}
+  },
+  "routing": {"triage": {"l1Max": 4.5, "l3Min": 8, "llmReviewBands": [], "reviewerRole": "controller"},
+    "tiers": {
+      "L1": {"claude": {"alias": "opus", "effort": "high"}, "gemini": {"alias": "carbon", "effort": "high"}, "codex": {"alias": "sol", "effort": "high"}},
+      "L2": {"claude": {"alias": "opus", "effort": "high"}, "gemini": {"alias": "carbon", "effort": "high"}, "codex": {"alias": "sol", "effort": "high"}},
+      "L3": {"claude": {"alias": "opus", "effort": "high"}, "gemini": {"alias": "carbon", "effort": "high"}, "codex": {"alias": "sol", "effort": "max"}}
+    }, "fallback": {"policy": "same-provider-only", "auto": true}}
+}

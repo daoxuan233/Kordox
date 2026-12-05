@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+<path d="M32 20V180M48 20V180M64 20V180M80 20V180M96 20V180M112 20V180M128 20V180M144 20V180M160 20V180M176 20V180M192 20V180M208 20V180M224 20V180M240 20V180M256 20V180M272 20V180M288 20V180M32 20H288M32 36H288M32 52H288M32 68H288M32 84H288M32 100H288M32 116H288M32 132H288M32 148H288M32 164H288M32 180H288" stroke="#33322e" stroke-width="0.75"/>
+<path d="M12 22V12H22M298 12H308V22M308 178V188H298M22 188H12V178" stroke="#918d84" stroke-width="1"/>
+<path d="M128 60H192" stroke="#918d84" stroke-dasharray="2 4"/>
+<path d="M160 60V116M88 84C88 120 96 142 112 142M232 84C232 120 224 142 208 142" stroke="#a8a49b"/>
+<g fill="#1f1f1c" stroke="#a8a49b">
+<rect x="48" y="36" width="80" height="48" rx="4"/>
+<rect x="192" y="36" width="80" height="48" rx="4"/>
+<rect x="112" y="116" width="96" height="52" rx="4"/>
+</g>
+<path d="M48 48H128M62 42H80M58 59H108M58 67H96M58 75H102M192 48H272M206 42H224M202 59H252M202 67H240M202 75H246M112 128H208M127 122H150M190 122H200M156 140H198M156 148H198M156 156H198M136 139.5V141.5M144.5 148H142.5M127.5 148H129.5M136 156.5V154.5" stroke="#918d84" stroke-width="1"/>
+<circle cx="136" cy="148" r="11" stroke="#a8a49b"/>
+<path d="M136 148L141.5 142.5" stroke="#e85d2a"/>
+<circle cx="136" cy="148" r="1.5" fill="#a8a49b"/>
+<circle cx="55" cy="42" r="2" fill="#918d84"/>
+<circle cx="199" cy="42" r="2" fill="#918d84"/>
+<circle cx="120" cy="122" r="2" fill="#e85d2a"/>
+<g fill="#1f1f1c" stroke="#a8a49b">
+<circle cx="170" cy="140" r="2.5"/>
+<circle cx="186" cy="148" r="2.5"/>
+<circle cx="128" cy="60" r="3.5"/>
+<circle cx="192" cy="60" r="3.5"/>
+<circle cx="88" cy="84" r="3.5"/>
+<circle cx="232" cy="84" r="3.5"/>
+<circle cx="112" cy="142" r="3.5"/>
+<circle cx="208" cy="142" r="3.5"/>
+<circle cx="160" cy="116" r="3.5"/>
+</g>
+<circle cx="164" cy="156" r="2.5" fill="#4b8bf5"/>
+<circle cx="160" cy="60" r="4" fill="#1f1f1c" stroke="#4b8bf5"/>
+<path d="M96 180H224M96 177V183M160 176V184M224 177V183" stroke="#918d84" stroke-width="1"/>
+</svg>

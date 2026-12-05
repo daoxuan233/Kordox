@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kordox · 应用图标母版（1024x1024，macOS / Windows / Linux 通用安全边距）
+  - 语义：左侧朱砂橙立柱 = 中控调度主轴（Dispatcher Spine）；
+          右侧骨白锐角 K 形双臂 = 多模型并行分支与交叉审阅汇流；
+          右侧朱砂菱形信标 = 实时活跃协同脉冲锚点，四边与 K 形内斜边严格 45° 平行等距（56px 法向间隙）。
+  - 配色：暖炭黑 #111110 基底，阳极内框 #2A2926，朱砂橙 #E04F2E，温润骨白 #F2F0EC。
+  - 生成桌面图标：npm run tauri icon assets/brand/app-icon.svg
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" shape-rendering="geometricPrecision">
+  <title>Kordox</title>
+  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="#111110" />
+  <rect x="84" y="84" width="856" height="856" rx="180" ry="180" fill="none" stroke="#2A2926" stroke-width="8" />
+  <rect x="236" y="256" width="116" height="512" rx="18" ry="18" fill="#E04F2E" />
+  <path d="M 408 512 L 664 256 L 788 256 L 532 512 L 788 768 L 664 768 Z" fill="#F2F0EC" />
+  <path d="M 612 512 L 700 424 L 788 512 L 700 600 Z" fill="#E04F2E" />
+</svg>

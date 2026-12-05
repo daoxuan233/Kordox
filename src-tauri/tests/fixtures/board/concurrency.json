@@ -1,0 +1,18 @@
+[
+  {"name":"empty","spans":[],"points":[],"stats":[0,0,0,0],"pattern":"idle"},
+  {"name":"one span","spans":[[2,12,false]],"points":[[2,1],[12,0]],"stats":[1,10,0,0],"pattern":"serial"},
+  {"name":"touching relay","spans":[[5,8,false],[0,5,false],[8,10,false]],"points":[[0,1],[10,0]],"stats":[1,10,0,0],"pattern":"serial"},
+  {"name":"serial gap","spans":[[1,4,false],[9,11,false]],"points":[[1,1],[4,0],[9,1],[11,0]],"stats":[1,5,0,0],"pattern":"serial"},
+  {"name":"fanout","spans":[[3,8,false],[3,8,false]],"points":[[3,2],[8,0]],"stats":[2,0,5,0],"pattern":"parallel"},
+  {"name":"three overlapping","spans":[[1,10,false],[2,7,false],[4,8,false]],"points":[[1,1],[2,2],[4,3],[7,2],[8,1],[10,0]],"stats":[3,3,6,0],"pattern":"mixed"},
+  {"name":"parallel with idle gap","spans":[[1,2,false],[1,2,false],[6,9,false],[6,9,false]],"points":[[1,2],[2,0],[6,2],[9,0]],"stats":[2,0,4,0],"pattern":"parallel"},
+  {"name":"running interval","spans":[[8,null,true],[6,9,false]],"points":[[6,1],[8,2],[9,1],[20,0]],"stats":[2,13,1,0],"pattern":"mixed"},
+  {"name":"queued without start","spans":[[null,null,true]],"points":[],"stats":[0,0,0,0],"pattern":"idle"},
+  {"name":"terminal missing start","spans":[[null,7,false],[null,null,false]],"points":[],"stats":[0,0,0,2],"pattern":"idle"},
+  {"name":"terminal missing end","spans":[[1,null,false],[4,6,false]],"points":[[4,1],[6,0]],"stats":[1,2,0,1],"pattern":"serial"},
+  {"name":"zero length","spans":[[5,5,false],[20,null,true]],"points":[],"stats":[0,0,0,0],"pattern":"idle"},
+  {"name":"clock reversal","spans":[[8,6,false],[21,null,true]],"points":[],"stats":[0,0,0,2],"pattern":"idle"},
+  {"name":"explicit end beats now","spans":[[1,5,true]],"points":[[1,1],[5,0]],"stats":[1,4,0,0],"pattern":"serial"},
+  {"name":"simultaneous swap at peak","spans":[[0,10,false],[0,4,false],[4,10,false]],"points":[[0,2],[10,0]],"stats":[2,0,10,0],"pattern":"parallel"},
+  {"name":"full signed timestamp range","spans":[[-9223372036854775808,9223372036854775807,false]],"points":[[-9223372036854775808,1],[9223372036854775807,0]],"stats":[1,18446744073709551615,0,0],"pattern":"serial"}
+]

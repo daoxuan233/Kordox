@@ -1,0 +1,207 @@
+/* ============================================================================
+   Arrangement Studio · 首次启动 4 步授权引导（V1.1）
+   - 由 src/components/onboarding/OnboardingWizard.tsx 按需加载（独立 CSS chunk，不计入入口 CSS）；
+     步骤条、预设卡片、输入等复用 policy.css。
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01）。
+   ============================================================================ */
+
+.onb-backdrop {
+  z-index: 1900;
+}
+
+.modal-box.onb-box {
+  max-width: 720px;
+  max-height: min(90vh, 820px);
+  overflow: hidden;
+  gap: 12px;
+}
+
+.onb-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onb-lead {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.onb-consents {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onb-consent {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  transition: border-color 0.14s, background-color 0.14s;
+}
+
+.onb-consent.is-on {
+  border-color: var(--signal-border);
+  background: var(--signal-soft);
+}
+
+.onb-consent input {
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+
+.onb-consent-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.onb-consent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.onb-consent-title {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.onb-consent-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.onb-error {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-err);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.onb-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.onb-actions.start {
+  justify-content: flex-start;
+}
+
+.onb-scan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.onb-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.onb-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.onb-tools,
+.onb-roles {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.onb-roles {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.onb-tool,
+.onb-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  min-width: 0;
+}
+
+.onb-tool-name,
+.onb-role-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.onb-role-tool {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.onb-tool-state {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.onb-done-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.onb-done-head strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 14px;
+}
+
+.onb-done-ico {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onb-consent {
+    transition: none;
+  }
+}

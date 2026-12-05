@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Arrangement Studio model aliases v2.0",
+  "type": "object",
+  "required": ["schemaVersion", "revision", "efforts", "limits", "policies", "providers", "executables", "runners", "aliases", "roles", "nodes", "routing"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": "2.0" },
+    "revision": { "type": "string", "minLength": 1 },
+    "efforts": { "$ref": "#/$defs/efforts" },
+    "limits": { "$ref": "#/$defs/limits" },
+    "policies": { "$ref": "#/$defs/policies" },
+    "providers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/provider" } },
+    "executables": { "type": "object", "additionalProperties": { "$ref": "#/$defs/executable" } },
+    "runners": { "type": "object", "additionalProperties": { "$ref": "#/$defs/runner" } },
+    "aliases": { "type": "object", "additionalProperties": { "$ref": "#/$defs/alias" } },
+    "roles": { "type": "object", "additionalProperties": { "$ref": "#/$defs/role" } },
+    "nodes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/node" } },
+    "routing": { "$ref": "#/$defs/routing" }
+  },
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+    "efforts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/effort" } },
+    "verified": { "enum": ["pending", "listed", "live"] },
+    "parser": { "enum": ["agy-stream-json", "codex-exec-json", "claude-stream-json", "plain-text", "mac-bridge-json"] },
+    "timeout": { "type": "integer", "minimum": 30, "maximum": 7200 },
+    "concurrency": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "limits": {
+      "type": "object",
+      "required": ["maxPromptBytes", "defaultTimeoutSec", "historyMaxTurns", "historyMaxBytes"],
+      "properties": {
+        "maxPromptBytes": { "type": "integer", "minimum": 1, "maximum": 131072 },
+        "defaultTimeoutSec": { "$ref": "#/$defs/timeout" },
+        "historyMaxTurns": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "historyMaxBytes": { "type": "integer", "minimum": 0, "maximum": 65536 }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "required": ["envStrip"],
+      "properties": {
+        "allowLocalAnthropic": { "type": "boolean", "default": false },
+        "envStrip": {
+          "type": "object",
+          "required": ["patterns", "names"],
+          "properties": {
+            "patterns": { "$ref": "#/$defs/strings" },
+            "names": { "$ref": "#/$defs/strings" }
+          }
+        }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "required": ["display"],
+      "properties": { "display": { "type": "string" } }
+    },
+    "prompt": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["stdin", "arg", "file-ref"] },
+        "argMarker": { "type": ["string", "null"] },
+        "closeStdin": { "type": "boolean" },
+        "maxBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "env": {
+      "type": "object",
+      "properties": {
+        "inherit": { "type": "boolean", "default": true },
+        "remove": { "$ref": "#/$defs/strings" },
+        "set": { "type": "object", "additionalProperties": { "type": "string" } },
+        "warnIfMissingAnyOf": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["extraArgs", "verified"],
+      "properties": {
+        "extraArgs": { "$ref": "#/$defs/strings" },
+        "verified": { "$ref": "#/$defs/verified" },
+        "verifiedAt": { "type": "string" },
+        "verifiedVia": { "type": "string" }
+      }
+    },
+    "executable": {
+      "type": "object",
+      "required": ["display", "enabled", "localEnabled", "supportsProviders"],
+      "properties": {
+        "display": { "type": "string" },
+        "command": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "localEnabled": { "type": "boolean" },
+        "localDisabledReason": { "type": ["string", "null"] },
+        "bridgeAgent": { "type": ["string", "null"] },
+        "supportsProviders": { "$ref": "#/$defs/strings" },
+        "probe": {
+          "type": "object",
+          "required": ["versionArgs"],
+          "properties": {
+            "versionArgs": { "$ref": "#/$defs/strings" },
+            "listModelsArgs": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "invoke": {
+          "type": "object",
+          "required": ["baseArgs", "effortDelivery", "effortArgs", "prompt", "parser"],
+          "properties": {
+            "baseArgs": { "$ref": "#/$defs/strings" },
+            "effortDelivery": { "enum": ["model-suffix", "args"] },
+            "effortArgs": { "$ref": "#/$defs/strings" },
+            "prompt": { "$ref": "#/$defs/prompt" },
+            "parser": { "$ref": "#/$defs/parser" }
+          }
+        },
+        "profiles": {
+          "type": "object",
+          "properties": {
+            "sandbox-write": {
+              "$ref": "#/$defs/profile",
+              "properties": {
+                "extraArgs": {
+                  "const": ["--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", "-c", "windows.sandbox=\"elevated\"", "-c", "approval_policy=\"never\""]
+                }
+              },
+              "description": "Codex local workspace writes. V-21 binds the complete argv; execution requires live verification."
+            }
+          },
+          "additionalProperties": { "$ref": "#/$defs/profile" }
+        },
+        "env": { "$ref": "#/$defs/env" },
+        "errorHints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["match", "code", "hint"],
+            "properties": {
+              "match": { "type": "string" },
+              "code": { "type": "string" },
+              "hint": { "type": "string" }
+            }
+          }
+        },
+        "timeoutSec": { "$ref": "#/$defs/timeout" },
+        "maxConcurrent": { "$ref": "#/$defs/concurrency" }
+      }
+    },
+    "bridgeAction": {
+      "type": "object",
+      "required": ["args", "verified"],
+      "properties": {
+        "args": { "$ref": "#/$defs/strings" },
+        "verified": { "$ref": "#/$defs/verified" }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "required": ["display", "enabled"],
+      "properties": {
+        "display": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "command": { "type": ["string", "null"] },
+        "scriptPath": { "type": ["string", "null"] },
+        "probe": {
+          "type": "object",
+          "required": ["doctorArgs", "nodesArgs", "timeoutSec", "verified"],
+          "properties": {
+            "doctorArgs": { "$ref": "#/$defs/strings" },
+            "nodesArgs": { "$ref": "#/$defs/strings" },
+            "timeoutSec": { "$ref": "#/$defs/timeout" },
+            "verified": { "$ref": "#/$defs/verified" }
+          }
+        },
+        "invoke": {
+          "type": "object",
+          "required": ["createArgs", "prompt", "parser", "verified"],
+          "properties": {
+            "createArgs": { "$ref": "#/$defs/strings" },
+            "prompt": { "$ref": "#/$defs/prompt" },
+            "promptSuffix": { "type": ["string", "null"] },
+            "parser": { "$ref": "#/$defs/parser" },
+            "verified": { "$ref": "#/$defs/verified" }
+          }
+        },
+        "cancel": {
+          "type": "object",
+          "required": ["args", "verified"],
+          "properties": {
+            "args": { "$ref": "#/$defs/strings" },
+            "verified": { "$ref": "#/$defs/verified" },
+            "requiresConfirm": { "type": ["boolean", "null"] }
+          }
+        },
+        "readback": { "$ref": "#/$defs/bridgeAction" },
+        "projectsList": { "$ref": "#/$defs/bridgeAction" },
+        "exitCodes": { "type": "object", "additionalProperties": { "enum": ["ok", "unclassified", "confirm-required", "result-unknown", "auth-failed", "project-unmapped", "task-failed", "node-offline"] } },
+        "env": { "$ref": "#/$defs/env" },
+        "timeoutSec": { "$ref": "#/$defs/timeout" },
+        "maxConcurrent": { "$ref": "#/$defs/concurrency" }
+      }
+    },
+    "alias": {
+      "type": "object",
+      "required": ["display", "provider", "executable", "enabled", "efforts"],
+      "properties": {
+        "display": { "type": "string" },
+        "provider": { "type": "string" },
+        "executable": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "cliModel": { "type": ["string", "null"] },
+        "efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["verified"],
+            "properties": {
+              "cliModel": { "type": ["string", "null"] },
+              "arg": { "type": ["string", "null"] },
+              "verified": { "$ref": "#/$defs/verified" },
+              "verifiedAt": { "type": ["string", "null"] },
+              "verifiedVia": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "required": ["display", "providers", "aliases", "efforts", "default", "nodes"],
+      "properties": {
+        "display": { "type": "string" },
+        "providers": { "$ref": "#/$defs/strings" },
+        "aliases": { "$ref": "#/$defs/strings" },
+        "efforts": { "$ref": "#/$defs/efforts" },
+        "default": {
+          "type": "object",
+          "required": ["alias", "effort", "node"],
+          "properties": {
+            "alias": { "type": "string" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "node": { "type": "string" }
+          }
+        },
+        "nodes": { "$ref": "#/$defs/strings" },
+        "skills": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["display", "runner", "enabled", "providers"],
+      "properties": {
+        "display": { "type": "string" },
+        "runner": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "providers": { "$ref": "#/$defs/strings" },
+        "agents": { "$ref": "#/$defs/strings" },
+        "bridgeNode": { "type": ["string", "null"] },
+        "maxConcurrent": { "$ref": "#/$defs/concurrency" }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "required": ["triage", "tiers", "fallback"],
+      "properties": {
+        "triage": {
+          "type": "object",
+          "required": ["l1Max", "l3Min", "llmReviewBands", "reviewerRole"],
+          "properties": {
+            "l1Max": { "type": "number" },
+            "l3Min": { "type": "number" },
+            "llmReviewBands": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } } },
+            "reviewerRole": { "type": "string" }
+          }
+        },
+        "tiers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["alias", "effort"],
+              "properties": {
+                "alias": { "type": "string" },
+                "effort": { "$ref": "#/$defs/effort" }
+              }
+            }
+          }
+        },
+        "fallback": {
+          "type": "object",
+          "required": ["policy", "auto"],
+          "properties": {
+            "policy": { "const": "same-provider-only" },
+            "auto": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

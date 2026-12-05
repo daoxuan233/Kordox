@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <link rel="icon" type="image/svg+xml" href="/assets/brand/app-icon.svg" />
+    <title>Kordox</title>
+    <!--
+      FE-01 · FA-04 无闪烁启动：在任何样式与 React 之前同步执行，首帧即为持久化的主题。
+      判定顺序：URL ?theme=（临时覆盖，验证 / 截图用）→ localStorage 镜像 → 默认 dark；
+      system 再按 prefers-color-scheme 解析。写入 <html data-theme / data-theme-pref> 与 color-scheme。
+      必须与 src/lib/theme.ts 的 THEME_STORAGE_KEY / THEME_QUERY_PARAM / parseThemePreference 保持一致；
+      React 挂载前 initTheme() 按同一规则接管，并与 DB 设置对齐（FE-02 / FE-09）。
+      颜色 token 全部在 src/styles/tokens.css（FA-01：本文件不再内联任何样式）。
+    -->
+    <script id="arr-theme-boot">
+      (function () {
+        var KEY = 'arrangement-studio:theme';
+        var ALLOWED = { system: true, dark: true, light: true };
+        function parse(raw) {
+          if (typeof raw !== 'string') return null;
+          var value = raw.trim().toLowerCase();
+          return ALLOWED.hasOwnProperty(value) ? value : null;
+        }
+        var pref = null;
+        try {
+          pref = parse(new URLSearchParams(window.location.search).get('theme'));
+        } catch (e) {}
+        if (!pref) {
+          try {
+            pref = parse(window.localStorage.getItem(KEY));
+          } catch (e) {}
+        }
+        if (!pref) pref = 'dark';
+        var theme = pref;
+        if (pref === 'system') {
+          var light = false;
+          try {
+            light = window.matchMedia('(prefers-color-scheme: light)').matches;
+          } catch (e) {}
+          theme = light ? 'light' : 'dark';
+        }
+        var root = document.documentElement;
+        root.setAttribute('data-theme', theme);
+        root.setAttribute('data-theme-pref', pref);
+        root.style.colorScheme = theme;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

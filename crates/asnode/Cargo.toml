@@ -1,0 +1,18 @@
+[package]
+name = "asnode"
+version = "1.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arr-cnp = { path = "../arr-cnp" }
+arr-drivers = { path = "../arr-drivers" }
+base64 = "0.23"
+dunce = "1"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs", "net", "signal"] }

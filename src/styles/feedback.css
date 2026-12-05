@@ -1,0 +1,481 @@
+/* ============================================================================
+   Arrangement Studio · 反馈组件（FE-02）：ErrorCard / 崩溃卡 / Toast / 模态
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01）。
+   - 语气色：error = --st-err，warn = --st-warn，lock（U-01 等策略锁）= --signal，info = --st-run。
+   ============================================================================ */
+
+/* ── ErrorCard（统一消费 AppError） ─────────────────────────────────────── */
+.error-card {
+  --ec-accent: var(--st-err);
+  --ec-soft: var(--st-err-soft);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 14px 16px;
+  border-radius: 11px;
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--ec-accent);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.error-card.tone-warn {
+  --ec-accent: var(--st-warn);
+  --ec-soft: var(--st-warn-soft);
+}
+.error-card.tone-lock {
+  --ec-accent: var(--signal);
+  --ec-soft: var(--signal-soft);
+}
+.error-card.tone-info {
+  --ec-accent: var(--st-run);
+  --ec-soft: var(--st-run-soft);
+}
+.error-card.is-compact {
+  gap: 7px;
+  padding: 11px 12px;
+  border-radius: 9px;
+}
+
+.ec-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.ec-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--ec-soft);
+  color: var(--ec-accent);
+}
+.ec-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.is-compact .ec-title {
+  font-size: 12.5px;
+}
+.ec-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.ec-code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: var(--ec-soft);
+  color: var(--ec-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.ec-origin {
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.ec-body {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.is-compact .ec-body {
+  font-size: 11.5px;
+}
+.ec-message {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.ec-label {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.ec-message-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ec-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--ec-accent);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.ec-hint .ico {
+  margin-top: 2.5px;
+  color: var(--ec-accent);
+}
+.ec-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ec-status {
+  color: var(--st-ok);
+  font-size: 11px;
+}
+.ec-status:empty {
+  display: none;
+}
+
+/* ── ErrorBoundary 崩溃卡 ───────────────────────────────────────────── */
+.crash-region {
+  padding: 16px;
+}
+.crash-page {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg-base);
+}
+.crash-page-inner {
+  width: 100%;
+  max-width: 620px;
+}
+
+/* ── Toast（prototype：实体反色卡 + 语气色条） ─────────────────────────── */
+.toast-viewport {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 150;
+  width: min(400px, calc(100vw - 40px));
+  pointer-events: none;
+}
+.toast-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+}
+.toast {
+  --toast-accent: var(--st-run);
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 8px 10px 14px;
+  border-radius: 9px;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  box-shadow: var(--shadow-pop, var(--shadow-card));
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: auto;
+  /* M2-FE-06 · L-β：backwards（终点帧 = 自身样式），入场结束即释放动画对象 */
+  animation: toastIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.toast::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--toast-accent);
+}
+.toast-success {
+  --toast-accent: var(--st-ok);
+}
+.toast-warn {
+  --toast-accent: var(--st-warn);
+}
+.toast-error {
+  --toast-accent: var(--st-err);
+}
+.toast-icon {
+  margin-top: 2px;
+  color: var(--toast-accent);
+}
+.toast-content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.toast-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.toast-code {
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--solid-ink) 22%, transparent);
+  background: transparent;
+  color: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.toast-msg {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+.toast-action {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--solid-ink) 28%, transparent);
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toast-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.toast-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--solid-ink) 10%, transparent);
+}
+.toast-close:focus-visible,
+.toast-action:focus-visible {
+  outline-color: var(--toast-accent);
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 模态（NodesModal 状态位） ─────────────────────────────────────────── */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  /* M2-FE-06 · L-β：全屏遮罩不再使用 backdrop-filter（大面积实时模糊需要额外的整屏合成纹理），
+     改为略加深的静态半透明底色保持前后层次 */
+  background: color-mix(in srgb, var(--bg-base) 80%, transparent);
+  animation: modalFade 0.14s ease-out backwards;
+}
+.modal-box {
+  width: 100%;
+  max-width: 760px;
+  max-height: 86vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-float, var(--shadow-card));
+  animation: revealUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-head h2 {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.modal-head p {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.modal-summary {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.modal-actions {
+  display: flex;
+  gap: 8px;
+}
+.table-wrap {
+  overflow-x: auto;
+  border-radius: 11px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+}
+.clean-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.clean-table th,
+.clean-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  text-align: left;
+  vertical-align: middle;
+}
+.clean-table thead th {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.clean-table tbody tr:last-child > * {
+  border-bottom: none;
+}
+.clean-table tbody th {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.clean-table .mono {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.clean-table .muted {
+  color: var(--text-muted);
+}
+.node-name {
+  display: block;
+  font-weight: 600;
+}
+.node-id {
+  display: block;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.node-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.lock-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--signal);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.lock-callout .ico {
+  margin-top: 2.5px;
+  color: var(--signal);
+}
+
+@keyframes modalFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── IMG-01 插画（src/components/common/Illustration.tsx · M2-FE-06） ─────────
+   - img 自带 viewBox 原始 width / height 属性（浏览器据此预留宽高比）；这里只给显示宽度：
+     height: auto 等比缩放，max-width: 100% 保证 1100 / 1440 / 1920 / 2560 任何容器宽度下都不溢出。
+   - 两套主题资产尺寸逐字节同构，换主题只换 src，布局不重排（FA-05）；插画是装饰（alt="" role="presentation"），
+     不响应指针、不可拖拽、不可选中。显示宽度取自 m2-img01-spec.md §3。 */
+.illus {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  flex-shrink: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.illus-chat-empty,
+.illus-board-empty {
+  width: clamp(220px, 28vw, 320px);
+}
+.illus-onboarding-strip {
+  width: 100%;
+  max-width: 640px;
+}
+.illus-board-no-waiting,
+.illus-bridge-offline {
+  width: 100%;
+  max-width: 240px;
+}
+.illus-canvas-idle {
+  width: 100%;
+  max-width: 320px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .modal-backdrop,
+  .modal-box {
+    animation: none !important;
+  }
+}

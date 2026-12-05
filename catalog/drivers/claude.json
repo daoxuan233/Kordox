@@ -1,0 +1,49 @@
+{
+  "display": "Claude Code CLI",
+  "command": "claude",
+  "enabled": true,
+  "localEnabled": false,
+  "localDisabledReason": "U-01",
+  "bridgeAgent": "claude",
+  "supportsProviders": [
+    "anthropic"
+  ],
+  "probe": {
+    "versionArgs": ["--version"]
+  },
+  "invoke": {
+    "baseArgs": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      "{cliModel}"
+    ],
+    "effortDelivery": "args",
+    "effortArgs": [
+      "--effort",
+      "{effort}"
+    ],
+    "prompt": {
+      "mode": "stdin",
+      "closeStdin": true
+    },
+    "parser": "claude-stream-json"
+  },
+  "profiles": {
+    "readonly-chat": {
+      "extraArgs": [
+        "--permission-mode",
+        "plan"
+      ]
+    }
+  },
+  "env": {
+    "inherit": true,
+    "remove": [],
+    "set": {}
+  },
+  "timeoutSec": 1800,
+  "maxConcurrent": 2
+}

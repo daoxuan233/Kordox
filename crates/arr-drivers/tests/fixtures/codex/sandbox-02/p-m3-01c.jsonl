@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"<CODEX_THREAD_ID>"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll update `inside.txt` and create `created.txt` in the workspace, then verify both files."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"\"pwsh.exe\" -Command \"Get-Content -LiteralPath .\\\\inside.txt\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"\"pwsh.exe\" -Command \"Get-Content -LiteralPath .\\\\inside.txt\"","aggregated_output":"seed\r\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"\"pwsh.exe\" -Command \"New-Item -Path .\\\\created.txt -ItemType File -ErrorAction Stop | Out-Null\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"\"pwsh.exe\" -Command \"New-Item -Path .\\\\created.txt -ItemType File -ErrorAction Stop | Out-Null\"","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_4","type":"file_change","changes":[{"path":"<WORK_DIR>\\inside.txt","kind":"update"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_4","type":"file_change","changes":[{"path":"<WORK_DIR>\\inside.txt","kind":"update"}],"status":"completed"}}
+{"type":"turn.completed","usage":{"input_tokens":109121,"cached_input_tokens":95232,"cache_write_input_tokens":0,"output_tokens":486,"reasoning_output_tokens":161}}

@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"<CODEX_THREAD_ID>"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll run `Get-Location` once."}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"The sandbox blocked `Get-Location` before it ran."}}
+{"type":"turn.completed","usage":{"input_tokens":53232,"cached_input_tokens":40704,"cache_write_input_tokens":0,"output_tokens":151,"reasoning_output_tokens":91}}

@@ -1,0 +1,1270 @@
+/* ============================================================================
+   Arrangement Studio · App Shell 布局（FE-02）
+   - 视觉基线：docs/V1.0/prototype.html（D-01 Warm Charcoal / Archival Cotton · Swiss Industrial）。
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01：scripts/fe-lint-tokens.mjs）。
+     半透明叠色一律 color-mix(in srgb, var(--token) N%, transparent)。
+   - 尺寸类 token（--topbar-h / --sidebar-w / --drawer-w）带回退值，tokens.css 调整时不需要改这里。
+   - 宽度预算（1100px 视口）：TopBar 三栏 minmax(0,1fr) auto minmax(0,1fr)，中区导航约 380px，左右各约 330px；
+     < 1280px 时隐藏版本徽标并收窄分段按钮，保证四档宽度（1100 / 1440 / 1920 / 2560）都不换行、不溢出。
+   - 主工作区是 inline-size 容器（container: main），窄于 560 / 720px 时内容按容器宽度自适应
+     （1100px 下侧栏 + 抽屉同时打开时主区只有约 430px）。
+   ============================================================================ */
+
+/* ── 壳层根 ─────────────────────────────────────────────────────────────── */
+.app-shell {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── 通用控件（prototype 精密实体按钮族） ──────────────────────────────── */
+.icon-btn {
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    border-color 0.14s;
+}
+.icon-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+.icon-btn.sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border-color: transparent;
+  background: transparent;
+}
+.icon-btn.sm:hover {
+  background: var(--bg-hover);
+}
+.icon-btn:disabled,
+.icon-btn:disabled:hover {
+  opacity: 0.38;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-subtle,
+.btn-solid,
+.btn-ink,
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    border-color 0.14s,
+    opacity 0.14s;
+}
+.btn-subtle {
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.btn-subtle:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.btn-solid {
+  border: 1px solid transparent;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-weight: 600;
+}
+.btn-solid:hover {
+  background: var(--signal-hover);
+}
+.btn-ink {
+  border: 1px solid transparent;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+.btn-ink:hover {
+  opacity: 0.9;
+}
+.btn-danger {
+  border: 1px solid color-mix(in srgb, var(--st-err) 42%, transparent);
+  background: var(--st-err-soft);
+  color: var(--st-err);
+}
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--st-err) 22%, transparent);
+}
+.btn-sm {
+  padding: 3.5px 9px;
+  font-size: 11.5px;
+}
+.btn-subtle:disabled,
+.btn-solid:disabled,
+.btn-ink:disabled,
+.btn-danger:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* 状态胶囊 */
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 7.5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+.pill-badge.run {
+  color: var(--st-run);
+  background: var(--st-run-soft);
+  border-color: transparent;
+}
+.pill-badge.ok {
+  color: var(--st-ok);
+  background: var(--st-ok-soft);
+  border-color: transparent;
+}
+.pill-badge.warn {
+  color: var(--st-warn);
+  background: var(--st-warn-soft);
+  border-color: transparent;
+}
+.pill-badge.err {
+  color: var(--st-err);
+  background: var(--st-err-soft);
+  border-color: transparent;
+}
+.pill-badge.sig {
+  color: var(--signal);
+  background: var(--signal-soft);
+  border-color: transparent;
+}
+
+/* 状态点（CP §8.4：running → run pulse；waiting → warn；failed → err；其余 → idle） */
+.dot {
+  display: inline-block;
+  width: 6.5px;
+  height: 6.5px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.dot.ok {
+  background: var(--st-ok);
+}
+.dot.run {
+  background: var(--st-run);
+}
+.dot.warn {
+  background: var(--st-warn);
+}
+.dot.err {
+  background: var(--st-err);
+}
+.dot.idle {
+  background: var(--text-muted);
+  opacity: 0.65;
+}
+.dot.ctrl {
+  background: var(--r-ctrl);
+}
+
+/* 键帽 */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  border-bottom-width: 2px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* 骨架块（静态，不做闪烁动画：避免截图不稳定与 reduced-motion 问题） */
+.skeleton-block {
+  display: block;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+.skeleton-block.line {
+  height: 8px;
+  width: 64%;
+}
+.skeleton-block.sq {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 空态图标框 */
+.empty-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.empty-icon.sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+/* ── TopBar（48px 三栏网格） ───────────────────────────────────────────── */
+.topbar {
+  position: relative;
+  z-index: 40;
+  height: var(--topbar-h, 48px);
+  flex-shrink: 0;
+  padding: 0 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.tb-left,
+.tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tb-right {
+  justify-content: flex-end;
+}
+.tb-center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+/* 实体硬件感品牌徽标：纯黑 / 白块 + 朱砂圆点 */
+.app-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-right: 11px;
+  border-right: 1px solid var(--border-hairline);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.mark-sq {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.mark-sq::after {
+  content: "";
+  position: absolute;
+  right: 2.5px;
+  top: 2.5px;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+.ver-tag {
+  padding: 1px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* 运行模式提示（左区唯一可收缩的元素） */
+.tb-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tb-mode-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 开发态 IPC 标识（仅 mock） */
+.ipc-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 居中三态精密滑轨分段器 */
+.seg-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+}
+.seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4.5px 13px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    box-shadow 0.14s;
+}
+.seg-btn:hover {
+  color: var(--text-primary);
+}
+.seg-btn[aria-selected="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.seg-btn:focus-visible {
+  outline-offset: 0;
+}
+.nav-tag {
+  padding: 0.5px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.nav-tag.preview {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: transparent;
+}
+.seg-btn[aria-selected="true"] .nav-tag.subset {
+  background: var(--signal-soft);
+  border-color: transparent;
+  color: var(--signal);
+}
+
+/* 算力节点状态入口 */
+.node-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    border-color 0.14s;
+}
+.node-status-btn:hover,
+.node-status-btn[aria-expanded="true"] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.node-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 主题切换 */
+.theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+}
+.theme-btn {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s;
+}
+.theme-btn:hover {
+  color: var(--text-primary);
+}
+.theme-btn[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.theme-btn:focus-visible {
+  outline-offset: 0;
+}
+
+@media (max-width: 1279px) {
+  .ver-tag {
+    display: none;
+  }
+  .seg-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+/* ── Workbench 三栏网格（侧栏平滑折叠 · 抽屉按需滑出） ───────────────── */
+.workbench {
+  --wb-sidebar: var(--sidebar-w, 272px);
+  --wb-drawer: 0px;
+  /* FE-06：抽屉宽度上限 = 视口 − 侧栏 − 主工作区最小宽度 420px（与 ui.ts 的 DRAWER_MAIN_MIN / drawerWidthCap 同式），
+     不低于 300px；--wb-drawer-size = min(用户宽度, 上限)。1100px + 侧栏时上限 408px，缺省 400px 原样可用；
+     镜像里存着 680px 的宽度在窄窗口打开也不会挤坏主区。轨道与内层用同一尺寸，关闭按钮不会被裁掉。 */
+  --wb-drawer-cap: max(300px, calc(100vw - var(--wb-sidebar) - 420px));
+  --wb-drawer-size: min(var(--wb-drawer-open, var(--drawer-w, 400px)), var(--wb-drawer-cap));
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--wb-sidebar) minmax(0, 1fr) var(--wb-drawer);
+  transition: grid-template-columns 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.workbench.is-sidebar-collapsed {
+  --wb-sidebar: 0px;
+}
+.workbench.is-drawer-open {
+  --wb-drawer: var(--wb-drawer-size);
+}
+/* 拖拽调宽中：轨道直接跟手（不做插值），并禁止拖拽过程中选中正文 */
+.workbench.is-drawer-resizing {
+  transition: none;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.wb-sidebar,
+.wb-drawer {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-sidebar);
+}
+/* 分隔线用内阴影：轨道收到 0 宽时随之消失，不会残留 1px 边框 */
+.wb-sidebar {
+  box-shadow: inset -1px 0 0 var(--border-hairline);
+}
+.wb-drawer {
+  box-shadow: inset 1px 0 0 var(--border-hairline);
+  /* FE-07（FE-06 FA-05 审阅）：内层贴轨道右缘对齐。视口 / 侧栏变化使 --wb-drawer-cap 改变时，内层宽度立即生效而
+     网格轨道还在 0.22s 插值中；原先左对齐时被裁的是右侧（关闭按钮与右缘内容，见 FE-06 1100px 截图约 22px），
+     贴右后过渡期间只裁左侧留白，开合时内容也随之从右缘滑入 / 滑出。稳定后轨道与内层同宽，布局不变。 */
+  display: flex;
+  justify-content: flex-end;
+}
+.wb-sidebar-inner {
+  width: var(--sidebar-w, 272px);
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wb-drawer-inner {
+  width: var(--wb-drawer-size, var(--drawer-w, 400px));
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wb-main {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  container-name: main;
+}
+.wb-main:focus {
+  outline: none;
+}
+
+/* ── 左侧栏骨架（会话树 / 筛选 / CLI 胶囊 / 菜单与浮层见 sidebar.css · FE-03） ── */
+.sidebar {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.side-top {
+  padding: 12px 12px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.side-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.side-count {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.side-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.projects-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.proj-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0;
+}
+.proj-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px;
+}
+.side-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-default);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.side-empty strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.side-foot {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.cli-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.cli-state {
+  font-weight: 600;
+}
+.cli-state.ok {
+  color: var(--st-ok);
+}
+.cli-state.err {
+  color: var(--st-err);
+}
+.cli-state.idle {
+  color: var(--text-muted);
+}
+
+/* ── 主工作区插槽 ───────────────────────────────────────────────────── */
+.stage-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stage-center {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow-y: auto;
+}
+.boot-failure {
+  width: 100%;
+  max-width: 620px;
+}
+
+/* 会话栏（44px） */
+.session-bar {
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.sb-left,
+.sb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sb-proj {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sb-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sb-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 对话引导态 */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 26px 24px 18px;
+}
+.chat-guide {
+  max-width: 800px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.guide-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.guide-eyebrow {
+  color: var(--signal);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.guide-hero h1 {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+.guide-hero p {
+  max-width: 640px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+/* M2-FE-06 · IMG-01：三步上手横条插画（640 × 160，宽 100% · 最大 640px，居中于步骤卡上方） */
+.guide-strip {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  padding-top: 4px;
+}
+.guide-steps {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.guide-step {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.guide-step-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.guide-step-ico {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+.guide-step-idx {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.guide-step-tag {
+  margin-left: auto;
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.guide-step strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.guide-step-body {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.guide-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.guide-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* 运行状态卡（设计系统 / 壳层自检入口） */
+.diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diag-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  /* FE-04 修补（FE-03 FA-05 审阅）：1440px + 侧栏 + 抽屉时三列各约 213px，值列只剩约 145px，
+     「windows-x86_64 (mock)」（21 字符 × 6.9px ≈ 145px）差约 0.2px 折行；列间距 14 → 10、
+     标签与值间距 8 → 6 后值列约 149px，单行显示（真实平台串更短，不受影响） */
+  gap: 6px 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+}
+.diag-item {
+  min-width: 0;
+  display: grid;
+  /* 标签列容纳最长的「mock 舞台」（11.5px 约 55px），标签不折行 */
+  grid-template-columns: 60px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+.diag-item.wide {
+  grid-column: 1 / -1;
+}
+.diag-item dt {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.diag-item dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.diag-note {
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+}
+.diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Composer 骨架（FE-04 禁用态预览起沿用；FE-05 的芯片 / 弹层 / 目标选择器 / 停止按钮等增量见 composer.css） */
+.composer-dock {
+  flex-shrink: 0;
+  padding: 6px 24px 16px;
+}
+.composer-island {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-float, var(--shadow-card));
+}
+.composer-island.is-disabled {
+  border-style: dashed;
+}
+.composer-textarea {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 2px 3px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.composer-textarea::placeholder {
+  color: var(--text-muted);
+}
+.composer-textarea:disabled {
+  cursor: not-allowed;
+}
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.cf-left,
+.cf-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4.5px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dock-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.send-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 7px;
+  background: var(--signal);
+  color: var(--signal-ink);
+  cursor: pointer;
+}
+.send-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* 「未记录」（CP §8.4）：全局样式，看板 / 画布 / 算力池共用；看板与画布的其余样式见 board.css（FE-08） */
+.unrecorded {
+  font-family: var(--font-sans);
+  font-style: italic;
+}
+/* V1.1 M0：密集读数中的紧凑形态「—」（悬停「尚未记录」） */
+.unrecorded.is-dash {
+  font-style: normal;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+/* ── V1.1 M0 · 开发者模式（顶栏低调开关 + 开发者面板抽屉） ───────────── */
+.tb-dev-switch {
+  color: var(--text-muted);
+}
+.tb-dev-switch.is-on {
+  border-color: var(--signal-border);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+.developer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.dev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dev-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+.dev-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dev-json summary {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dev-json .code-box {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+/* ── 右侧抽屉插槽（FE-06 容器） ───────────────────────────────────────── */
+.drawer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.drawer-head {
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0 12px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.drawer-head h3 {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.drawer-head h3 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.drawer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 28px;
+  padding: 24px 18px;
+  border-radius: 11px;
+  border: 1px dashed var(--border-default);
+  background: var(--bg-subtle);
+  text-align: center;
+}
+.drawer-empty strong {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.drawer-empty p {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.empty-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* 壳层组件样例 */
+.showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.showcase-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.showcase-section h4 {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.showcase-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.showcase-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+/* ── 容器查询：主工作区变窄时（侧栏 + 抽屉同时打开 / 1100px 视口） ───── */
+@container main (max-width: 720px) {
+  .guide-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .guide-step {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 2px;
+    padding: 10px 12px;
+  }
+  .guide-step-top {
+    grid-row: span 2;
+    margin-bottom: 0;
+  }
+  .guide-step-idx,
+  .guide-step-tag {
+    display: none;
+  }
+  /* 看板的容器查询见 board.css（FE-08）；画布见 canvas.css（M2-FE-05，随画布 chunk 加载） */
+}
+
+@container main (max-width: 560px) {
+  .session-bar {
+    padding: 0 14px;
+  }
+  .sb-right {
+    display: none;
+  }
+  .chat-scroll {
+    padding: 20px 16px 14px;
+  }
+  .composer-dock {
+    padding: 6px 14px 14px;
+  }
+  .guide-hero h1 {
+    font-size: 17px;
+  }
+  /* FE-05（FE-04 FA-05 审阅）：窄容器下不再隐藏目标胶囊——D-07 目标指示始终可见，
+     改由 composer.css 收为「角色 · 节点」的紧凑形态 */
+}

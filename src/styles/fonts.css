@@ -1,0 +1,16 @@
+/*
+ * FE-01 · 本地打包字体（离线可用，不访问任何字体 CDN）
+ *
+ * - IBM Plex Sans 400 / 500 / 600 / 700 与 IBM Plex Mono 400 / 500 / 600，仅 latin 子集
+ *   （@fontsource 5.x 的 latin-<weight>.css 自带 unicode-range，只为拉丁字符下载 woff2）。
+ * - 中文不打包：按 tokens.css 中 --font-sans / --font-mono 的字体栈回落系统字体
+ *   HarmonyOS Sans SC → PingFang SC → Hiragino Sans GB → Microsoft YaHei。
+ * - font-display: swap 由 @fontsource 提供；字体 woff2 由 Vite 作为静态资源打包进 dist。
+ */
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-sans/latin-700.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
+@import '@fontsource/ibm-plex-mono/latin-600.css';

@@ -1,0 +1,24 @@
+[workspace]
+members = [
+    "crates/arr-cnp",
+    "crates/arr-drivers",
+    "crates/arr-core",
+    "crates/asnode",
+    "src-tauri",
+    "tools/fake-cli",
+]
+default-members = [
+    "crates/arr-cnp",
+    "crates/arr-drivers",
+    "crates/arr-core",
+    "crates/asnode",
+    "src-tauri",
+    "tools/fake-cli",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.94.1"
+license = "Apache-2.0"
+repository = "https://github.com/daoxuan233/Kordox"

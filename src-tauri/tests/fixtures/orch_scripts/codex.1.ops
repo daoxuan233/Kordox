@@ -1,0 +1,3 @@
+write	source.txt	revision-1.txt
+write	added.txt	added.txt
+delete	remove.txt

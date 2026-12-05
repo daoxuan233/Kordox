@@ -1,0 +1,59 @@
+{
+  "display": "Antigravity CLI",
+  "command": "agy",
+  "enabled": true,
+  "localEnabled": true,
+  "bridgeAgent": null,
+  "supportsProviders": [
+    "google",
+    "anthropic"
+  ],
+  "probe": {
+    "versionArgs": [
+      "--version"
+    ],
+    "listModelsArgs": [
+      "models"
+    ]
+  },
+  "invoke": {
+    "baseArgs": [
+      "--output-format",
+      "stream-json",
+      "--model",
+      "{cliModel}"
+    ],
+    "effortDelivery": "model-suffix",
+    "effortArgs": [],
+    "prompt": {
+      "mode": "arg",
+      "argMarker": "--print",
+      "closeStdin": true
+    },
+    "parser": "agy-stream-json"
+  },
+  "profiles": {
+    "readonly-chat": {
+      "extraArgs": []
+    }
+  },
+  "env": {
+    "inherit": true,
+    "remove": [],
+    "set": {},
+    "warnIfMissingAnyOf": [
+      "HTTPS_PROXY",
+      "HTTP_PROXY",
+      "ALL_PROXY"
+    ]
+  },
+  "errorHints": [
+    {
+      "match": "FAILED_PRECONDITION",
+      "code": "AGY_PROXY_PRECONDITION",
+      "hint": "agy 返回 FAILED_PRECONDITION (400)。请检查子进程的 HTTPS_PROXY 和服务支持的账号或网络地区；已配置代理并不代表请求能通过。"
+    }
+  ],
+  "timeoutSec": 1800,
+  "maxConcurrent": 3
+}

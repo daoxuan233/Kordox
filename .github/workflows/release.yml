@@ -1,0 +1,107 @@
+name: Desktop and asnode builds
+
+on:
+  push:
+    branches: ['main']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      frontend_gates:
+        description: Run copy lint and bundle budget checks
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis,msi
+            executable: asnode.exe
+            node_asset: asnode-windows-x64.exe
+          - os: macos-latest
+            bundles: dmg
+            executable: asnode
+            node_asset: asnode-macos
+          - os: ubuntu-latest
+            bundles: appimage,deb
+            executable: asnode
+            node_asset: asnode-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked -p asnode
+      - name: Smoke test the independent node
+        shell: bash
+        run: |
+          "target/release/${{ matrix.executable }}" --version
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          args: --bundles ${{ matrix.bundles }}
+      - name: Verify and stage installers
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            Windows) extensions=(exe msi) ;;
+            macOS) extensions=(dmg) ;;
+            Linux) extensions=(AppImage deb) ;;
+          esac
+          mkdir -p release-files
+          for extension in "${extensions[@]}"; do
+            test -n "$(find target/release/bundle -name "*.$extension" -print -quit)"
+          done
+          find target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} release-files/ \;
+          cp "target/release/${{ matrix.executable }}" "release-files/${{ matrix.node_asset }}"
+          ls -la release-files
+      - name: Check frontend copy and bundle budget
+        if: github.event_name == 'push' || inputs.frontend_gates
+        run: |
+          node scripts/fe-lint-copy.mjs
+          node scripts/fe-bundle-budget.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files-${{ matrix.os }}
+          if-no-files-found: error
+          path: release-files/
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Kordox ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: release-assets/*

@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"fixture"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Staged fixture changes in the sandbox."}}
+{"type":"turn.completed","usage":{"input_tokens":21,"cached_input_tokens":0,"output_tokens":9}}

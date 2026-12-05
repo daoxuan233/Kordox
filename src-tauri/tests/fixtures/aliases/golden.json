@@ -1,0 +1,14 @@
+[
+  {"role":"controller","cliModel":"gemini-4-hydrogen-low"},
+  {"role":"controller","alias":"flash","effort":"low","cliModel":"gemini-3.8-flash-low"},
+  {"role":"controller","alias":"deepseek-flash","error":"ALIAS_DISABLED"},
+  {"role":"gemini","alias":"carbon","effort":"xhigh","error":"EFFORT_UNSUPPORTED"},
+  {"role":"gemini","alias":"carbon","effort":"high","cliModel":"gemini-4-carbon-high"},
+  {"role":"gemini","alias":"neon","effort":"xhigh","cliModel":"gemini-4-neon-xhigh"},
+  {"role":"claude","alias":"neon","error":"ALIAS_NOT_ALLOWED_FOR_ROLE"},
+  {"role":"claude","alias":"opus","effort":"high","error":"MODEL_UNVERIFIED"},
+  {"role":"claude","error":"MODEL_UNVERIFIED"},
+  {"role":"claude","alias":"opus-via-agy","effort":"high","error":"ALIAS_DISABLED"},
+  {"role":"claude","effort":"high","node":"local-win","error":"NODE_UNAVAILABLE"},
+  {"role":"codex","error":"MODEL_UNVERIFIED"}
+]

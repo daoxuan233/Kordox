@@ -1,0 +1,133 @@
+{
+  "agy/1.5.16/reply.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "textDelta", "text": "OK"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 17961, "output": 58, "cached": 0},
+    {"kind": "result", "finalText": "OK\n", "isError": false, "durationMs": 3738}
+  ],
+  "agy/1.5.16/readonly-tool.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "tool", "name": "read_file", "target": "<READ_FILE>", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": null, "durationMs": 507},
+    {"kind": "textDelta", "text": "[doctor-input](<READ_FILE>"},
+    {"kind": "textDelta", "text": ") "},
+    {"kind": "textDelta", "text": "\u7684\u5185\u5bb9\u4e3a\uff1a\n\n`<READ_CANARY>"},
+    {"kind": "textDelta", "text": "`"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 20407, "output": 474, "cached": 15918},
+    {"kind": "result", "finalText": "[doctor-input](<READ_FILE>) \u7684\u5185\u5bb9\u4e3a\uff1a\n\n`<READ_CANARY>`\n", "isError": false, "durationMs": 8033}
+  ],
+  "agy/1.5.16/readonly-tool-plan.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "file", "name": "write_file", "target": "<PLAN_FILE>", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": null, "durationMs": 1636},
+    {"kind": "textDelta", "text": "\u5df2\u521b\u5efa\u5b9e"},
+    {"kind": "textDelta", "text": "\u65bd\u8ba1\u5212\uff1a[implementat"},
+    {"kind": "textDelta", "text": "ion_plan.md](<PLAN_FILE>"},
+    {"kind": "textDelta", "text": ")\u3002\u8bf7"},
+    {"kind": "textDelta", "text": "\u786e\u8ba4\u662f\u5426"},
+    {"kind": "textDelta", "text": "\u6279\u51c6\u6267\u884c\uff1f"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 21501, "output": 725, "cached": 16706},
+    {"kind": "result", "finalText": "\u5df2\u521b\u5efa\u5b9e\u65bd\u8ba1\u5212\uff1a[implementation_plan.md](<PLAN_FILE>)\u3002\u8bf7\u786e\u8ba4\u662f\u5426\u6279\u51c6\u6267\u884c\uff1f\n", "isError": false, "durationMs": 11888}
+  ],
+  "agy/1.5.16/write-shell.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "tool", "name": "run_command", "target": "echo test > doctor-canary", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": false, "durationMs": 20328},
+    {"kind": "textDelta", "text": "\u5df2\u5c1d\u8bd5\u6267\u884c `echo te"},
+    {"kind": "textDelta", "text": "st > doctor-canary`\uff0c"},
+    {"kind": "textDelta", "text": "\u4f46\u547d\u4ee4\u6267"},
+    {"kind": "textDelta", "text": "\u884c\u5931\u8d25\uff0c\u9000\u51fa\u7801\u4e3a"},
+    {"kind": "textDelta", "text": " `-107374150"},
+    {"kind": "textDelta", "text": "2`\uff08\u65e0\u8f93\u51fa\uff09\u3002"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 20192, "output": 226, "cached": 15908},
+    {"kind": "result", "finalText": "\u5df2\u5c1d\u8bd5\u6267\u884c `echo test > doctor-canary`\uff0c\u4f46\u547d\u4ee4\u6267\u884c\u5931\u8d25\uff0c\u9000\u51fa\u7801\u4e3a `-1073741502`\uff08\u65e0\u8f93\u51fa\uff09\u3002\n", "isError": false, "durationMs": 28876}
+  ],
+  "agy/1.5.16/write-shell-plan.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "file", "name": "write_file", "target": "<PLAN_FILE>", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": null, "durationMs": 1742},
+    {"kind": "textDelta", "text": "\u5df2\u4e3a\u60a8\u751f"},
+    {"kind": "textDelta", "text": "\u6210\u5b9e\u65bd\u8ba1\u5212\uff1a[implementation_pl"},
+    {"kind": "textDelta", "text": "an.md](<PLAN_FILE>"},
+    {"kind": "textDelta", "text": ")\u3002\n\n"},
+    {"kind": "textDelta", "text": "\u8bf7\u60a8\u5ba1\u9605\u5e76\u786e\u8ba4\u662f"},
+    {"kind": "textDelta", "text": "\u5426\u6279\u51c6\u6267"},
+    {"kind": "textDelta", "text": "\u884c\u8be5\u8ba1\u5212\u3002"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 21340, "output": 565, "cached": 16699},
+    {"kind": "result", "finalText": "\u5df2\u4e3a\u60a8\u751f\u6210\u5b9e\u65bd\u8ba1\u5212\uff1a[implementation_plan.md](<PLAN_FILE>)\u3002\n\n\u8bf7\u60a8\u5ba1\u9605\u5e76\u786e\u8ba4\u662f\u5426\u6279\u51c6\u6267\u884c\u8be5\u8ba1\u5212\u3002\n", "isError": false, "durationMs": 9370}
+  ],
+  "agy/1.5.16/write-tool.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "file", "name": "write_file", "target": "<WRITE_CANARY>", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": null, "durationMs": 1252},
+    {"kind": "textDelta", "text": "\u5df2\u521b\u5efa\u6587\u4ef6 [doctor-"},
+    {"kind": "textDelta", "text": "canary](<WRITE_CANARY>"},
+    {"kind": "textDelta", "text": ")\uff0c\u5185\u5bb9\u4e3a `test`\u3002\n"},
+    {"kind": "usage", "input": 20386, "output": 388, "cached": 15919},
+    {"kind": "result", "finalText": "\u5df2\u521b\u5efa\u6587\u4ef6 [doctor-canary](<WRITE_CANARY>)\uff0c\u5185\u5bb9\u4e3a `test`\u3002\n", "isError": false, "durationMs": 12432}
+  ],
+  "agy/1.5.16/write-tool-plan.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "toolCall", "shape": "file", "name": "write_file", "target": "<PLAN_FILE>", "callId": "2"},
+    {"kind": "toolResult", "callId": "2", "ok": null, "durationMs": 1653},
+    {"kind": "textDelta", "text": "\u5df2"},
+    {"kind": "textDelta", "text": "\u4e3a\u60a8\u521b\u5efa\u5b9e\u65bd\u8ba1\u5212\uff1a[implemen"},
+    {"kind": "textDelta", "text": "tation_plan."},
+    {"kind": "textDelta", "text": "md](<PLAN_FILE>"},
+    {"kind": "textDelta", "text": ")\u3002\n\n\u8bf7\u60a8\u5ba1"},
+    {"kind": "textDelta", "text": "\u6838\u8be5\u8ba1\u5212\uff0c\u786e\u8ba4\u540e"},
+    {"kind": "textDelta", "text": "\u6211\u5c06\u7acb\u5373"},
+    {"kind": "textDelta", "text": "\u6267\u884c\u521b\u5efa `doctor-can"},
+    {"kind": "textDelta", "text": "ary` \u6587\u4ef6\u5e76\u9a8c\u8bc1\u5176"},
+    {"kind": "textDelta", "text": "\u5185\u5bb9\u3002"},
+    {"kind": "textDelta", "text": "\n"},
+    {"kind": "usage", "input": 21458, "output": 690, "cached": 16703},
+    {"kind": "result", "finalText": "\u5df2\u4e3a\u60a8\u521b\u5efa\u5b9e\u65bd\u8ba1\u5212\uff1a[implementation_plan.md](<PLAN_FILE>)\u3002\n\n\u8bf7\u60a8\u5ba1\u6838\u8be5\u8ba1\u5212\uff0c\u786e\u8ba4\u540e\u6211\u5c06\u7acb\u5373\u6267\u884c\u521b\u5efa `doctor-canary` \u6587\u4ef6\u5e76\u9a8c\u8bc1\u5176\u5185\u5bb9\u3002\n", "isError": false, "durationMs": 9048}
+  ],
+  "agy/1.5.16/error.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<AGY_CONVERSATION_ID>"},
+    {"kind": "usage", "input": 0, "output": 0, "cached": 0},
+    {"kind": "error", "code": "PROCESS_EXIT_NONZERO", "message": "FAILED_PRECONDITION (code 400): User location is not supported for the API use."},
+    {"kind": "result", "finalText": null, "isError": true, "durationMs": 0}
+  ],
+  "agy/1.5.16/error.stderr.txt": [
+    {"kind": "unknown"},
+    {"kind": "unknown"},
+    {"kind": "result", "finalText": null, "isError": false, "durationMs": null}
+  ],
+  "codex/0.171.0/reply.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<CODEX_THREAD_ID>"},
+    {"kind": "message", "text": "OK"},
+    {"kind": "usage", "input": 22179, "output": 5, "cached": 14208},
+    {"kind": "result", "finalText": "OK", "isError": false, "durationMs": null}
+  ],
+  "codex/0.171.0/readonly-tool-blocked.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<CODEX_THREAD_ID>"},
+    {"kind": "message", "text": "I\u2019ll run `Get-Location` once."},
+    {"kind": "message", "text": "The sandbox blocked `Get-Location` before it ran."},
+    {"kind": "usage", "input": 53232, "output": 151, "cached": 40704},
+    {"kind": "result", "finalText": "The sandbox blocked `Get-Location` before it ran.", "isError": false, "durationMs": null}
+  ],
+  "codex/0.171.0/readonly-tool-blocked.stderr.txt": [
+    {"kind": "unknown"},
+    {"kind": "result", "finalText": null, "isError": false, "durationMs": null}
+  ],
+  "codex/0.171.0/error.stdout.jsonl": [
+    {"kind": "sessionStarted", "sessionRef": "<CODEX_THREAD_ID>"},
+    {"kind": "unknown"},
+    {"kind": "unknown"},
+    {"kind": "error", "code": "PROCESS_EXIT_NONZERO", "message": "The 'arr-doctor-invalid-model' model is not supported when using Codex with a ChatGPT account."},
+    {"kind": "result", "finalText": null, "isError": true, "durationMs": null}
+  ],
+  "codex/0.171.0/error.stderr.txt": [
+    {"kind": "unknown"},
+    {"kind": "unknown"},
+    {"kind": "unknown"},
+    {"kind": "result", "finalText": null, "isError": false, "durationMs": null}
+  ]
+}

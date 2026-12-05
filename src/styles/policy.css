@@ -1,0 +1,526 @@
+/* ============================================================================
+   Arrangement Studio · 安全策略页 / 自定义 CLI 列表 / 自定义 CLI 3 步向导（V1.1）
+   - 由 PolicySettingsTab / CustomDriversPanel / CustomDriverWizard / OnboardingWizard 按需加载（独立 CSS chunk，
+     不计入入口 CSS）。模态骨架、表格、胶囊、按钮沿用 feedback.css / layout.css / nodes.css。
+   - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01）。
+   ============================================================================ */
+
+/* ── 通用输入 / 开关 / 分段 ─────────────────────────────────────────── */
+.pol-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pol-input.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.pol-input:disabled,
+.pol-input[readonly] {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+.pol-input[aria-invalid="true"] {
+  border-color: var(--st-err);
+}
+
+.pol-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s;
+}
+.pol-switch.sm {
+  width: 30px;
+  height: 17px;
+}
+.pol-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.14s, background-color 0.14s;
+}
+.pol-switch.sm .pol-switch-thumb {
+  width: 11px;
+  height: 11px;
+}
+.pol-switch[aria-checked="true"] {
+  border-color: var(--st-ok);
+  background: var(--st-ok-soft);
+}
+.pol-switch[aria-checked="true"] .pol-switch-thumb {
+  transform: translateX(15px);
+  background: var(--st-ok);
+}
+.pol-switch.sm[aria-checked="true"] .pol-switch-thumb {
+  transform: translateX(13px);
+}
+.pol-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pol-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.pol-seg-opt {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pol-seg-opt.is-on {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+
+/* ── 安全策略页 ─────────────────────────────────────────────────────── */
+.pol-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.pol-tab[aria-busy="true"] {
+  cursor: progress;
+}
+.pol-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.pol-preset {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, background-color 0.14s;
+}
+.pol-preset:hover {
+  border-color: var(--border-strong);
+}
+.pol-preset.is-selected {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.pol-preset:disabled {
+  cursor: progress;
+}
+.pol-preset-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.pol-preset.is-selected .pol-preset-ico {
+  border-color: var(--signal-border);
+  color: var(--signal);
+}
+.pol-preset-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pol-preset-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.pol-preset-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.pol-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.pol-rule-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pol-rule-title {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.pol-rule-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pol-warn {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-warn);
+  background: var(--st-warn-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.pol-pass-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pol-pass-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+}
+.pol-pass-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pol-pass-name > .ico {
+  color: var(--text-muted);
+}
+.pol-pass-id {
+  font-size: 10.5px;
+}
+.pol-pass-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pol-pass-hint {
+  grid-column: 2;
+  min-height: 0;
+  font-size: 11px;
+}
+.pol-field-error {
+  color: var(--st-err);
+  font-size: 11px;
+}
+.pol-suggest {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  color: var(--text-muted);
+}
+.pol-chip-btn {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.pol-chip-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--signal-border);
+}
+.pol-save-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* ── 自定义 CLI 列表 ─────────────────────────────────────────────────── */
+.cdp-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cdp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+}
+.cdp-row.is-disabled > .cdp-main {
+  opacity: 0.6;
+}
+.cdp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cdp-title {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.cdp-name {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.cdp-id {
+  font-size: 10.5px;
+}
+.cdp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.cdp-cmd {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+.cdp-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cdp-confirm {
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* ── 自定义 CLI 3 步向导（独立模态，叠在「设备与模型」与初始化向导之上） ── */
+.cdw-backdrop {
+  z-index: 2000;
+}
+.modal-box.cdw-box {
+  max-width: 760px;
+  max-height: min(90vh, 860px);
+  overflow: hidden;
+  gap: 12px;
+}
+.cdw-box .modal-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cdw-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 0;
+  counter-reset: none;
+}
+.cdw-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cdw-step.is-current {
+  color: var(--text-primary);
+}
+.cdw-step.is-done {
+  color: var(--st-ok);
+}
+.cdw-step-n {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.cdw-step.is-current .cdw-step-n {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+.cdw-step.is-done .cdw-step-n {
+  border-color: var(--st-ok);
+  background: var(--st-ok-soft);
+}
+.cdw-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 2px 6px 6px;
+}
+.cdw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px 16px;
+}
+.cdw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cdw-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.cdw-optional {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.cdw-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.cdw-error {
+  color: var(--st-err);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.cdw-advanced {
+  grid-column: 1 / -1;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-default);
+}
+.cdw-advanced > summary {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cdw-advanced[open] > summary {
+  margin-bottom: 10px;
+}
+.cdw-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cdw-probe-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.cdw-probe-note {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cdw-kv {
+  box-shadow: none;
+  background: var(--bg-surface);
+}
+.cdw-probe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cdw-save-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--st-err);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cdw-save-error strong {
+  color: var(--text-primary);
+}
+
+@media (max-width: 1279px) {
+  .pol-pass-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pol-pass-hint {
+    grid-column: 1;
+  }
+  .cdp-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .cdp-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pol-switch,
+  .pol-switch-thumb,
+  .pol-preset {
+    transition: none;
+  }
+}

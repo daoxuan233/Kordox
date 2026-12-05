@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+<path d="M32 20V180M48 20V180M64 20V180M80 20V180M96 20V180M112 20V180M128 20V180M144 20V180M160 20V180M176 20V180M192 20V180M208 20V180M224 20V180M240 20V180M256 20V180M272 20V180M288 20V180M32 20H288M32 36H288M32 52H288M32 68H288M32 84H288M32 100H288M32 116H288M32 132H288M32 148H288M32 164H288M32 180H288" stroke="#cfc8ba" stroke-width="0.75"/>
+<path d="M12 22V12H22M298 12H308V22M308 178V188H298M22 188H12V178" stroke="#6b665d" stroke-width="1"/>
+<rect x="32" y="36" width="256" height="128" rx="6" stroke="#6b665d" stroke-width="1" stroke-dasharray="4 4"/>
+<rect x="40" y="31" width="44" height="10" rx="2" fill="#fdfcf9" stroke="#6b665d" stroke-width="1"/>
+<path d="M46 36H72" stroke="#6b665d" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M92 100C100 100 100 68 108 68M92 100C100 100 100 132 108 132M156 68C164 68 164 100 172 100M156 132C164 132 164 100 172 100M220 100H236" stroke="#6b665d" stroke-width="1" stroke-dasharray="2 4"/>
+<g fill="#fdfcf9" stroke="#6b665d">
+<rect x="44" y="84" width="48" height="32" rx="3"/>
+<rect x="108" y="52" width="48" height="32" rx="3"/>
+<rect x="108" y="116" width="48" height="32" rx="3"/>
+<rect x="172" y="84" width="48" height="32" rx="3"/>
+<rect x="236" y="84" width="48" height="32" rx="3"/>
+</g>
+<path d="M44 94H92M108 62H156M108 126H156M172 94H220M236 94H284" stroke="#6b665d" stroke-width="1"/>
+<path d="M52 102H80M52 109H72M116 70H144M116 77H136M116 134H144M116 141H136M180 102H208M180 109H200M244 102H272M244 109H264" stroke="#cfc8ba"/>
+<circle cx="50" cy="89" r="1.5" fill="#2563d8"/>
+<g fill="#6b665d">
+<circle cx="114" cy="57" r="1.5"/>
+<circle cx="114" cy="121" r="1.5"/>
+<circle cx="178" cy="89" r="1.5"/>
+</g>
+<circle cx="242" cy="89" r="1.5" fill="#d14819"/>
+<g fill="#fdfcf9" stroke="#6b665d">
+<circle cx="44" cy="100" r="3.5"/>
+<circle cx="92" cy="100" r="3.5"/>
+<circle cx="108" cy="68" r="3.5"/>
+<circle cx="156" cy="68" r="3.5"/>
+<circle cx="108" cy="132" r="3.5"/>
+<circle cx="156" cy="132" r="3.5"/>
+<circle cx="172" cy="100" r="3.5"/>
+<circle cx="220" cy="100" r="3.5"/>
+<circle cx="196" cy="84" r="3.5"/>
+<circle cx="196" cy="116" r="3.5"/>
+<circle cx="236" cy="100" r="3.5"/>
+</g>
+<rect x="116" y="156" width="88" height="16" rx="8" fill="#fdfcf9" stroke="#59554d"/>
+<polygon points="129,160 129,168 135,164" stroke="#59554d" stroke-width="1"/>
+<path d="M142 159V169M180 162V160H182M188 160H190V162M190 166V168H188M182 168H180V166" stroke="#6b665d" stroke-width="1"/>
+<circle cx="152" cy="164" r="3" stroke="#6b665d" stroke-width="1"/>
+<circle cx="166" cy="164" r="3" stroke="#6b665d" stroke-width="1"/>
+</svg>

@@ -1,0 +1,1 @@
+2026-11-26T06:11:50.857915Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"<POWERSHELL_PATH> -Command Get-Location rejected: blocked by policy\")" }
