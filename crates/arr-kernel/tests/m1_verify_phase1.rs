@@ -853,11 +853,16 @@ fn semantic_validation_and_heal_round_limits() -> Result {
 
 #[test]
 fn argv_and_when_changed_are_shell_free_and_root_relative() -> Result {
+    let abs = if cfg!(windows) {
+        argv(&["C:\\Program Files\\tool.exe", "name with spaces"])
+    } else {
+        argv(&["/usr/local/bin/tool", "name with spaces"])
+    };
     for good in [
         &argv(&["cargo"])[..],
         &argv(&["cargo", "fmt", "--all", "--", "--check"]),
         &argv(&["./gradlew", "test"]),
-        &argv(&["C:\\Program Files\\tool.exe", "name with spaces"]),
+        &abs[..],
     ] {
         validate_argv(good)?;
     }

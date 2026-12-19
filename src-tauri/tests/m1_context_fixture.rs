@@ -121,6 +121,7 @@ impl Lab {
         fs::create_dir(&state)?;
         fs::create_dir_all(project.join(".kordox/ctx"))?;
         git(&project, &["init", "-q"])?;
+        git(&project, &["config", "--local", "core.autocrlf", "false"])?;
         fs::write(project.join(".kordox/ctx/keep.md"), b"tracked")?;
         fs::write(project.join("last.txt"), b"original\n")?;
         git(&project, &["add", "."])?;
