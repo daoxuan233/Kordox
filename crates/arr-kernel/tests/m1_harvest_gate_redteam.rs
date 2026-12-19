@@ -676,6 +676,11 @@ impl Lab {
         let project = root.join("project");
         fs::create_dir(&project)?;
         git(&project, None, &["init", "-b", "main"])?;
+        git(
+            &project,
+            None,
+            &["config", "--local", "core.autocrlf", "false"],
+        )?;
         fs::write(project.join("source.txt"), "base\n")?;
         fs::write(project.join(".gitignore"), "ignored.txt\n")?;
         fs::write(
@@ -1655,6 +1660,11 @@ async fn concurrent_git_worktree_sessions_preserve_run_branches_when_second_harv
     let project = root.join("project");
     fs::create_dir(&project)?;
     git(&project, None, &["init", "-b", "main"])?;
+    git(
+        &project,
+        None,
+        &["config", "--local", "core.autocrlf", "false"],
+    )?;
     fs::write(project.join("source.txt"), "base\n")?;
     git(&project, None, &["add", "."])?;
     git(&project, None, &["commit", "-m", "Base fixture"])?;
@@ -1809,6 +1819,7 @@ async fn shared_common_projects_isolate_unrelated_repos_and_sync_concurrent_disc
     for repo in [&repo_other, &repo_shared] {
         fs::create_dir(repo)?;
         git(repo, None, &["init", "-b", "main"])?;
+        git(repo, None, &["config", "--local", "core.autocrlf", "false"])?;
         fs::write(repo.join("source.txt"), "base\n")?;
         git(repo, None, &["add", "."])?;
         git(repo, None, &["commit", "-m", "Base fixture"])?;

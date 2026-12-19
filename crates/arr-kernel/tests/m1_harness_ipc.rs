@@ -511,6 +511,6 @@ fn fixed_actions_and_strict_wire_contract() -> Result {
         .split_once('}')
         .ok_or("end")?
         .0;
-    assert_eq!(reasons.matches(',').count(), 18);
+    assert_eq!(reasons.matches(',').count(), 19);
     Ok(())
 }

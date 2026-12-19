@@ -732,6 +732,54 @@ async fn preflight_requires_one_gate_for_multiple_targets_and_binds_project(
     Ok(())
 }
 
+struct TestHost;
+
+#[async_trait::async_trait]
+impl arr_kernel_api::sandbox::SandboxProvider for TestHost {
+    fn caps(&self) -> arr_kernel_api::sandbox::SandboxCaps {
+        use arr_kernel_api::sandbox::{FsStrength, NetEnforce, SandboxCaps, SandboxKind};
+        SandboxCaps {
+            kind: SandboxKind::Landlock,
+            fs: FsStrength::Strong,
+            net: NetEnforce::ProxyOnly,
+            landlock_abi: Some(3),
+            userns: true,
+            local_sockets: false,
+            probe_version: 3,
+        }
+    }
+
+    async fn prepare(
+        &self,
+        policy: &arr_kernel_api::sandbox::SandboxPolicy,
+        attempt: &str,
+    ) -> Result<arr_kernel_api::sandbox::PreparedSandbox, AppError> {
+        use sha2::{Digest, Sha256};
+        let profile = b"custom-driver-fixture".to_vec();
+        let ticket = arr_kernel_api::sandbox::SandboxTicket {
+            attempt: attempt.into(),
+            nonce: "ab".repeat(32),
+            fs: self.caps().fs,
+            net: policy.net.required(),
+            policy_sha256: hex::encode(Sha256::digest(
+                serde_json::to_vec(policy).unwrap_or_default(),
+            )),
+            profile_sha256: hex::encode(Sha256::digest(&profile)),
+        };
+        arr_kernel_api::sandbox::PreparedSandbox::new(policy.clone(), profile, ticket)
+    }
+
+    fn wrap(
+        &self,
+        spec: arr_kernel_api::exec::SpawnSpec,
+        prepared: &arr_kernel_api::sandbox::PreparedSandbox,
+        ticket: &arr_kernel_api::sandbox::SandboxTicket,
+    ) -> Result<arr_kernel_api::exec::SpawnSpec, AppError> {
+        prepared.validate_ticket(ticket)?;
+        Ok(spec)
+    }
+}
+
 #[tokio::test]
 async fn custom_driver_probes_all_deliveries_and_schedules_catalogue_models(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -750,7 +798,7 @@ async fn custom_driver_probes_all_deliveries_and_schedules_catalogue_models(
         )
         .await?;
     let session = db.create_session(&project.id, "Fixture".into()).await?;
-    let runs = RunService::new(&paths, |_| {});
+    let runs = RunService::new(&paths, |_| {}).with_sandbox_provider(Arc::new(TestHost));
     let runners = runner::local_with_exec(exec::services());
     let mut created_at = None;
     for mode in ["stdin", "arg", "file-ref"] {

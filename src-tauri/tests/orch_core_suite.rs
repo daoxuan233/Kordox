@@ -2538,19 +2538,32 @@ async fn r3_archive_dispatch_without_context() -> Result<(), Box<dyn std::error:
             };
             self.1.send(prompt).map_err(|_| failed())?;
             let (tx, events) = mpsc::channel(2);
-            tx.try_send(Ok(RunnerEvent::Parsed {
-                raw: RawLine {
+            let event = if req.resolved.executable == "codex" {
+                let bytes = serde_json::to_vec(&json!({
+                    "type": "item.completed",
+                    "item": { "type": "agent_message", "text": reply }
+                }))
+                .map_err(|_| failed())?;
+                RunnerEvent::RawLine(RawLine {
                     stream: TranscriptStream::Stdout,
-                    bytes: reply.as_bytes().to_vec(),
+                    bytes,
                     received_at: 1,
-                },
-                events: vec![AgentEvent::Result {
-                    final_text: Some(reply),
-                    is_error: false,
-                    duration_ms: None,
-                }],
-            }))
-            .map_err(|_| failed())?;
+                })
+            } else {
+                RunnerEvent::Parsed {
+                    raw: RawLine {
+                        stream: TranscriptStream::Stdout,
+                        bytes: reply.as_bytes().to_vec(),
+                        received_at: 1,
+                    },
+                    events: vec![AgentEvent::Result {
+                        final_text: Some(reply),
+                        is_error: false,
+                        duration_ms: None,
+                    }],
+                }
+            };
+            tx.try_send(Ok(event)).map_err(|_| failed())?;
             tx.try_send(Ok(RunnerEvent::Exited(ExitInfo { code: Some(0) })))
                 .map_err(|_| failed())?;
             Ok(AgentEventStream {
@@ -2598,9 +2611,6 @@ async fn r3_archive_dispatch_without_context() -> Result<(), Box<dyn std::error:
             VALUES ('codex','local',?1,?2,'probe:local',1)",
             rusqlite::params![serde_json::to_string(&caps)?, ExeCaps::PROBE_VERSION])?;
         config["routing"]["tiers"] = json!({});
-        // Replay emits parsed events, so a CLI parser's empty finish result
-        // must not overwrite the replayed plan or verdict.
-        config["executables"]["codex"]["invoke"]["parser"] = json!("transport-events");
         config["executables"]["codex"]["command"] = json!(std::env::current_exe()?);
         config["executables"]["agy"]["command"] = json!(std::env::current_exe()?);
         for role in ["controller", "gemini", "claude"] {
