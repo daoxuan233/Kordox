@@ -125,7 +125,10 @@ fn decisions_rebuild_preserves_v12_columns_indexes_checks_and_values() -> TestRe
             last_check,
             &format!("{last_check},\n    CHECK (kind <> 'recovery_diverged' OR (task_card_id IS NULL AND step_id IS NULL)) -- [M3]"),
         );
-    assert_eq!(expected, after.ddl);
+    assert_eq!(
+        expected.replace("\r\n", "\n"),
+        after.ddl.replace("\r\n", "\n")
+    );
     let reference: String = db.query_row(
         "SELECT authorized_by_decision_id FROM review_rounds WHERE id = 'review'",
         [],

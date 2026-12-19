@@ -121,10 +121,11 @@ async fn launch_local_fixture() -> Result {
     }
     let lab = Lab::new()?;
     let mut rig = engine::Rig::new(&lab, engine::Barrier::None)?;
-    let exe = Arc::make_mut(&mut rig.config)
+    let mut exe = Arc::make_mut(&mut rig.config)
         .executables
-        .get_mut("codex")
-        .ok_or("driver")?;
+        .get("codex")
+        .ok_or("driver")?
+        .clone();
     exe.state = Some(serde_json::from_value(
         json!({"envVar":["FIXTURE_STATE"],"login":"env_credential"}),
     )?);
@@ -138,13 +139,24 @@ async fn launch_local_fixture() -> Result {
     exe.invoke = Some(serde_json::from_value(
         json!({"baseArgs":["--exact","env_echo_cli","--nocapture","--skip"],"effortDelivery":"args","effortArgs":[],"prompt":{"mode":"pointer"},"parser":"plain-text"}),
     )?);
+    let config = Arc::make_mut(&mut rig.config);
+    config.executables.insert("env-probe".into(), exe);
+    let mut alias = config.aliases.get("sol").ok_or("alias")?.clone();
+    alias.executable = "env-probe".into();
+    config.aliases.insert("env-sol".into(), alias);
+    config
+        .roles
+        .get_mut("codex")
+        .ok_or("role")?
+        .aliases
+        .push("env-sol".into());
     let runners = local_with_exec(fake_exec::fixtures(Some(env::current_exe()?)));
     for managed in [false, true] {
         let service = RunService::new(&lab.paths, |_| {});
         let service = if managed {
             // Keep the current probe:local verification seeded by Rig::new.
             assert_eq!(lab.sql.execute(
-                "UPDATE exe_caps SET caps_json=json_set(caps_json,'$.sandbox.declared',json_object('kind','wrappable'))
+                "UPDATE exe_caps SET executable_id='env-probe',caps_json=json_set(caps_json,'$.sandbox.declared',json_object('kind','wrappable'))
                  WHERE executable_id='codex' AND device_id='local' AND verified_via='probe:local' AND probe_version=?1",
                 [arr_types::ExeCaps::PROBE_VERSION],
             )?, 1);
@@ -164,7 +176,7 @@ async fn launch_local_fixture() -> Result {
                     parent_span_id: None,
                     target: RunTarget {
                         role: Role::Codex,
-                        alias: None,
+                        alias: Some("env-sol".into()),
                         effort: None,
                         node: None,
                     },
@@ -195,7 +207,7 @@ async fn launch_local_fixture() -> Result {
                 .paths
                 .data_dir
                 .join("cli-state")
-                .join("codex")
+                .join("env-probe")
                 .join(format!("unknown%3A{}", result.span.provider));
             assert!(dir.is_dir());
             #[cfg(unix)]

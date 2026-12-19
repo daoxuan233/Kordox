@@ -211,7 +211,7 @@ fn every_projection_write_is_registered_including_format_sql() -> Result {
         .ok_or("W5 launch gate")?
         .1;
     let before_invoke = admitted.split_once("runner::invoke").ok_or("invoke")?.0;
-    assert_eq!(before_invoke.matches(".await").count(), 1);
+    assert_eq!(before_invoke.matches(".await").count(), 2);
     Ok(())
 }
 

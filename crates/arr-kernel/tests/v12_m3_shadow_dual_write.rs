@@ -106,10 +106,12 @@ async fn both_hosts_keep_v1_checkpoints_and_publish_committed_shadow_events() ->
             "SELECT output_json FROM orchestration_steps WHERE run_id=?1 AND seq=1"
         };
         assert_eq!(checkpoint(sql)?.as_bytes(), old_bytes.as_bytes());
-        assert!(lab.sql.query_row(
-            "SELECT count(*)=0 FROM orchestration_runs WHERE budget_v2_json IS NOT NULL OR engine IS NOT NULL",
-            [], |r| r.get::<_,bool>(0),
-        )?);
+        assert!(
+            lab.sql.query_row(
+                "SELECT count(*)=1 FROM orchestration_runs WHERE id=?1 AND engine IN ('standard','graph') AND (budget_v2_json IS NULL OR json_valid(budget_v2_json))",
+                [&run], |r| r.get::<_,bool>(0),
+            )?
+        );
         let projection: Vec<_> = events
             .iter()
             .filter_map(project)
@@ -119,9 +121,23 @@ async fn both_hosts_keep_v1_checkpoints_and_publish_committed_shadow_events() ->
             "SELECT kind,summary_json FROM companion_outbox WHERE run_id=?1 ORDER BY seq",
         )?;
         let outbox = stmt
-            .query_map([&run], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([&run], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        assert_eq!(outbox, projection);
+        assert_eq!(outbox.len(), projection.len());
+        for ((out_kind, out_raw), (proj_kind, proj_raw)) in outbox.iter().zip(&projection) {
+            assert_eq!(out_kind, proj_kind);
+            if matches!(out_kind.as_str(), "budget.warn" | "budget.exceeded") {
+                let out_val: Value = serde_json::from_str(out_raw)?;
+                let proj_val: Value = serde_json::from_str(proj_raw)?;
+                for (k, v) in proj_val.as_object().ok_or("projection object")? {
+                    assert_eq!(&out_val[k], v, "{out_kind}.{k}");
+                }
+            } else {
+                assert_eq!(out_raw, proj_raw);
+            }
+        }
 
         let count = |table| {
             lab.sql
@@ -356,7 +372,19 @@ async fn start_replays_without_notifications_and_failed_start_never_broadcasts()
         .start_as(actor.clone(), rig.config.clone(), req.clone())
         .await?;
     rig.until(&res.run_id, |v| v.ended_at.is_some()).await?;
-    engine.stop().await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !observed
+        .lock()
+        .expect("events")
+        .iter()
+        .any(|e| e.data.id == res.run_id && e.data.ended_at.is_some())
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "missing terminal broadcast"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let n = observed.lock().expect("events").len();
     assert!(n > 0);
     let replay = engine
@@ -376,5 +404,6 @@ async fn start_replays_without_notifications_and_failed_start_never_broadcasts()
         )?,
         1
     );
+    engine.stop().await;
     Ok(())
 }

@@ -42,8 +42,11 @@ async fn migration_preserves_overrides_and_records_one_audit(
             .extend(serde_json::from_str::<Map<String, Value>>(&historical)?);
         legacy["executables"]["test-driver"] = legacy["executables"]["agy"].clone();
         legacy["executables"]["test-driver"]["command"] = json!("fixture-custom");
+        legacy["executables"]["test-driver"]["invoke"]["baseArgs"][0] = json!("--format");
+        if let Some(profiles) = legacy["executables"]["test-driver"]["profiles"].as_object_mut() {
+            profiles.remove("sandbox-write");
+        }
         legacy["executables"]["agy"]["command"] = json!("custom-agy");
-        legacy["executables"]["agy"]["invoke"]["baseArgs"][0] = json!("--format");
         legacy["executables"]["agy"]["addedField"] = Value::Null;
         legacy["aliases"]["hydrogen"]["display"] = json!("User Alias");
         let bytes = serde_json::to_vec(&legacy)?;

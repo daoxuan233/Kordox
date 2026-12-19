@@ -460,9 +460,9 @@ async fn real_lan_node_pairs_probes_reviews_and_merges_without_touching_index() 
     let (_child, address, fingerprint) = setup.listen(scenario.path()).await?;
     let controller = controller_wire::load_identity(&setup.paths.data_dir.join("version.pkcs8"))?;
     let (wire, peer) = Wire::connect(address.parse()?, &controller, Some(&fingerprint)).await?;
-    assert_eq!(peer.node.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(peer.node.protocol_version, SANDBOX_PROTOCOL_VERSION);
     let hello: NodeHello = Session::new(wire).call(NODE_HELLO, ()).await?;
-    assert_eq!(hello.protocol, PROTOCOL_VERSION);
+    assert_eq!(hello.protocol, SANDBOX_PROTOCOL_VERSION);
     assert_ne!(hello.agent_version, hello.protocol);
 
     let (registry, _, lan) = arr_kernel::runner::local_with_exec(fake_exec::fixtures(None))

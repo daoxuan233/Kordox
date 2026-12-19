@@ -537,7 +537,7 @@ async fn one_provider_non_default_cli_harvests_a_card_after_explicit_consent() -
 #[tokio::test]
 async fn cross_vendor_fallback_is_opt_in_and_audited_only_on_dispatch() -> Test {
     let root = tempfile::tempdir()?;
-    let root_dir = root.path().to_owned();
+    let root_dir = dunce::canonicalize(root.path())?;
     let paths = AppPaths {
         data_dir: root_dir.join("data"),
         db_path: root_dir.join("data/test.db"),

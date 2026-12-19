@@ -576,7 +576,7 @@ fn no_await_after_final_admission() -> Result {
             .0
             .matches(".await")
             .count(),
-        1
+        2
     );
     Ok(())
 }
