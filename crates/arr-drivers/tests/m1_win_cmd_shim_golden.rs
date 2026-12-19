@@ -368,11 +368,6 @@ fn junction(target: &Path, link: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn link_dir(target: &Path, link: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
 #[cfg(any(unix, windows))]
 #[test]
 fn cached_targets_reject_links_inside_and_outside_the_boundary() -> TestResult {

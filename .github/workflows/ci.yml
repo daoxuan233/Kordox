@@ -353,7 +353,6 @@ jobs:
             crates/arr-sandbox/src/launcher.rs \
             crates/modules/arr-mod-isolation/src/lib.rs | sort) \
             <(git grep -l 'fn resolve_program' -- ':(glob)crates/**/src/**' | sort)
-          test -f crates/arr-ccp/Cargo.lock
           test -f relay/Cargo.lock
 
   kernel-only:

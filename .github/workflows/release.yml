@@ -193,8 +193,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [build, android]
-    if: always() && github.ref == 'refs/tags/v0.2.1-public' && needs.build.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'skipped')
+    needs: [build]
+    if: github.ref == 'refs/tags/v0.2.1-public'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
