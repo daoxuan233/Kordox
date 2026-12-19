@@ -1858,10 +1858,12 @@ mod tests {
     fn second_replace_failure_rolls_back() -> Result<(), Box<dyn std::error::Error>> {
         let target = tempfile::tempdir()?;
         let archive = tempfile::tempdir()?;
+        let target_root = dunce::canonicalize(target.path())?;
+        let archive_root = dunce::canonicalize(archive.path())?;
         let mut changes = Vec::new();
         for rel in ["first.txt", "second.txt"] {
-            fs::write(target.path().join(rel), b"before")?;
-            fs::write(archive.path().join(rel), b"after")?;
+            fs::write(target_root.join(rel), b"before")?;
+            fs::write(archive_root.join(rel), b"after")?;
             changes.push(Change {
                 rel: rel.into(),
                 before: Some(hex::encode(Sha256::digest(b"before"))),
@@ -1870,14 +1872,14 @@ mod tests {
             });
         }
         let error = apply(
-            archive.path(),
-            target.path().into(),
+            &archive_root,
+            target_root.clone(),
             changes,
             "merge-fixture",
             |file, path, exists| {
                 if path.ends_with("second.txt") {
                     assert_eq!(
-                        fs::read(target.path().join("first.txt")).map_err(file_error)?,
+                        fs::read(target_root.join("first.txt")).map_err(file_error)?,
                         b"after"
                     );
                     return Err(conflict("Injected replacement failure"));
@@ -1895,7 +1897,7 @@ mod tests {
         assert_eq!(detail["failedPath"], "second.txt");
         assert_eq!(detail["rolledBackFiles"], 1);
         for rel in ["first.txt", "second.txt"] {
-            assert_eq!(fs::read(target.path().join(rel))?, b"before");
+            assert_eq!(fs::read(target_root.join(rel))?, b"before");
         }
         Ok(())
     }
@@ -2129,8 +2131,9 @@ mod shadow_compensation {
                 modes: GitModes::default(),
             });
         }
+        let archive_root = dunce::canonicalize(archive.path())?;
         let result = apply(
-            archive.path(),
+            &archive_root,
             root.clone(),
             changes,
             "demo",

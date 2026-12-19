@@ -51,6 +51,10 @@ pub(crate) const GUARD_REASON_WIRE: &[(&str, GuardForbiddenReason)] = &[
     ("InvalidChannel", GuardForbiddenReason::MissingCapability),
     ("DeviceRequired", GuardForbiddenReason::MissingCapability),
     ("InvalidGrants", GuardForbiddenReason::MissingCapability),
+    (
+        "InvalidNetworkGrant",
+        GuardForbiddenReason::MissingCapability,
+    ),
 ];
 
 pub(crate) fn reason(name: &str) -> GuardForbiddenReason {

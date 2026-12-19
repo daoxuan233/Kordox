@@ -234,8 +234,11 @@ async fn sandbox_boundary(
             .extend(["-NoProfile", "-NonInteractive", "-Command", BOUNDARY_CHECK].map(Into::into));
     }
     #[cfg(unix)]
-    spec.args
-        .extend(["/bin/sh", "-c", BOUNDARY_CHECK].map(Into::into));
+    {
+        let (shell, _) = launcher.resolve_program(Path::new("/bin/sh"))?;
+        spec.args.push(shell.into_os_string());
+        spec.args.extend(["-c", BOUNDARY_CHECK].map(Into::into));
+    }
     match collect_probe_output(launcher, spec, &[]).await {
         Ok(_) => {}
         Err(error)
@@ -275,7 +278,8 @@ pub async fn headless_edit(
     let work = root.path().join("work");
     fs::create_dir(&work).map_err(failure)?;
     // Keep Git metadata outside the disposable checkout. No project or user files are copied.
-    let mut init = SpawnSpec::new("git".into(), root.path().to_owned(), spec.env.clone());
+    let (git, _) = launcher.resolve_program(Path::new("git"))?;
+    let mut init = SpawnSpec::new(git, root.path().to_owned(), spec.env.clone());
     init.args = ["init", "--quiet", "--separate-git-dir=metadata", "work"]
         .into_iter()
         .map(Into::into)
@@ -505,7 +509,9 @@ mod tests {
 
         async fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ProcessHandle>, AppError> {
             let supervisor = ProcessSupervisor::new()?;
-            if spec.program == Path::new("git") {
+            if spec.program.file_name().is_some_and(|name| {
+                name.eq_ignore_ascii_case("git") || name.eq_ignore_ascii_case("git.exe")
+            }) {
                 return ProcessLauncher::spawn(&supervisor, spec).await;
             }
             let case = if spec.args[0] == "exec" {
