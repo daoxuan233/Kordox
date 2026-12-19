@@ -46,11 +46,13 @@ run = ["git", "grep", "--fixed-strings", "repaired", "--", "source.txt"]
 "#,
     )
     .await?;
+    // Keep the pinned built-in executable ID so BE-N3 catalog verification passes;
+    // provider, model, edit proof and the absence of a native sandbox stay independent.
     let mut driver = lab.base["executables"]["codex"].take();
     driver["supportsProviders"] = json!(["google"]);
-    lab.base["executables"] = json!({"gemini-cli": driver});
+    lab.base["executables"] = json!({"codex": driver});
     let mut alias = lab.base["aliases"]["carbon"].take();
-    alias["executable"] = json!("gemini-cli");
+    alias["executable"] = json!("codex");
     lab.base["aliases"] = json!({"carbon": alias});
     let defaults = lab.base["roles"]["gemini"].clone();
     for role in require(lab.base["roles"].as_object_mut())?.values_mut() {
@@ -66,12 +68,12 @@ run = ["git", "grep", "--fixed-strings", "repaired", "--", "source.txt"]
     caps.sandbox.verified = caps.headless_edit.verified.clone();
     assert!(!caps.sandboxed("local"));
     sql.execute(
-        "INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version,verified_via,verified_at)
-         VALUES ('gemini-cli','local',?1,?2,'probe:local',1)",
+        "INSERT OR REPLACE INTO exe_caps(executable_id,device_id,caps_json,probe_version,verified_via,verified_at)
+         VALUES ('codex','local',?1,?2,'probe:local',1)",
         params![serde_json::to_string(&caps)?, ExeCaps::PROBE_VERSION],
     )?;
     let seat = ExecutionSeat {
-        executable_id: "gemini-cli".into(),
+        executable_id: "codex".into(),
         alias_id: "carbon".into(),
         device_id: "local".into(),
         effort: Effort::High,
@@ -169,7 +171,7 @@ run = ["git", "grep", "--fixed-strings", "repaired", "--", "source.txt"]
     assert!(done.route.iter().all(|r| r.seat.as_ref() == Some(&seat)));
     let spans: (u32, u32) = sql.query_row(
         "SELECT count(*),sum(provider='google' AND cli_model='gemini'
-                AND executable='gemini-cli' AND state='done')
+                AND executable='codex' AND state='done')
          FROM execution_spans WHERE turn_id=?1",
         [&done.turn_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
