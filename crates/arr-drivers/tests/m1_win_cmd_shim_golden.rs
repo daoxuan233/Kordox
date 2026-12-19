@@ -368,13 +368,18 @@ fn junction(target: &Path, link: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 #[cfg(any(unix, windows))]
 #[test]
 fn cached_targets_reject_links_inside_and_outside_the_boundary() -> TestResult {
     #[cfg(windows)]
     use std::fs::remove_dir as unlink_dir;
     #[cfg(unix)]
-    use std::{fs::remove_file as unlink_dir, os::unix::fs::symlink as link_dir};
+    use std::fs::remove_file as unlink_dir;
 
     let root = shim_root()?;
     let script = dunce::canonicalize(put(root.path(), NPM_SCRIPT, [])?)?;
@@ -423,7 +428,7 @@ fn linked_shim_and_node_candidates_have_no_launch_plan() -> TestResult {
     #[cfg(windows)]
     use std::fs::remove_dir as unlink_dir;
     #[cfg(unix)]
-    use std::{fs::remove_file as unlink_dir, os::unix::fs::symlink as link_dir};
+    use std::fs::remove_file as unlink_dir;
 
     let root = shim_root()?;
     put(root.path(), NPM_SCRIPT, [])?;

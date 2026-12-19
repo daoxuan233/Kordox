@@ -9,7 +9,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { forbiddenAndroidDependency } from './secret-scan.mjs';
 
-export const BASELINE = '2ab7993ee19da3b2fc26a0e14be019e8ade3be4d';
+export const BASELINE = '1364a99138e10b3ea90025568d3e460dd8d44c10';
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const android = 'companion-shell/android';
 const dist = 'target/companion-dist';

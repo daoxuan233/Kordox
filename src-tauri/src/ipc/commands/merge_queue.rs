@@ -26,12 +26,10 @@ pub async fn merge_queue_apply(
     req: MergeQueueApplyReq,
     state: State<'_, AppState>,
 ) -> Result<MergeBatchReceipt, AppError> {
-    let actor = arr_kernel_api::ActorContext::desktop_with_request(req.idempotency_key.clone());
     store(&state)
-        .apply_queue_batch_with_events_as(
+        .apply_queue_batch_with_events(
             &state.storage,
             &state.project_write_locks,
-            actor,
             req,
             Some(state.queue_events.clone()),
         )

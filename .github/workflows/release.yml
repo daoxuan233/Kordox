@@ -121,7 +121,7 @@ jobs:
 
   android:
     needs: hygiene
-    if: github.ref == 'refs/tags/v0.2.1-public'
+    if: github.ref == 'refs/tags/v0.2.1-public' && vars.KORDOX_ANDROID_APP_ID != '' && vars.KORDOX_COMPANION_RP_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -194,7 +194,7 @@ jobs:
 
   release:
     needs: [build, android]
-    if: github.ref == 'refs/tags/v0.2.1-public'
+    if: always() && github.ref == 'refs/tags/v0.2.1-public' && needs.build.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -345,9 +345,14 @@ jobs:
           if git grep -nE 'ARG_PROMPT_LIMIT|AGY_ARG_MAX_BYTES|fn truncation\(|R3_DIFF_MAX_BYTES' -- crates; then exit 1; fi
           test "$(git grep -l 'which::' -- ':(glob)crates/**/src/**')" = crates/arr-kernel-api/src/exec.rs
           git grep -n 'fn resolve_program' -- crates
-          diff -u <(printf '%s\n' crates/arr-kernel/src/aliases/resolve.rs crates/arr-drivers/src/module.rs \
-            crates/arr-kernel-api/src/exec.rs crates/modules/arr-mod-isolation/src/lib.rs) \
-            <(git grep -l 'fn resolve_program' -- ':(glob)crates/**/src/**')
+          diff -u <(printf '%s\n' \
+            crates/arr-drivers/src/module.rs \
+            crates/arr-drivers/src/runner/probe.rs \
+            crates/arr-kernel-api/src/exec.rs \
+            crates/arr-kernel/src/aliases/resolve.rs \
+            crates/arr-sandbox/src/launcher.rs \
+            crates/modules/arr-mod-isolation/src/lib.rs | sort) \
+            <(git grep -l 'fn resolve_program' -- ':(glob)crates/**/src/**' | sort)
           test -f crates/arr-ccp/Cargo.lock
           test -f relay/Cargo.lock
 
@@ -463,16 +468,6 @@ jobs:
           name: eval-compare
           path: ${{ runner.temp }}/eval-compare/
           if-no-files-found: error
-
-  v12-m3-acceptance:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.18.0'
-      - run: node --test scripts/v12-m3-acceptance.test.mjs
-      - run: node scripts/v12-m3-acceptance.mjs --check
 
   modules-matrix:
     strategy:

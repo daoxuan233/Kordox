@@ -28,6 +28,7 @@ env:
 
 jobs:
   android:
+    if: vars.KORDOX_ANDROID_APP_ID != '' && vars.KORDOX_COMPANION_RP_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

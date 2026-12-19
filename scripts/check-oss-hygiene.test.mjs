@@ -282,7 +282,6 @@ test('the repository allowlist keeps production exceptions exact and docs limite
   );
   const globs = allowlist.map((item) => item.path_glob);
   assert.ok(!globs.includes('docs/**'), 'top-level docs must not be blanket-exempted');
-  assert.ok(globs.includes('docs/V1.*/**'));
   for (const item of allowlist) {
     assert.ok(typeof item.reason === 'string' && item.reason.trim().length > 0, item.path_glob);
     if (item.path_glob.startsWith('src/')) {

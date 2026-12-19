@@ -2441,6 +2441,18 @@ impl FilesystemSandboxStore {
         Ok(view)
     }
 
+    pub async fn apply_queue_batch_with_events(
+        self,
+        storage: &Storage,
+        locks: &ProjectWriteLock,
+        req: MergeQueueApplyReq,
+        events: Option<crate::orchestrator::events::KernelEventSink>,
+    ) -> Result<MergeBatchReceipt, AppError> {
+        let actor = ActorContext::desktop_with_request(req.idempotency_key.clone());
+        self.apply_queue_batch_with_events_as(storage, locks, actor, req, events)
+            .await
+    }
+
     pub async fn apply_queue_batch_as(
         self,
         storage: &Storage,

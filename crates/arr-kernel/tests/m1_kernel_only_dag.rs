@@ -89,7 +89,7 @@ async fn exercise(installed: bool, confirm_placement: bool, multiple_seats: bool
     agy.sandbox.verified = caps.sandbox.verified.clone();
     rusqlite::Connection::open(&paths.db_path)?.execute(
         "INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version,verified_via,verified_at)
-         VALUES ('codex','local',?1,?3,'probe:local',1), ('agy','local',?2,?3,'probe:local',1)",
+         VALUES ('codex','local',?1,?3,'probe:local',1), ('reviewer','local',?2,?3,'probe:local',1)",
         rusqlite::params![serde_json::to_string(&caps)?, serde_json::to_string(&agy)?, ExeCaps::PROBE_VERSION],
     )?;
     let project = root.join("project");
@@ -101,8 +101,12 @@ async fn exercise(installed: bool, confirm_placement: bool, multiple_seats: bool
     let session = db.create_session(&project.id, "review".into()).await?.id;
     let mut config: Value =
         serde_json::from_str(include_str!("../../../config/model-aliases.e2e.json"))?;
-    config["executables"]["codex"]["command"] = json!(env::current_exe()?);
-    config["executables"]["agy"]["command"] = json!(env::current_exe()?);
+    let exe_path = env::current_exe()?;
+    config["executables"]["codex"]["command"] = json!(&exe_path);
+    let mut reviewer = config["executables"]["agy"].clone();
+    reviewer["command"] = json!(&exe_path);
+    config["executables"]["reviewer"] = reviewer;
+    config["aliases"]["hydrogen"]["executable"] = json!("reviewer");
 
     let process = Arc::new(FakeProcessLauncher::default());
     let builder = KernelBuilder::new(db.clone());
@@ -158,7 +162,7 @@ async fn exercise(installed: bool, confirm_placement: bool, multiple_seats: bool
             .ok_or("missing summary node")?;
         summarize.role_slot = Some("controller".into());
         summarize.binding = Some(NodeBinding {
-            driver_id: Some("agy".into()),
+            driver_id: Some("reviewer".into()),
             ..Default::default()
         });
     }
@@ -201,7 +205,9 @@ async fn exercise(installed: bool, confirm_placement: bool, multiple_seats: bool
         assert_eq!(targets.len(), if multiple_seats { 2 } else { 1 });
         assert!(targets.iter().any(|target| target["executable"] == "codex"));
         assert_eq!(
-            targets.iter().any(|target| target["executable"] == "agy"),
+            targets
+                .iter()
+                .any(|target| target["executable"] == "reviewer"),
             multiple_seats
         );
         req.confirm = Some(serde_json::from_value(detail)?);
