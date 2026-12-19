@@ -142,7 +142,15 @@ impl Fixture {
         &self,
         scenario: &Path,
     ) -> Result<(Child, String, String), Box<dyn std::error::Error>> {
-        let mut child = Command::new(&self.node)
+        let mut node_cmd = Command::new(&self.node);
+        #[cfg(target_os = "macos")]
+        if let Some(path) = std::env::var_os("PATH") {
+            // GitHub macos-latest puts Homebrew's symlinked git ahead of /usr/bin/git.
+            let mut dirs = vec![PathBuf::from("/usr/bin")];
+            dirs.extend(std::env::split_paths(&path));
+            node_cmd.env("PATH", std::env::join_paths(dirs)?);
+        }
+        let mut child = node_cmd
             .args([
                 "--listen",
                 "127.0.0.1:0",

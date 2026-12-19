@@ -343,7 +343,20 @@ async fn capacity_wait_has_system_preconsent_and_window_end_cancels_once() -> Re
     let stopped = rig.until(&run, |v| v.ended_at.is_some()).await?;
     assert_eq!(stopped.state, OrchestrationState::Cancelled);
     assert_eq!(stopped.error_message.as_deref(), Some("race_window_ended"));
-    assert_eq!(stopped.decisions.len(), v.decisions.len());
+    // Either or both of the two race seats may record a preconsented capacity wait
+    // before window end cancels the run, depending on which seat fails first.
+    let anchors: std::collections::BTreeSet<_> = stopped
+        .decisions
+        .iter()
+        .map(|d| d.anchor_span_id.as_deref())
+        .collect();
+    assert_eq!(anchors.len(), stopped.decisions.len());
+    assert!(stopped.decisions.iter().all(|d| {
+        d.kind == DecisionKind::CapacityExhausted
+            && d.state == DecisionState::Resolved
+            && d.choice == Some(DecisionChoiceKind::WaitAndResume)
+    }));
+    assert!((v.decisions.len()..=2).contains(&stopped.decisions.len()));
     assert_eq!(
         count(
             &lab,
