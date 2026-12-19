@@ -4,7 +4,7 @@ use arr_cnp::{
     crypto::Identity,
     error::AppError,
     node::{BundleAck, BundlePut, BUNDLE_ACK, BUNDLE_PUT},
-    rpc::{CnpRequest, PROTOCOL_VERSION},
+    rpc::{CnpRequest, SANDBOX_PROTOCOL_VERSION},
 };
 use arr_kernel::transport::wire::{
     tls,
@@ -47,7 +47,7 @@ pub async fn relay(
             let (mut client, controller) =
                 Wire::accept(socket, config.clone(), &node_peer.node).await?;
             assert_eq!(controller.id, identity.fingerprint());
-            assert_eq!(upstream.protocol(), PROTOCOL_VERSION);
+            assert_eq!(upstream.protocol(), SANDBOX_PROTOCOL_VERSION);
             trace.push(Trace::Protocol(client.protocol()));
             client.writer.send(&AuthStatus { paired: true }).await?;
             let mut drop_next = false;

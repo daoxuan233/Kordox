@@ -17,7 +17,7 @@ use arr_cnp::{
     error::ErrorCode,
     execution::{AbortReason, AgentEvent, EnvPlan, ProgramKind, PromptDelivery},
     node::{NodeHello, NODE_HELLO},
-    rpc::PROTOCOL_VERSION,
+    rpc::{PROTOCOL_VERSION, SANDBOX_PROTOCOL_VERSION},
     types::{
         Effort, RemoteJobCancelReq, RemoteJobMergeReq, RemoteJobReq, RemoteJobReviewReq,
         RemoteReviewDecision, Role,
@@ -292,11 +292,11 @@ async fn lan_git_bundle_reconnects_at_v02_and_sends_only_missing_chunks() -> Tes
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(20), trace).await???,
         [
-            Trace::Protocol(PROTOCOL_VERSION),
+            Trace::Protocol(SANDBOX_PROTOCOL_VERSION),
             Trace::Bitmap(vec![false, false]),
             Trace::Part("0".into()),
             Trace::Dropped("1".into()),
-            Trace::Protocol(PROTOCOL_VERSION),
+            Trace::Protocol(SANDBOX_PROTOCOL_VERSION),
             Trace::Bitmap(vec![true, false]),
             Trace::Part("1".into()),
         ]

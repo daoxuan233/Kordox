@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use arr_cnp::rpc::PROTOCOL_VERSION;
+use arr_cnp::rpc::SANDBOX_PROTOCOL_VERSION;
 use arr_kernel::transport::wire as controller_wire;
 use arr_kernel::{
     devices::DevicePairLanReq,
@@ -211,18 +211,18 @@ pub async fn transfer(
     storage.upsert_device(device, None).await?;
 
     let span = SPAN;
-    assert_eq!(PROTOCOL_VERSION, "cnp/0.2");
+    assert_eq!(SANDBOX_PROTOCOL_VERSION, "cnp/0.3");
     let count = lan
         .transfer_context(pin, span, &manifest, Arc::new(FixtureCache(data.clone())))
         .await?;
     assert_eq!(count, hashes.len());
     let mut expected = vec![
-        Trace::Protocol(PROTOCOL_VERSION),
+        Trace::Protocol(SANDBOX_PROTOCOL_VERSION),
         Trace::Bitmap(vec![false; hashes.len()]),
     ];
     expected.extend(hashes[..=resume_index].iter().cloned().map(Trace::Part));
     expected.push(Trace::Dropped(hashes[resume_index + 1].clone()));
-    expected.push(Trace::Protocol(PROTOCOL_VERSION));
+    expected.push(Trace::Protocol(SANDBOX_PROTOCOL_VERSION));
     expected.push(Trace::Bitmap(
         (0..hashes.len()).map(|i| i <= resume_index).collect(),
     ));

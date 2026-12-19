@@ -155,7 +155,13 @@ async fn verifier_argv0_checks_survive_merge() -> Result {
         ErrorCode::ExecutionModeForbidden
     );
     let mut s = spec()?;
-    s.program = Path::new("git").into();
+    // Homebrew's git on macOS runners is a symlink, so pin_launch_file refuses it before verify_direct.
+    s.program = Path::new(if cfg!(target_os = "macos") {
+        "ls"
+    } else {
+        "git"
+    })
+    .into();
     s.verify_direct = true;
     assert_eq!(
         supervisor.spawn(s).await.unwrap_err().code,
