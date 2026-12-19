@@ -28,7 +28,10 @@ import {
   type StepState,
   type StepView,
 } from '../../ipc/types';
-import type { CliPillId, CliPillTone } from '../../state/cliStatus';
+import { remotePillId, type CliPillId, type CliPillTone } from '../../state/cliStatus';
+import { transportKindLabel } from '../../state/nodes';
+// M1-F05（M0·F07 R1 m5）：风险标记规则只从轻量独立模块引用（零运行时依赖），不经编排卡片规则模块
+import { RISK_PASS_LABEL, riskFlagsOf } from '../chat/riskFlags';
 
 /* ───────────────────────── 语气（画布自建的纯状态样式映射） ───────────────────────── */
 
@@ -68,11 +71,12 @@ export function toneOfPill(tone: CliPillTone): CanvasTone {
   return tone;
 }
 
+/** 角色展示名（Q5 = A）：遗留角色码只作内部键，界面显示中立槽位名（与 chat/spanMeta · ROLE_LABEL 一致）。 */
 export const ROLE_LABEL: Readonly<Record<Role, string>> = {
   controller: '中控',
-  claude: 'Claude',
-  gemini: 'Gemini',
-  codex: 'Codex',
+  claude: '规划',
+  gemini: '审查',
+  codex: '执行',
 };
 
 /** 角色识别色点（canvas.css `.dot.claude / .gemini / .codex`，中控沿用 layout.css `.dot.ctrl`）。 */
@@ -135,16 +139,17 @@ export const NODE_SPECS: Readonly<Record<CanvasNodeId, CanvasNodeSpec>> = {
     id: 'claude',
     role: 'claude',
     modId: '主控 · 架构与综合',
-    title: 'Claude 主控',
+    title: '规划',
     desc: '综合两份方案 · 签发任务卡 · 审查交付结果',
-    pill: 'claude@mac-1',
+    // 远端算力池胶囊（`<工具>@remote`，按工具汇总任意非本机传输的节点，不绑定具体传输或节点 ID）
+    pill: remotePillId('claude'),
     rect: { x: 60, y: 220, w: 344, h: 164 },
   },
   gemini: {
     id: 'gemini',
     role: 'gemini',
     modId: '协同 · 独立互审',
-    title: 'Gemini 协同审查',
+    title: '审查',
     desc: '独立提出方案（关闭审查也会保留）· 互审方案 · 审阅任务卡',
     pill: 'agy',
     rect: { x: 588, y: 220, w: 344, h: 164 },
@@ -154,7 +159,7 @@ export const NODE_SPECS: Readonly<Record<CanvasNodeId, CanvasNodeSpec>> = {
     role: null,
     modId: '派发 · 任务流转',
     title: '任务派发',
-    desc: 'Claude 签发带写入范围的任务卡，经审阅后派发给 Codex 执行',
+    desc: '规划席位签发带写入范围的任务卡，经审阅后派发给执行席位',
     pill: null,
     rect: { x: 60, y: 426, w: 344, h: 72 },
   },
@@ -162,7 +167,7 @@ export const NODE_SPECS: Readonly<Record<CanvasNodeId, CanvasNodeSpec>> = {
     id: 'codex',
     role: 'codex',
     modId: '执行 · 沙箱实现',
-    title: 'Codex 执行',
+    title: '执行',
     desc: '在隔离的沙箱副本中实现，不直接改动你的项目',
     pill: 'codex',
     rect: { x: 60, y: 530, w: 344, h: 132 },
@@ -250,7 +255,7 @@ export const EDGE_SPECS: readonly EdgeSpec[] = [
     gate: null,
     dashed: false,
     arrow: true,
-    label: '中控派发 · Claude 提案',
+    label: '中控派发 · 规划提案',
   },
   {
     id: 'r1',
@@ -259,7 +264,7 @@ export const EDGE_SPECS: readonly EdgeSpec[] = [
     gate: 'r1',
     dashed: false,
     arrow: false,
-    label: 'R1 方案互审 · Gemini 独立提案',
+    label: 'R1 方案互审 · 审查独立提案',
   },
   {
     id: 'assign',
@@ -286,7 +291,7 @@ export const EDGE_SPECS: readonly EdgeSpec[] = [
     gate: null,
     dashed: false,
     arrow: true,
-    label: '派发 Codex 沙箱执行',
+    label: '派发沙箱执行',
   },
   {
     id: 'r3',
@@ -375,7 +380,7 @@ export const LINKED_PORTS: ReadonlySet<string> = new Set(
 export function edgeOfStep(step: Pick<StepView, 'kind' | 'role'>): EdgeId | null {
   switch (step.kind) {
     case 'proposal':
-      // D4 铁律：Gemini 独立提案沿 R1 边交给 Claude 综合（关总闸也照常派发）
+      // D4 铁律：审查席位（gemini）的独立提案沿 R1 边交给规划席位综合（关总闸也照常派发）
       return step.role === 'gemini' ? 'r1' : 'invoke';
     case 'r1_review':
       return 'r1';
@@ -496,7 +501,7 @@ export function r3SwitchText(on: boolean, limit: number): string {
 
 /** 「R1 开 · R2 关 · R3 2 轮」（总闸关闭时三项一律为关）。 */
 export function reviewSummary(review: ReviewConfig): string {
-  if (!review.master) return '总闸关（保留 Gemini 独立提案）';
+  if (!review.master) return '总闸关（保留审查独立提案）';
   const r3 = review.r3 ? `R3 ${review.r3Limit} 轮` : 'R3 关';
   return `R1 ${review.r1 ? '开' : '关'} · R2 ${review.r2 ? '开' : '关'} · ${r3}`;
 }
@@ -580,23 +585,28 @@ export interface RoleBay {
   node: string | null;
   runner: RunnerKind | null;
   mode: BayMode | null;
-  /** 「mac-1 · mac-bridge」「Local Win · 原生 CLI」。 */
+  /** 「<节点展示名> · SSH」「<节点展示名> · 原生 CLI」（传输只呈现中立的方式标签）。 */
   location: string | null;
   /** RouteEntryView.adjustment：自动回落 / 告警原因（非空时必须显示）。 */
   adjustment: string | null;
 }
 
+/**
+ * 参数舱 Runner 读数：本机 = LocalCliRunner；其余 runner 均为外部传输 ID（V1.2 · bindings/RunnerKind），只显示
+ * 中立的传输方式（state/nodes · transportKindLabel：SSH / 局域网 / 扩展通道），不写死任何传输插件或设备名。
+ */
 export function runnerLabel(runner: RunnerKind | null): string {
-  if (runner === 'mac-bridge') return 'MacBridgeCliRunner';
+  if (!runner) return '未记录';
   if (runner === 'local') return 'LocalCliRunner';
-  return '未记录';
+  return `远端 · ${transportKindLabel(runner)}`;
 }
 
+/** 「<节点展示名> · 原生 CLI」（本机）/「<节点展示名> · SSH」（远端：中立的传输方式标签）；runner 缺失时只显示节点。 */
 export function locationText(snapshot: AliasSnapshot | null, node: string, runner: RunnerKind | null): string {
   const display = snapshot?.nodes.find((item) => item.id === node)?.display ?? node;
-  if (runner === 'mac-bridge') return `${display} · mac-bridge`;
+  if (!runner) return display;
   if (runner === 'local') return `${display} · 原生 CLI`;
-  return display;
+  return `${display} · ${transportKindLabel(runner)}`;
 }
 
 function aliasTitleOf(snapshot: AliasSnapshot | null, alias: string): string {
@@ -746,17 +756,43 @@ export function r3Progress(
   return { on: gateEffective(run.review, 'r3'), round, limit: run.review.r3Limit + extra };
 }
 
-/** BRIDGE 模块的任务卡摘要（只读 run.taskCards，不推断）。 */
-export function taskCardSummary(run: Pick<OrchestrationRunView, 'taskCards'>): string {
+/**
+ * 派发模块的任务卡摘要结构（只读 run.taskCards，不推断）：摘要文案 + 「带风险通过」放行状态
+ * （M0-F03 · F03 R1 m7：`TaskCardView.riskFlags` 非空即带风险通过，规整口径与 chat/orchMeta.riskFlagsOf 一致）。
+ */
+export interface TaskCardDigest {
+  /** 「3 张任务卡 · 已派发 2 · R2 退回 1 · 带风险通过 1」。 */
+  text: string;
+  /** riskFlags 非空（带风险通过）的任务卡数。 */
+  riskCards: number;
+  /** 全部任务卡的风险标记：逐卡规整后合并去重，保持卡片与后端顺序；空 = 没有带风险通过的任务卡。 */
+  riskFlags: string[];
+}
+
+export function taskCardDigest(run: Pick<OrchestrationRunView, 'taskCards'>): TaskCardDigest {
   const cards = run.taskCards;
-  if (cards.length === 0) return '尚未签发任务卡';
+  if (cards.length === 0) return { text: '尚未签发任务卡', riskCards: 0, riskFlags: [] };
+  const riskFlags: string[] = [];
+  let riskCards = 0;
+  for (const card of cards) {
+    const flags = riskFlagsOf(card);
+    if (flags.length === 0) continue;
+    riskCards += 1;
+    for (const flag of flags) if (!riskFlags.includes(flag)) riskFlags.push(flag);
+  }
   const dispatched = cards.filter((card) => card.stage === 'dispatched').length;
   const returned = cards.filter((card) => card.r2Result === 'returned').length;
   const skipped = cards.filter((card) => card.r2Result === 'skipped').length;
   const parts = [`${cards.length} 张任务卡`, `已派发 ${dispatched}`];
   if (returned > 0) parts.push(`R2 退回 ${returned}`);
   if (skipped > 0) parts.push(`R2 短路 ${skipped}`);
-  return parts.join(' · ');
+  if (riskCards > 0) parts.push(`${RISK_PASS_LABEL} ${riskCards}`);
+  return { text: parts.join(' · '), riskCards, riskFlags };
+}
+
+/** 派发模块的任务卡摘要文案（= taskCardDigest(run).text）。 */
+export function taskCardSummary(run: Pick<OrchestrationRunView, 'taskCards'>): string {
+  return taskCardDigest(run).text;
 }
 
 /* ───────────────────────── 回放（只按 DB 步骤的真实时间重演） ───────────────────────── */

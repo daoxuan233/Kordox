@@ -39,7 +39,7 @@ const SCENES = Object.freeze({
   'board-empty': [320, 200],
   'board-no-waiting': [320, 200],
   'canvas-idle': [320, 200],
-  'bridge-offline': [320, 200],
+  'remote-offline': [320, 200],
 });
 const THEMES = ['dark', 'light'];
 

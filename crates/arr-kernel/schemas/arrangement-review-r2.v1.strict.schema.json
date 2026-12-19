@@ -1,0 +1,86 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "cards": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "pattern": "^TC-[0-9]{2}$",
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "pass",
+              "returned"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "note",
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "maxItems": 6,
+      "type": "array"
+    },
+    "points": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "blocking",
+              "major",
+              "minor"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "severity",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "revisedPosition": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "changes_requested",
+        "blocking"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "cards",
+    "points",
+    "revisedPosition",
+    "verdict"
+  ],
+  "type": "object"
+}

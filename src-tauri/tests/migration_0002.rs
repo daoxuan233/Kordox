@@ -7,14 +7,15 @@ use test_support::AssertValue as _;
 use std::{fs, path::Path};
 
 use arrangement_studio::{
-    error::ErrorCode, ipc::dto::WriteIsolationMode, paths::AppPaths, storage::Storage,
+    error::ErrorCode, ipc::dto::WriteIsolationMode, paths::AppPaths,
+    sandbox::LEGACY_ISO_REF_NAMESPACE, storage::Storage,
 };
 use rusqlite::{ffi, params, Connection, OpenFlags};
 use rusqlite_migration::{Migrations, M};
 use sha2::{Digest, Sha256};
 
-const M1: &str = include_str!("../../crates/arr-core/migrations/0001_init.sql");
-const M2: &str = include_str!("../../crates/arr-core/migrations/0002_m2_orchestration.sql");
+const M1: &str = include_str!("../../crates/arr-kernel/migrations/0001_init.sql");
+const M2: &str = include_str!("../../crates/arr-kernel/migrations/0002_m2_orchestration.sql");
 const BACKUP: &str = "arrangement.db.pre-0002.bak";
 const M1_USAGE: &str = "SELECT id FROM tool_events WHERE shape_type = 'tool' AND title = 'Usage'
     AND target IS NULL AND detail_text IS NULL AND duration_ms IS NULL
@@ -55,7 +56,7 @@ fn count(db: &Connection, sql: &str) -> usize {
 }
 
 fn assert_latest(db: &Connection) {
-    assert_eq!(version(db), 6);
+    assert_eq!(version(db), 14);
     assert!(!db
         .prepare("PRAGMA foreign_key_check")
         .assert_value()
@@ -127,7 +128,7 @@ fn fixture(path: &Path) -> Connection {
              model_alias, cli_model, effort, exec_node, runner, aliases_revision, state, queued_at,
              dispatched_at, started_at, ended_at, transcript_lines, transcript_sha256)
              VALUES (?1, 'session', ?2, 'controller', 'openai', 'codex', 'sol', 'fixture',
-             'high', 'local-win', 'local', 'm1', 'done', 0, 1, 2, 3, 4, ?3)",
+             'high', 'local', 'local', 'm1', 'done', 0, 1, 2, 3, 4, ?3)",
             params![span, turn, sha],
         )
         .assert_value();
@@ -252,7 +253,7 @@ fn assert_upgrade(paths: &AppPaths, before: &M1Audit) {
         0,
     );
     println!(
-        "user_version=6 foreign_key_check=0 spans={} tool_events={} span_usage={} v_tool_events={} transcripts={} equal_sha256={} backup_version=1",
+        "user_version=14 foreign_key_check=0 spans={} tool_events={} span_usage={} v_tool_events={} transcripts={} equal_sha256={} backup_version=1",
         before.spans, before.tool_ids.len(), before.legacy_ids.len(),
         before.tool_ids.len() - before.legacy_ids.len(), before.transcript_rows.len(), before.shas.len(),
     );
@@ -266,6 +267,8 @@ fn empty_database_migrates_without_backup() {
     let dir = tempfile::tempdir().assert_value();
     let paths = paths(dir.path());
     let _storage = Storage::init(&paths).assert_value();
+    assert!(!paths.data_dir.join("arrangement.db.pre-0008.bak").exists());
+    assert!(!paths.data_dir.join("arrangement.db.pre-0009.bak").exists());
     let db = Connection::open(&paths.db_path).assert_value();
     assert_latest(&db);
     assert!(!dir.path().join(BACKUP).exists());
@@ -277,12 +280,12 @@ fn empty_database_migrates_without_backup() {
         "review_rounds",
         "span_usage",
         "sandbox_outputs",
-        "bridge_isolation_refs",
+        "legacy_isolation_refs",
         "v_tool_events",
     ] {
         assert_eq!(count(&db, &format!("SELECT count(*) FROM {table}")), 0);
     }
-    println!("empty: user_version=6 foreign_key_check=0 M2 tables=8 view=1 backup=absent");
+    println!("empty: user_version=14 foreign_key_check=0 M2 tables=8 view=1 backup=absent");
 }
 
 #[test]
@@ -384,10 +387,14 @@ fn every_m2_check_rejects_invalid_values_and_pending_decisions_are_unique() {
          VALUES ('review', 'run', 'r2', 1, 'claude', 'step', 0);
          INSERT INTO sandbox_outputs (id, run_id, task_card_id, step_id, attempt, rel_path,
              change_kind, in_scope, sha256, bytes, stored_rel, created_at)
-         VALUES ('output', 'run', 'card', 'step', 1, 'src/new.txt', 'added', 1, NULL, 0, NULL, 0);
-         INSERT INTO bridge_isolation_refs (project_id, ref_name, base_sha, origin, state,
+         VALUES ('output', 'run', 'card', 'step', 1, 'src/new.txt', 'added', 1, NULL, 0, NULL, 0);",
+    )
+    .assert_value();
+    db.execute(
+        "INSERT INTO legacy_isolation_refs (project_id, ref_name, base_sha, origin, state,
              created_at, updated_at)
-         VALUES ('p', 'refs/heads/bridge-iso/s1', hex(zeroblob(20)), 'recorded', 'held', 0, 0);",
+         VALUES ('p', ?1, hex(zeroblob(20)), 'recorded', 'held', 0, 0);",
+        [format!("{LEGACY_ISO_REF_NAMESPACE}s1")],
     )
     .assert_value();
 
@@ -464,7 +471,7 @@ fn every_m2_check_rejects_invalid_values_and_pending_decisions_are_unique() {
             &[
                 "gate = 'bogus'",
                 "round = 0",
-                "reviewer_role = 'controller'",
+                "reviewer_role = 'bogus'",
                 "verdict = 'bogus'",
                 "points_json = 'bad'",
                 "gate = 'r1'",
@@ -493,7 +500,7 @@ fn every_m2_check_rejects_invalid_values_and_pending_decisions_are_unique() {
             ],
         ),
         (
-            "bridge_isolation_refs",
+            "legacy_isolation_refs",
             &[
                 "ref_name = 'refs/heads/main'",
                 "base_sha = 'short'",

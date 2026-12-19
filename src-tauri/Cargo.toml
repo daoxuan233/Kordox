@@ -1,22 +1,47 @@
 [package]
 name = "arrangement-studio"
-version = "1.2.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [features]
+default = ["mod-drivers", "mod-isolation", "mod-gates", "mod-context", "mod-smdp", "local-share", "mod-companion", "mod-sandbox", "mod-contracts", "mod-memory"]
+mod-sandbox = ["dep:arr-sandbox", "dep:arr-kernel-api", "dep:toml"]
+mod-drivers = ["dep:arr-drivers"]
+mod-isolation = ["dep:arr-mod-isolation"]
+mod-gates = ["dep:arr-mod-gates"]
+mod-context = ["dep:arr-mod-context"]
+mod-smdp = ["dep:arr-mod-smdp"]
+mod-contracts = ["dep:arr-mod-contracts"]
+mod-memory = ["dep:arr-mod-memory"]
+local-share = ["dep:asnode"]
+mod-companion = ["dep:arr-mod-companion", "dep:arr-kernel-api", "dep:rustls"]
 custom-protocol = ["tauri/custom-protocol"]
 e2e-hooks = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
+arr-sandbox = { path = "../crates/arr-sandbox", optional = true }
+toml = { version = "1", optional = true }
 arr-cnp = { path = "../crates/arr-cnp" }
-arr-drivers = { path = "../crates/arr-drivers" }
-arr-core = { path = "../crates/arr-core" }
+arr-drivers = { path = "../crates/arr-drivers", optional = true }
+arr-mod-gates = { path = "../crates/modules/arr-mod-gates", optional = true }
+arr-mod-isolation = { path = "../crates/modules/arr-mod-isolation", optional = true }
+arr-kernel = { path = "../crates/arr-kernel" }
+kordox-eval = { path = "../tools/kordox-eval" }
+arr-kernel-api = { path = "../crates/arr-kernel-api", optional = true }
+arr-mod-context = { path = "../crates/modules/arr-mod-context", optional = true }
+arr-mod-smdp = { path = "../crates/modules/arr-mod-smdp", optional = true }
+arr-mod-contracts = { path = "../crates/modules/arr-mod-contracts", optional = true }
+arr-mod-memory = { path = "../crates/modules/arr-mod-memory", optional = true }
+arr-mod-companion = { path = "../crates/modules/arr-mod-companion", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+asnode = { path = "../crates/asnode", optional = true }
 async-trait = "0.1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
@@ -37,6 +62,9 @@ uuid = { version = "1", features = ["v7", "serde"] }
 which = "8"
 
 [dev-dependencies]
+arr-kernel-api = { path = "../crates/arr-kernel-api", features = ["test-util"] }
+arr-mod-context = { path = "../crates/modules/arr-mod-context", features = ["test-hooks"] }
+arr-mod-isolation = { path = "../crates/modules/arr-mod-isolation", features = ["test-hooks"] }
 jsonschema = { version = "0.63", default-features = false }
 pretty_assertions = "1"
 sysinfo = "0.38"

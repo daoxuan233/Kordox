@@ -73,9 +73,9 @@ function template(id: string, name: string, builtin = false): WorkflowTemplateSp
     builtin,
     dispatcher: { enabled: true, summaryModel: null, effort: null },
     nodes: [
-      { id: 'design', label: '架构设计', kind: 'proposal', roleSlot: 'lead', writePermission: 'read_only', promptTemplate: '设计',
+      { id: 'design', label: '架构设计', kind: 'proposal', slot: 'planner', writePermission: 'read_only', promptTemplate: '设计',
         binding: null, x: 0, y: 0 },
-      { id: 'report', label: '汇总输出', kind: 'summarize', roleSlot: 'controller', writePermission: 'read_only',
+      { id: 'report', label: '汇总输出', kind: 'summarize', slot: 'controller', writePermission: 'read_only',
         promptTemplate: '汇总', binding: null, x: 0, y: 150 },
     ],
     edges: [{ id: 'design-report', from: 'design', to: 'report', condition: null, label: null }],

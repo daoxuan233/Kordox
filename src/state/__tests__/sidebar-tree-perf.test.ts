@@ -20,7 +20,7 @@ function fixture(): { projects: Project[]; sessions: SessionSummary[] } {
     uiCollapsed: false,
     sortOrder: i,
     createdAt: i,
-    bridgeProjectId: null,
+    remoteProjectId: null,
   }));
   const sessions: SessionSummary[] = projects.flatMap((project, pi) =>
     Array.from({ length: 50 }, (_, si) => {

@@ -4,20 +4,27 @@
  * 当激活模板不是内置官方流程（或所展示 run 携带自定义 workflowTemplate）时替代 6 节点 DagBoard：
  *   - 节点按模板 (x, y) 排布并按容器宽度等比缩放（坐标重叠时按依赖层级自动排布），四向端口；
  *   - 连线为带方向箭头的贝塞尔曲线，带条件的连线（审阅通过后 / 退回重做时 / 存在分歧时）标注条件；
- *   - 审阅门禁显示「退回 → 目标 · 最多 N 轮」徽章（实时 / 回放显示当前轮次）；
+ *   - 审阅门禁显示「退回 目标 · 最多 N 轮」/「退回 目标 · 不限轮」徽章（实时 / 回放显示「r / N 轮」或「已第 r 轮 / 不限」），
+ *     并标注运行时实际生效的耗尽策略（耗尽暂停 / 带风险放行）：旧值 continue 与未完成风险确认的带风险放行
+ *     与后端一致按暂停处理，不再把非暂停策略一律视为自动放行（M0-F03）；
+ *   - 不限轮（`maxRounds = 0`，F03 R1 m1）：该门禁所在的审阅节点卡头显示「不限轮数」警示徽标（悬停 / 无障碍描述给出
+ *     调用成本与人工监督提醒），画板上方另有一条常驻提示列出这些节点（蓝图 / 实时 / 回放均显示）；
  *   - 蓝图：节点显示执行器绑定（未绑定 = 自动匹配）、逻辑槽位（悬停说明弹性复用）与沙箱读写护栏；
+ *     模板仍含已废弃的 continue 策略时，画板上方提示迁移；
  *   - 实时 / 回放：按 step.workflowNodeId 点亮节点状态胶囊；只有实时跟随且在跑时连线带 .active-flow。
  * SVG 不带任何 fill / stroke 属性，颜色全部来自 canvas.css 的 CSS 变量（FA-01）。
  */
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { ShieldCheck, TriangleAlert } from 'lucide-react';
 import { Icon } from '../Icon';
 import type { StepView, WorkflowTemplateSpec } from '../../ipc/types';
 import { badgeClass, clampZoom, FIT_MAX, FIT_MIN, STEP_STATE_LABEL, STEP_STATE_TONE, type ViewportState } from './canvasModel';
 import { useCanvasStore } from './canvasStore';
 import {
   EDGE_CONDITION_LABEL,
+  GATE_EXHAUSTION_TAG,
+  GATE_UNLIMITED_NOTE,
   NODE_KIND_LABEL,
   SANDBOX_GUARD_NOTE,
   SLOT_REUSE_HINT,
@@ -26,8 +33,14 @@ import {
   customNodePill,
   customNodeRuntime,
   edgeGeometry,
+  effectiveExhaustion,
+  gateAtLimit,
+  gateBadgeText,
+  gateHint,
   gateRound,
+  isUnlimitedRounds,
   layoutCustom,
+  legacyExhaustionGates,
   nodeTitle,
   slotLabel,
   type CustomNodeRuntime,
@@ -46,6 +59,16 @@ export interface CustomDagViewProps {
 
 const NO_STEPS: readonly StepView[] = [];
 const SANITIZE_ID = /[^A-Za-z0-9_-]/g;
+
+/** 不限轮门禁（maxRounds = 0，F03 R1 m1）的完整提醒：画板上方提示的标题、节点徽标的悬停与无障碍描述。 */
+export const UNLIMITED_ROUNDS_BADGE = '不限轮数 · 注意调用成本 / 需人工监督';
+const UNLIMITED_ROUNDS_TITLE = `${UNLIMITED_ROUNDS_BADGE}：${GATE_UNLIMITED_NOTE}`;
+/**
+ * 节点卡头徽标的可见文案（节点卡仅 208 宽）：卡头没有其他徽标时用短句；已有状态胶囊或沙箱徽标时只留「不限」，
+ * 完整提醒见悬停、无障碍描述与画板上方的常驻提示。
+ */
+const UNLIMITED_CARD_TEXT = '不限轮 · 注意成本';
+const UNLIMITED_CARD_TEXT_COMPACT = '不限';
 
 interface Transform {
   scale: number;
@@ -97,6 +120,12 @@ export function CustomDagView({ template, mode, steps, driverNames }: CustomDagV
     return map;
   }, [template, shownSteps]);
   const titles = useMemo(() => new Map(template.nodes.map((node): [string, string] => [node.id, nodeTitle(node)])), [template]);
+  const legacyGates = useMemo(() => legacyExhaustionGates(template), [template]);
+  // 不限轮门禁所在的审阅节点（按模板节点顺序，去重）
+  const unlimitedNodes = useMemo(() => {
+    const ids = new Set(template.gates.filter((gate) => isUnlimitedRounds(gate.maxRounds)).map((gate) => gate.reviewNodeId));
+    return template.nodes.filter((node) => ids.has(node.id)).map((node) => node.id);
+  }, [template]);
 
   const edges = useMemo(
     () =>
@@ -148,6 +177,24 @@ export function CustomDagView({ template, mode, steps, driverNames }: CustomDagV
 
   return (
     <div className="dag-shell cdag-shell" ref={shellRef}>
+      {blueprint && legacyGates.length > 0 && (
+        <p className="cdag-legacy" role="note" data-testid="cdag-legacy-note">
+          <Icon icon={TriangleAlert} size="xs" />
+          <span>
+            该流程有 {legacyGates.length} 个审阅门禁使用已废弃的「耗尽后按当前结果继续」策略：运行时一律按「耗尽后暂停等待人工」处理；
+            进入「编辑流程」后会自动迁移，保存即可同步。
+          </span>
+        </p>
+      )}
+      {unlimitedNodes.length > 0 && (
+        <p className="cdag-legacy cdag-unlimited-note" role="note" data-testid="cdag-unlimited-note">
+          <Icon icon={TriangleAlert} size="xs" />
+          <span>
+            <strong>{UNLIMITED_ROUNDS_BADGE}</strong>：{unlimitedNodes.map((id) => titles.get(id) ?? id).join('、')}
+            的审阅门禁不限退回轮数。{GATE_UNLIMITED_NOTE}
+          </span>
+        </p>
+      )}
       <div
         className="dag-viewport"
         style={{ height: transform.height }}
@@ -216,17 +263,29 @@ export function CustomDagView({ template, mode, steps, driverNames }: CustomDagV
             const runtime = runtimes.get(node.id) ?? null;
             const running = runtime?.running ?? false;
             const pill = blueprint ? null : customNodePill(runtime, STEP_STATE_LABEL, STEP_STATE_TONE);
-            const slot = slotLabel(node.roleSlot);
+            const slot = slotLabel(node.slot);
             const sandbox = node.writePermission === 'sandbox_write';
+            const unlimited = unlimitedNodes.includes(node.id);
             const classes = ['dag-node', 'cdag-node', `kind-${node.kind}`];
             if (running) classes.push('running');
             if (sandbox) classes.push('is-sandbox');
+            const stripBadge = pill ? (
+              <span className={badgeClass(pill.tone)} data-node-state={node.id} data-step-id={pill.stepId ?? undefined}>
+                {pill.text}
+              </span>
+            ) : sandbox ? (
+              <span className="pill-badge warn cdag-guard" title={SANDBOX_GUARD_NOTE} data-guard={node.id}>
+                <Icon icon={ShieldCheck} size="xs" />
+                沙箱读写
+              </span>
+            ) : null;
             return (
               <article
                 key={node.id}
                 className={classes.join(' ')}
                 data-node={node.id}
                 data-running={running ? 'true' : 'false'}
+                data-unlimited-rounds={unlimited ? 'true' : undefined}
                 style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
                 aria-label={titles.get(node.id)}
               >
@@ -242,17 +301,22 @@ export function CustomDagView({ template, mode, steps, driverNames }: CustomDagV
                     <span className={running ? 'dot run' : 'dot idle'} aria-hidden="true" />
                     {NODE_KIND_LABEL[node.kind]}
                   </span>
-                  {pill ? (
-                    <span className={badgeClass(pill.tone)} data-node-state={node.id} data-step-id={pill.stepId ?? undefined}>
-                      {pill.text}
+                  {unlimited ? (
+                    <span className="node-strip-end">
+                      <span
+                        className="pill-badge warn cdag-unlimited"
+                        role="note"
+                        data-unlimited={node.id}
+                        title={UNLIMITED_ROUNDS_TITLE}
+                        aria-label={UNLIMITED_ROUNDS_TITLE}
+                      >
+                        <Icon icon={TriangleAlert} size="xs" />
+                        {stripBadge ? UNLIMITED_CARD_TEXT_COMPACT : UNLIMITED_CARD_TEXT}
+                      </span>
+                      {stripBadge}
                     </span>
                   ) : (
-                    sandbox && (
-                      <span className="pill-badge warn cdag-guard" title={SANDBOX_GUARD_NOTE} data-guard={node.id}>
-                        <Icon icon={ShieldCheck} size="xs" />
-                        沙箱读写
-                      </span>
-                    )
+                    stripBadge
                   )}
                 </div>
                 <div className="node-body">
@@ -275,22 +339,33 @@ export function CustomDagView({ template, mode, steps, driverNames }: CustomDagV
             if (!box) return null;
             // 同一审阅节点的多个门禁纵向错开
             const stack = template.gates.slice(0, index).filter((item) => item.reviewNodeId === gate.reviewNodeId).length;
-            const round = gateRound(gate, shownSteps);
+            const round = blueprint ? null : gateRound(gate, shownSteps);
             const target = titles.get(gate.targetNodeId) ?? gate.targetNodeId;
-            const text = blueprint ? `退回 ${target} · 最多 ${gate.maxRounds} 轮` : `退回 ${target} · ${round} / ${gate.maxRounds} 轮`;
+            const text = gateBadgeText(gate, target, round);
+            const policy = effectiveExhaustion(gate);
+            const hint = gateHint(gate);
+            const classes = ['cdag-gate', `policy-${policy}`];
+            if (gateAtLimit(gate, round)) classes.push('is-limit');
+            if (isUnlimitedRounds(gate.maxRounds)) classes.push('is-unlimited');
+            if (gate.onExhausted === 'continue') classes.push('is-legacy');
             return (
               <span
                 key={gate.id}
-                className={`cdag-gate${!blueprint && round >= gate.maxRounds ? ' is-limit' : ''}`}
+                className={classes.join(' ')}
                 data-gate-id={gate.id}
-                title={
-                  gate.onExhausted === 'halt_for_user'
-                    ? '审阅退回超过上限时暂停，等你决定是否继续'
-                    : '审阅退回超过上限时按当前结果继续'
-                }
+                data-exhaustion={policy}
+                data-max-rounds={gate.maxRounds}
+                role="note"
+                aria-label={`审阅门禁：${text} · ${GATE_EXHAUSTION_TAG[policy]}。${hint}`}
+                title={hint}
                 style={{ left: box.x + box.w + 10, top: box.y + 8 + stack * 26 }}
               >
-                {text}
+                <span className="cdag-gate-text" data-gate-text={gate.id}>
+                  {text}
+                </span>
+                <span className="cdag-gate-policy" data-gate-policy={gate.id}>
+                  {GATE_EXHAUSTION_TAG[policy]}
+                </span>
               </span>
             );
           })}

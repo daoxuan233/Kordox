@@ -1,0 +1,17 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-graph-v1","sha256":"2f936e34f6bc88dedd185a8a9d0824285acd8fc9c539d0d0b6a224487eaed6a8","builtin":false},"engine":"graph","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":500000,"synthetic":true}
+{"t":"event","seq":1,"kind":"run.started","schemaVersion":1,"payload":{"engine":"graph","host":"unified","state":"running","budget":{"maxTokens":1000}}}
+{"t":"event","seq":2,"kind":"step.queued","schemaVersion":1,"payload":{"step":"outline","attempt":1,"state":"pending"}}
+{"t":"event","seq":3,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"outline","attempt":1,"state":"running"}}
+{"t":"event","seq":4,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":700,"outputTokens":100,"costMicros":96}}
+{"t":"event","seq":5,"kind":"budget.warned","schemaVersion":1,"payload":{"dimension":"tokens","limit":1000,"used":800}}
+{"t":"event","seq":6,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":140,"outputTokens":60,"costMicros":30}}
+{"t":"event","seq":7,"kind":"step.completed","schemaVersion":1,"payload":{"step":"outline","attempt":1,"state":"completed"}}
+{"t":"event","seq":8,"kind":"budget.exceeded","schemaVersion":1,"payload":{"dimension":"tokens","limit":1000,"used":1000}}
+{"t":"event","seq":9,"kind":"decision.opened","schemaVersion":1,"payload":{"decision":"d1","kind":"budget_exceeded","rev":0}}
+{"t":"event","seq":10,"kind":"decision.resolved","schemaVersion":1,"payload":{"decision":"d1","kind":"budget_exceeded","choice":"raise_budget","rev":1}}
+{"t":"event","seq":11,"kind":"budget.raised","schemaVersion":1,"payload":{"dimension":"tokens","limit":1500}}
+{"t":"event","seq":12,"kind":"step.queued","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"pending"}}
+{"t":"event","seq":13,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"running"}}
+{"t":"event","seq":14,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":84,"outputTokens":22,"costMicros":14}}
+{"t":"event","seq":15,"kind":"step.completed","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"completed"}}
+{"t":"event","seq":16,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":2900}}

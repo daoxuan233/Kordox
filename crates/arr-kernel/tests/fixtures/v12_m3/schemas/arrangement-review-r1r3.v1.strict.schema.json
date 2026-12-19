@@ -1,0 +1,56 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "points": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "blocking",
+              "major",
+              "minor"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "severity",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "revisedPosition": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "changes_requested",
+        "blocking"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "points",
+    "revisedPosition",
+    "verdict"
+  ],
+  "type": "object"
+}

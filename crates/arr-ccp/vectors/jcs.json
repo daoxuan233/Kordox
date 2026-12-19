@@ -1,0 +1,20 @@
+[
+  {
+    "name": "confirm-gate-golden",
+    "input": {"payload":{"\ue000":null,"\ud800\udc00":[1e30,1e-7,1e-6,-0.0]},"reason":"remote_redispatch","tier":"t2"},
+    "canonical": "{\"payload\":{\"\ud800\udc00\":[1e+30,1e-7,0.000001,0],\"\ue000\":null},\"reason\":\"remote_redispatch\",\"tier\":\"t2\"}",
+    "encoded": "kordox.confirm_gate.v1\u001f{\"payload\":{\"\ud800\udc00\":[1e+30,1e-7,0.000001,0],\"\ue000\":null},\"reason\":\"remote_redispatch\",\"tier\":\"t2\"}",
+    "sha256_hex": "0a842b88ed011a7a50f7a34db5c4a259632145b901fba6ebf7cedc8b15e143d0"
+  },
+  {
+    "name": "rfc8785-numbers",
+    "input_text": "[333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001]",
+    "canonical": "[333333333.3333333,1e+30,4.5,0.002,1e-27]"
+  },
+  {"name":"smallest-subnormal","input_text":"5e-324","canonical":"5e-324"},
+  {"name":"largest-finite","input_text":"1.7976931348623157e308","canonical":"1.7976931348623157e+308"},
+  {"name":"round-halfway","input_text":"1.00000000000000011102230246251565404236316680908203125","canonical":"1"},
+  {"name":"above-halfway","input_text":"1.00000000000000011102230246251565404236316680908203126","canonical":"1.0000000000000002"},
+  {"name":"notation-boundaries","input_text":"[-0, -0.0, 1e21, 1e20, 1e-6, 1e-7]","canonical":"[0,0,1e+21,100000000000000000000,0.000001,1e-7]"},
+  {"name":"nested-escapes","input":{"b":[true,null,{"z":"\n\t\u000f","a":"\\\""}],"a":false},"canonical":"{\"a\":false,\"b\":[true,null,{\"a\":\"\\\\\\\"\",\"z\":\"\\n\\t\\u000f\"}]}"}
+]

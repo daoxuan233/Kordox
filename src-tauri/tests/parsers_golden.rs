@@ -1,3 +1,4 @@
+#![cfg(feature = "mod-drivers")]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
@@ -7,7 +8,7 @@ use arrangement_studio::{
     ipc::dto::TranscriptStream,
     runner::{
         contract::{AgentEvent, RawLine},
-        parsers::ParserId,
+        parsers::{ParserFactory, ParserId},
     },
 };
 use pretty_assertions::assert_eq;

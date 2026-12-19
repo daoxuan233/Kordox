@@ -209,29 +209,8 @@
   align-items: center;
   gap: 6px;
 }
-.wfe-seg {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.wfe-seg-opt {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.wfe-seg-opt.is-on {
-  border-color: transparent;
-  background: var(--solid-bg);
-  color: var(--solid-ink);
-  font-weight: 600;
-}
+/* 分段选择 .wfe-seg / .wfe-seg-opt（含选中态 .is-on）只被节点属性小节使用，定义在 drawer-sections/drawerSections.css：
+   随小节自身加载，对话任务卡中展开验证要求（未打开过编辑器）时同样立即可见（R3 · M08）。 */
 .wfe-guard {
   display: flex;
   align-items: flex-start;

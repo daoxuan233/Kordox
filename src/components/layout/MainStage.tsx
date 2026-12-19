@@ -55,7 +55,7 @@ function ChatIdleGuide() {
       <div className="guide-hero">
         <h1>从左侧选择会话，或新建一个会话开始</h1>
         <p>
-          中控是唯一面向你的汇报出口；Claude / Gemini / Codex 的完整原话自动折叠归档，主对话流只保留精炼汇报。
+          中控是唯一面向你的汇报出口；规划 / 审查 / 执行席位的完整原话自动折叠归档，主对话流只保留精炼汇报。
         </p>
       </div>
 

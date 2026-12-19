@@ -72,6 +72,8 @@ async fn audit_scope_and_export_preserve_order_integrity_and_redactions() {
         .assert_value();
     let span = db
         .create_span(NewSpan {
+            slot: None,
+            seat: None,
             turn_id: run.turn_id.clone(),
             parent_span_id: None,
             role: Role::Codex,
@@ -213,10 +215,13 @@ async fn audit_scope_and_export_preserve_order_integrity_and_redactions() {
         .lines()
         .map(|line| serde_json::from_str(line).assert_value())
         .collect();
-    assert_eq!(
-        lines[0],
-        json!({"seq":0,"ts":100,"stream":"stdout","line":original})
-    );
+    let parsed_line: Value =
+        serde_json::from_str(lines[0]["line"].as_str().assert_value()).assert_value();
+    let original: Value = serde_json::from_str(original).assert_value();
+    assert_eq!(parsed_line, original);
+    assert_eq!(lines[0]["seq"], 0);
+    assert_eq!(lines[0]["ts"], 100);
+    assert_eq!(lines[0]["stream"], "stdout");
     assert_eq!(lines.len(), 6);
     assert!(!String::from_utf8_lossy(&archive).contains("hidden-"));
     assert!(!String::from_utf8_lossy(&archive).contains("Do not bundle this raw prompt"));

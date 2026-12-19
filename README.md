@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/daoxuan233/Kordox/releases/latest"><strong>⬇ Download Desktop Installers</strong></a> ·
+    <a href="https://github.com/daoxuan233/Kordox/releases/tag/v0.2.1-public"><strong>⬇ Download Desktop Installers</strong></a> ·
     <a href="guides/THIRD_PARTY_CLI.md">Custom CLI Guide</a> ·
     <a href="guides/CNP-v0.1.md">CNP v0.1 Spec</a> ·
     <a href="CONTRIBUTING.md">Contributing</a>
@@ -21,7 +21,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/License-Apache--2.0-E04F2E?style=flat-square" alt="License Apache-2.0" />
-    <img src="https://img.shields.io/badge/Version-v1.2.0-111110?style=flat-square" alt="Version v1.2.0" />
+    <img src="https://img.shields.io/badge/Version-v0.2.1--public-111110?style=flat-square" alt="Version v0.2.1-public" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-2A2926?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Protocol-CNP%20v0.1-2A2926?style=flat-square" alt="CNP v0.1" />
   </p>
@@ -34,7 +34,8 @@
 Most AI coding tools force you to buy another API proxy or lock orchestration into a fixed single-vendor prompt loop. **Kordox** connects directly to the coding CLIs already signed in across your machines:
 
 - **Zero-API-Key Orchestration**: Dispatch local or remote CLI logins (`claude`, `codex`, `agy`, etc.) without middleman markups, plus a 3-step **DriverSpec v1** wizard to onboard arbitrary third-party or custom-scripted CLIs ([Custom CLI Guide](guides/THIRD_PARTY_CLI.md)).
-- **Safe Code Writing with R1–R3 Cross-Review**: Planning stays separate from disk writes. Sandbox runs isolate mutations via project write locks and Git worktrees, enforce multi-model **R1–R3 cross-review** before merging, and reap entire process trees on abort.
+- **Vendor-Neutral Seats & Multi-Device Assignment**: No role is locked to a single vendor. Assign any compatible CLI, model alias, reasoning effort, and device across all 6 logical slots (Controller, Planner, Reviewer, Synthesizer, Executor, Verifier)—pick **All Claude**, **All Codex**, **All Gemini**, **Mixed**, or **Custom** presets, and assign different machines running the same CLI independently.
+- **Safe Code Writing, Cross-Review & Seat-Level Network Policy**: Planning stays separate from disk writes. Sandbox runs isolate mutations via project write locks and Git worktrees, enforce multi-model **R1–R3 cross-review** before merging, and reap entire process trees on abort. Outbound access is governed per seat (`off` / `api` default / `allowlist` T2 / `open` T3) with chained audit records; carriers without enforceable isolation or network control clearly report it.
 - **Open Visual DAG Workflows**: Clone the built-in collaboration graph or design your own parallel fan-out/fan-in DAG pipeline—bind any node to any device and CLI driver, configure approval gates, and inspect redacted replay archives.
 - **Cross-Device Compute Pool (`Windows / macOS / Linux`)**: Pool idle machines on your LAN or over SSH using TLS 1.3 + **6-digit one-time pairing codes** + Ed25519 fingerprint pinning, or run the standalone headless worker `asnode`.
 
@@ -79,12 +80,14 @@ Most AI coding tools force you to buy another API proxy or lock orchestration in
 
 ### Option 1: Desktop App (3 Minutes)
 
-1. Download the installer for your OS from [**Releases**](https://github.com/daoxuan233/Kordox/releases/latest):
+1. Download the installer for your OS from [**Public preview `v0.2.1-public`**](https://github.com/daoxuan233/Kordox/releases/tag/v0.2.1-public):
    - **Windows**: `.msi` or `-setup.exe`
    - **macOS**: `.dmg`
    - **Linux**: `.AppImage` or `.deb`
-2. Launch **Kordox** and walk through the **4-step consent onboarding** to authorize passive CLI detection (version probes only—zero quota consumed) and pick your local execution policy preset.
+2. Launch **Kordox** and walk through the **4-step consent onboarding** to authorize passive CLI detection (version probes only—zero quota consumed), pick your local execution policy preset, and choose a collaboration preset (**All Claude / All Codex / All Gemini / Mixed / Custom**).
 3. Open a Git repository, pick a workflow template or write a prompt, and dispatch your first orchestrated run.
+
+**Windows MSI:** If you installed an internal preview MSI with a version higher than `0.2.0.0`, uninstall it first. Windows Installer treats a lower version as a downgrade.
 
 ### Option 2: Connect Another Machine
 
@@ -116,7 +119,7 @@ npm run tauri -- build
 | Component | License | Included in Clean Public Repo | Purpose |
 | :--- | :--- | :--- | :--- |
 | Desktop UI (`React 19 + Vite`) &amp; Tauri Host | Apache-2.0 | Yes | Workbench, DAG editor, consent/driver wizards, device pool |
-| `arr-core` / `arr-drivers` / `arr-cnp` | Apache-2.0 | Yes | DAG scheduler, `PolicyEngine`, `DriverSpec v1`, `Redactor`, `Transport` |
+| `arr-kernel` / `arr-drivers` / `arr-cnp` | Apache-2.0 | Yes | DAG scheduler, `PolicyEngine`, `DriverSpec v1`, `Redactor`, `Transport` |
 | `asnode` Headless Worker Binary | Apache-2.0 | Yes | Cross-platform `--stdio` &amp; LAN TLS 1.3 worker with Git bundle sync |
 | Built-in `local` / `ssh` / `lan` Transports | Apache-2.0 | Yes | Out-of-the-box local and cross-device execution without third-party plugins |
 | Commercial Wide-Area Sidecar Plugins | Commercial | Optional External Sidecar | Loaded dynamically via signed CNP manifests (`SidecarManager`); omitted without affecting Open-Core features |

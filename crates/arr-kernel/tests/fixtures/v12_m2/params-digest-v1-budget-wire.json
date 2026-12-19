@@ -1,0 +1,19 @@
+{
+  "schema": "kordox.ccp-params/1",
+  "cases": [
+    {"raw":"2", "expected":2},
+    {"raw":"2.0", "expected":2},
+    {"raw":"2e0", "expected":2},
+    {"raw":"0", "expected":0},
+    {"raw":"-0", "expected":0},
+    {"raw":"1E0", "expected":1},
+    {"raw":"9007199254740991.0", "expected":9007199254740991},
+    {"raw":"9007199254740991", "expected":9007199254740991},
+    {"raw":"9007199254740992", "expected":null},
+    {"raw":"9.007199254740992e15", "expected":null},
+    {"raw":"-1", "expected":null},
+    {"raw":"0.1", "expected":null},
+    {"raw":"null", "expected":null},
+    {"raw":"\"2\"", "expected":null}
+  ]
+}

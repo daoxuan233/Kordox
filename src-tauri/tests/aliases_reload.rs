@@ -65,7 +65,7 @@ fn directory_watch_reloads_renamed_files_and_preserves_the_last_good_snapshot() 
     );
 
     let mut invalid = config("bad");
-    invalid["roles"]["claude"]["nodes"] = json!(["mac-1", "local-win"]);
+    invalid["roles"]["claude"]["nodes"] = json!(["remote-a", "local"]);
     let start = Instant::now();
     let invalid_bytes = publish(&path, &invalid);
     let event = rx
@@ -111,7 +111,7 @@ fn scheme_y_loads_with_a_disabled_role_and_no_node_fallback() {
     let root = tempfile::tempdir().assert_value();
     let path = root.path().join("model-aliases.json");
     let mut config = config("scheme-y");
-    config["nodes"]["mac-1"]["enabled"] = json!(false);
+    config["nodes"]["remote-a"]["enabled"] = json!(false);
     publish(&path, &config);
     let registry = ModelAliasRegistry::watch(&path, |_| {});
     let snapshot = registry.snapshot();

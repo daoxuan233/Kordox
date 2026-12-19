@@ -4,8 +4,8 @@
  * - Enter 发送、Shift+Enter 换行、Ctrl/⌘+B 不被拦截；空内容不发送；发送后草稿清空并切换为「停止」；
  * - 超过 maxPromptBytes（按 UTF-8 计）前端拦截：高亮报错、不调用 run_start；agy 目标 24 KiB 温和提示；
  * - `@` 触发 project_files（显式 limit = 50）+ ↑/↓/Enter/Tab/Esc 键盘选择 + 芯片去重 / 预览（右侧抽屉）/ 移除；
- * - D-07：debugDirectTarget = false 只显示中控目标胶囊；= true 显示 4 个受控选项（claude@mac-1 置灰与说明，
- *   就地关联项目 ID 后可选；没有本机 claude）；选择后 run_start 的 target 随之变化；
+ * - D-07：debugDirectTarget = false 只显示中控目标胶囊；= true 显示 4 个受控选项（远端 Claude 目标 claude@remote
+ *   在项目未关联远端项目 ID 时置灰与说明，就地关联后可选；放置规则未允许时没有本机 Claude）；选择后 run_start 的 target 随之变化；
  * - 运行中切换为「停止运行」并调用 run_cancel（防连击）；远端 span 需二次确认；
  * - 无选中会话时禁发并提供「新建会话」引导。
  *
@@ -29,7 +29,7 @@ import { resetArtifactStore, useArtifactStore } from '../../../state/artifacts';
 import { resetAliasesStore } from '../../../state/aliases';
 import { resetChatStore, useChatStore } from '../../../state/chat';
 import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
-import { resetComposerStore, useComposerStore } from '../../../state/composer';
+import { REMOTE_CLAUDE_TARGET_ID, resetComposerStore, useComposerStore } from '../../../state/composer';
 import { resetWorkspaceStore, useWorkspaceStore } from '../../../state/projects';
 import { ShellContext, type ShellContextValue } from '../../../state/shell';
 import { useToastStore } from '../../../state/toast';
@@ -62,7 +62,7 @@ const PROJECT: Project = {
   uiCollapsed: false,
   sortOrder: 0,
   createdAt: 0,
-  bridgeProjectId: 'arr-m1',
+  remoteProjectId: 'arr-m1',
 };
 
 const SESSION: SessionSummary = {
@@ -102,11 +102,12 @@ function cliEntry(executable: string, overrides: Partial<CliStatus> = {}): CliSt
   };
 }
 
+/** 中立的远端节点样本（经缺省远端传输 ssh 接入，承载 claude）。 */
 function nodeStatus(overrides: Partial<NodeStatus> = {}): NodeStatus {
   return {
-    id: 'mac-1',
-    display: 'mac-1',
-    runner: 'mac-bridge',
+    id: 'remote-mac-a',
+    display: 'remote-mac-a',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: ['claude'],
@@ -118,7 +119,7 @@ function nodeStatus(overrides: Partial<NodeStatus> = {}): NodeStatus {
   };
 }
 
-const LOCAL_NODE = nodeStatus({ id: 'local-win', display: 'Local Win', runner: 'local', agents: ['agy', 'codex'] });
+const LOCAL_NODE = nodeStatus({ id: 'local', display: 'Local', runner: 'local', agents: ['agy', 'codex'] });
 
 function span(overrides: Partial<SpanView> = {}): SpanView {
   return {
@@ -132,7 +133,7 @@ function span(overrides: Partial<SpanView> = {}): SpanView {
     modelAlias: 'hydrogen',
     cliModel: 'gemini-4-hydrogen-low',
     effort: 'low',
-    execNode: 'local-win',
+    execNode: 'local',
     runner: 'local',
     state: 'running',
     queuedAt: 1000,
@@ -145,7 +146,7 @@ function span(overrides: Partial<SpanView> = {}): SpanView {
     transcriptLines: 1,
     transcriptSha256: null,
     parserCaps: { file: false, mcp: false, skill: false, usage: false, duration: false },
-    remoteTaskId: null,
+    remoteJobId: null,
     remoteState: null,
     rev: 2,
     ...overrides,
@@ -194,7 +195,7 @@ function renderComposer({
   project = PROJECT,
   turns = [],
   nodes = [LOCAL_NODE, nodeStatus()],
-  cli = [cliEntry('agy'), cliEntry('codex'), cliEntry('mac-bridge')],
+  cli = [cliEntry('agy'), cliEntry('codex'), cliEntry('ssh')],
   session = SESSION,
 }: RenderOptions = {}) {
   useWorkspaceStore.setState({
@@ -253,9 +254,9 @@ beforeEach(() => {
     nextCursor: null,
     truncated: false,
   }));
-  fake.ipc.projectUpdate.mockImplementation(async (req: { id: string; bridgeProjectId: string | null }) => ({
+  fake.ipc.projectUpdate.mockImplementation(async (req: { id: string; remoteProjectId: string | null }) => ({
     ...PROJECT,
-    bridgeProjectId: req.bridgeProjectId,
+    remoteProjectId: req.remoteProjectId,
   }));
   fake.ipc.sessionCreate.mockImplementation(async () => ({ ...SESSION, id: 's-new', title: '新会话', status: 'idle' }));
 });
@@ -447,7 +448,7 @@ describe('Composer · @文件 弹层与上下文芯片', () => {
 });
 
 describe('Composer · D-07 目标指示与调试直连选择器', () => {
-  it('debugDirectTarget = false：只有中控目标胶囊（hydrogen · low · local-win · 就绪），没有直连选择器', async () => {
+  it('debugDirectTarget = false：只有中控目标胶囊（hydrogen · low · 本机节点 local · 就绪），没有直连选择器', async () => {
     useComposerStore.setState({ target: 'codex' }); // 残留选择在开关关闭时不生效
     renderComposer({ debug: false });
     const chip = screen.getByTestId('composer-target');
@@ -455,7 +456,8 @@ describe('Composer · D-07 目标指示与调试直连选择器', () => {
     expect(chip.getAttribute('data-target')).toBe('controller');
     expect(chip.textContent).toContain('中控');
     expect(chip.textContent).toContain('hydrogen · low');
-    expect(chip.textContent).toContain('local-win');
+    // 别名快照不可用：节点回落本机节点 local（FALLBACK_LOCAL_NODE）
+    expect(chip.querySelector('.tc-node')?.textContent).toBe('local');
     expect(chip.textContent).toContain('就绪');
     expect(screen.queryByRole('button', { name: /调试直连目标/ })).toBeNull();
     expect(screen.queryByRole('listbox', { name: '调试直连目标' })).toBeNull();
@@ -466,34 +468,39 @@ describe('Composer · D-07 目标指示与调试直连选择器', () => {
     expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'controller' });
   });
 
-  it('debugDirectTarget = true：4 个受控选项；claude@mac-1 未关联时置灰并说明，就地关联后可选；没有本机 claude', async () => {
-    renderComposer({ debug: true, project: { ...PROJECT, bridgeProjectId: null } });
+  it('debugDirectTarget = true：4 个受控选项；远端 Claude 未关联远端项目 ID 时置灰并说明，就地关联后可选；没有本机 Claude', async () => {
+    renderComposer({ debug: true, project: { ...PROJECT, remoteProjectId: null } });
     fireEvent.click(screen.getByRole('button', { name: /调试直连目标/ }));
     const list = screen.getByRole('listbox', { name: '调试直连目标' });
     const options = within(list).getAllByRole('option');
-    expect(options.map((o) => o.getAttribute('data-target'))).toEqual(['controller', 'gemini', 'codex', 'claude@mac-1']);
+    expect(options.map((o) => o.getAttribute('data-target'))).toEqual(['controller', 'gemini', 'codex', REMOTE_CLAUDE_TARGET_ID]);
+    expect(REMOTE_CLAUDE_TARGET_ID).toBe('claude@remote');
     expect(options[0].textContent).toContain('中控 · 默认');
     expect(options[1].textContent).toContain('本机 · agy');
     expect(options[2].textContent).toContain('本机 · codex');
     const claude = options[3];
-    expect(claude.textContent).toContain('远端 · mac-1 / mac-2 · 消耗 Mac 额度 · 首包较慢');
-    expect(claude.textContent).toContain('via mac-bridge');
-    expect(claude.textContent).not.toContain('local-win');
+    // Q5 = A：选项名为中立槽位名；工具身份由 scope / route（「远端 · claude」）呈现
+    expect(claude.querySelector('.ctp-opt-name')?.textContent).toBe('规划（远端）');
+    expect(claude.querySelector('.ctp-opt-scope')?.textContent).toBe('远端设备 · 按可用性选择节点 · 首包较慢');
+    expect(claude.querySelector('.ctp-opt-route')?.textContent).toContain('远端 · claude');
+    // 中立口径：远端目标只呈现「远端 · 工具」，不暴露传输 ID
+    expect(claude.textContent).not.toContain('ssh');
     expect(claude.getAttribute('aria-disabled')).toBe('true');
-    expect(claude.textContent).toContain('当前项目未关联 sync-console 项目 ID');
-    // U-01：唯一的 Claude 选项是 claude@mac-1
+    expect(claude.textContent).toContain('当前项目未关联远端项目 ID');
+    // 放置规则未明确允许本机运行 claude：唯一的 Claude 选项是远端目标，列表底部注明策略锁定
     expect(options.filter((o) => /claude/i.test(o.textContent ?? '')).map((o) => o.getAttribute('data-target'))).toEqual([
-      'claude@mac-1',
+      REMOTE_CLAUDE_TARGET_ID,
     ]);
+    expect(document.querySelector('[data-local-tool="claude"]')?.getAttribute('data-local-access')).toBe('locked');
 
     fireEvent.click(claude); // 置灰项不可选
     expect(useComposerStore.getState().target).toBe('controller');
     expect(screen.getByRole('listbox', { name: '调试直连目标' })).toBeTruthy();
 
-    const input = screen.getByLabelText('关联 sync-console 项目 ID');
+    const input = screen.getByLabelText('关联远端项目 ID');
     fireEvent.change(input, { target: { value: 'arr-m2' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
-    await waitFor(() => expect(fake.ipc.projectUpdate).toHaveBeenCalledWith({ id: 'p-1', bridgeProjectId: 'arr-m2' }));
+    await waitFor(() => expect(fake.ipc.projectUpdate).toHaveBeenCalledWith({ id: 'p-1', remoteProjectId: 'arr-m2' }));
     await waitFor(() =>
       expect(
         within(screen.getByRole('listbox', { name: '调试直连目标' }))
@@ -504,49 +511,50 @@ describe('Composer · D-07 目标指示与调试直连选择器', () => {
 
     fireEvent.click(within(screen.getByRole('listbox', { name: '调试直连目标' })).getAllByRole('option')[3]);
     expect(screen.queryByRole('listbox', { name: '调试直连目标' })).toBeNull();
-    expect(screen.getByTestId('composer-target').getAttribute('data-target')).toBe('claude@mac-1');
+    expect(screen.getByTestId('composer-target').getAttribute('data-target')).toBe(REMOTE_CLAUDE_TARGET_ID);
     type('综合两份提案');
     fireEvent.keyDown(textbox(), { key: 'Enter' });
     await waitFor(() => expect(fake.ipc.runStart).toHaveBeenCalledTimes(1));
-    expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'claude', node: 'mac-1' });
+    expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'claude', node: 'remote-mac-a' });
   });
 
-  it('mac-1 离线：claude@mac-1 置灰并写明原因；选择 Codex 后 run_start 走 codex', async () => {
+  it('remote-mac-a 离线：远端 Claude 置灰并写明原因；选择 Codex 后 run_start 走 codex', async () => {
     renderComposer({ debug: true, nodes: [LOCAL_NODE, nodeStatus({ online: false })] });
     fireEvent.click(screen.getByRole('button', { name: /调试直连目标/ }));
     const options = within(screen.getByRole('listbox', { name: '调试直连目标' })).getAllByRole('option');
     expect(options[3].getAttribute('aria-disabled')).toBe('true');
-    expect(options[3].textContent).toContain('mac-1 离线');
-    expect(screen.queryByLabelText('关联 sync-console 项目 ID')).toBeNull(); // 已关联：无需就地关联
+    expect(options[3].textContent).toContain('remote-mac-a 离线或未启用，且没有可用的同厂商备选节点');
+    expect(screen.queryByLabelText('关联远端项目 ID')).toBeNull(); // 已关联：无需就地关联
 
     fireEvent.click(options[2]);
-    expect(screen.getByTestId('composer-target').textContent).toContain('Codex');
+    expect(screen.getByTestId('composer-target').textContent).toContain('直连执行');
     type('评估导出接口');
     fireEvent.keyDown(textbox(), { key: 'Enter' });
     await waitFor(() => expect(fake.ipc.runStart).toHaveBeenCalledTimes(1));
     expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'codex' });
   });
 
-  it('mac-1 离线而 mac-2 可用时，Claude 保留原选择器并提交同厂商远端节点', async () => {
+  it('remote-mac-a 离线而 remote-mac-b 可用时，远端 Claude 保持可选并提交同厂商远端节点', async () => {
     fake.ipc.aliasesSnapshot.mockResolvedValue({
-      bridgeFallbackAuto: true, revision: 'm3', roles: [], aliases: [], nodes: [], runners: [], executables: [], issues: [], policies: {},
+      remoteFallbackAuto: true, revision: 'm3', roles: [], aliases: [], nodes: [], runners: [], executables: [], issues: [], policies: {},
     });
     renderComposer({
       debug: true,
-      nodes: [LOCAL_NODE, nodeStatus({ online: false }), nodeStatus({ id: 'mac-2', display: 'mac-2' })],
+      nodes: [LOCAL_NODE, nodeStatus({ online: false }), nodeStatus({ id: 'remote-mac-b', display: 'remote-mac-b' })],
     });
     fireEvent.click(screen.getByRole('button', { name: /调试直连目标/ }));
     const claude = screen.getAllByRole('option')[3];
     await waitFor(() => expect(claude.getAttribute('aria-disabled')).not.toBe('true'));
-    expect(claude.getAttribute('data-target')).toBe('claude@mac-1');
+    expect(claude.getAttribute('data-target')).toBe(REMOTE_CLAUDE_TARGET_ID);
     expect(claude.getAttribute('aria-disabled')).not.toBe('true');
-    expect(claude.textContent).toContain('mac-2 可用');
+    expect(claude.textContent).toContain('remote-mac-b 可用');
+    expect(claude.textContent).toContain('remote-mac-a 不可用，使用同厂商 remote-mac-b');
     fireEvent.click(claude);
-    expect(screen.getByTestId('composer-target').querySelector('.tc-node')?.textContent).toContain('mac-2');
+    expect(screen.getByTestId('composer-target').querySelector('.tc-node')?.textContent).toContain('remote-mac-b');
     type('评估项目');
     fireEvent.keyDown(textbox(), { key: 'Enter' });
     await waitFor(() => expect(fake.ipc.runStart).toHaveBeenCalledTimes(1));
-    expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'claude', node: 'mac-2' });
+    expect(fake.ipc.runStart.mock.calls[0][0].target).toEqual({ role: 'claude', node: 'remote-mac-b' });
   });
 });
 
@@ -578,7 +586,7 @@ describe('Composer · 运行中切换为停止（run_cancel）', () => {
     expect(useComposerStore.getState().cancelling).toEqual({});
   });
 
-  it('远端 span（有 remoteTaskId）：停止需在确认框中显式确认，连点停止按钮不会绕过', async () => {
+  it('远端 span（有 remoteJobId）：停止需在确认框中显式确认，连点停止按钮不会绕过', async () => {
     const remote = span({
       id: 'sp-remote',
       role: 'claude',
@@ -586,9 +594,9 @@ describe('Composer · 运行中切换为停止（run_cancel）', () => {
       executable: 'claude',
       modelAlias: 'opus',
       effort: 'xhigh',
-      execNode: 'mac-1',
-      runner: 'mac-bridge',
-      remoteTaskId: 'task-7f3a9c',
+      execNode: 'remote-mac-a',
+      runner: 'ssh',
+      remoteJobId: 'task-7f3a9c',
       remoteState: 'running',
     });
     renderComposer({ turns: [turnOf([remote])] });
@@ -598,7 +606,7 @@ describe('Composer · 运行中切换为停止（run_cancel）', () => {
     expect(fake.ipc.runCancel).not.toHaveBeenCalled();
     const confirm = screen.getByRole('group', { name: '确认停止远端运行' });
     expect(confirm.textContent).toContain('taskId task-7f3a9c');
-    expect(confirm.textContent).toContain('mac-1');
+    expect(confirm.textContent).toContain('remote-mac-a');
 
     fireEvent.click(within(confirm).getByRole('button', { name: '继续运行' }));
     expect(screen.queryByRole('group', { name: '确认停止远端运行' })).toBeNull();
@@ -627,7 +635,7 @@ describe('Composer · 无会话引导与发送失败', () => {
 
   it('run_start 失败：提示行显示错误码，草稿保留，可关闭提示', async () => {
     fake.ipc.runStart.mockImplementation(async () => {
-      throw { code: 'REMOTE_NODE_OFFLINE', message: 'mac-1 当前离线（nodes list）', retryable: true };
+      throw { code: 'REMOTE_NODE_OFFLINE', message: 'remote-mac-a 当前离线（nodes list）', retryable: true };
     });
     renderComposer();
     const box = type('hi');

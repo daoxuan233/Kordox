@@ -1,0 +1,24 @@
+{
+  "version": "0.51.4",
+  "license": "MIT",
+  "assets": {
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-x86_64-pc-windows-msvc.zip",
+      "archiveSha256": "815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295",
+      "archiveBytes": 16909217,
+      "binarySha256": "1c77cb560e75d738160303c9c6fbc66332cc763d8b2e789428edecb2237fc44e"
+    },
+    "aarch64-apple-darwin": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-aarch64-apple-darwin.zip",
+      "archiveSha256": "84f40ecf1732d4c3adf62a1a5e4b4d02f825f05cf82acdfcd71a85e7100fea2c",
+      "archiveBytes": 8911538,
+      "binarySha256": "273448fb8a2e3d1df8c41e91be5906ae3613b57fb4eaf010cd387c2c7935cf56"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-x86_64-unknown-linux-gnu.zip",
+      "archiveSha256": "d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1",
+      "archiveBytes": 9141194,
+      "binarySha256": "5ceda19837666c23f196d802402e17d13ce5b1bc9af3a9fb0d6e5cb8f96568b4"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "asnode"
-version = "1.2.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,6 +9,11 @@ repository.workspace = true
 [dependencies]
 arr-cnp = { path = "../arr-cnp" }
 arr-drivers = { path = "../arr-drivers" }
+arr-kernel-api = { path = "../arr-kernel-api" }
+arr-mod-context = { path = "../modules/arr-mod-context" }
+arr-node-wire = { path = "../arr-node-wire" }
+arr-sandbox = { path = "../arr-sandbox" }
+arr-types = { path = "../arr-types" }
 base64 = "0.23"
 dunce = "1"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
@@ -16,3 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs", "net", "signal"] }
+
+[dev-dependencies]
+arr-mod-context = { path = "../modules/arr-mod-context", features = ["test-hooks"] }
+arr-node-wire = { path = "../arr-node-wire", features = ["test-hooks"] }
+async-trait = "0.1"

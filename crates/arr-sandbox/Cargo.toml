@@ -1,0 +1,31 @@
+[package]
+name = "arr-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kordox-sandbox-exec"
+path = "src/bin/kordox-sandbox-exec.rs"
+
+[dependencies]
+arr-kernel-api = { path = "../arr-kernel-api" }
+arr-types = { path = "../arr-types" }
+async-trait = "0.1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+ring = "0.17"
+rustix = { version = "=1.1.6", features = ["fs", "mount", "net", "process", "thread"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "=0.4.8"
+seccompiler = "=0.5.0"

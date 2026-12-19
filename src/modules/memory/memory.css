@@ -1,0 +1,95 @@
+/* memory · 记忆页签与结构规则检查设置（颜色一律取设计令牌） */
+
+.mem-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.mem-card p {
+  margin: 0;
+}
+
+.mem-card-head {
+  color: var(--text-primary);
+}
+
+.mem-kind {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.mem-meta {
+  color: var(--text-secondary);
+}
+
+.mem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mem-evicted {
+  color: var(--st-warn);
+}
+
+.mem-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+}
+
+.mem-sources legend {
+  padding: 0 4px;
+  color: var(--text-primary);
+}
+
+.mem-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+}
+
+.mem-source[data-selectable='false'] {
+  color: var(--text-muted);
+}
+
+.mem-reason {
+  flex-basis: 100%;
+  padding-left: 22px;
+}
+
+.mem-digest {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}

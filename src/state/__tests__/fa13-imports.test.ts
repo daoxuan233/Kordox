@@ -56,8 +56,12 @@ it('FA-13: cross-device panels, the add-device wizard and their state stay out o
   const entry = new Set<string>();
   walk(resolve(src, 'main.tsx'), entry);
   const eager = [...entry].map(pathInSrc);
-  expect(eager).toContain('components/nodes/ComputePoolTab.tsx');
+  // M1-F01：NodesModal 整体经 React.lazy 拆出入口（layout/NodesModalSlot.tsx 是入口内的挂载点），
+  // 其页签（含 ComputePoolTab）与跨设备面板、向导、状态一并只能出现在懒加载 chunk 中
+  expect(eager).toContain('components/layout/NodesModalSlot.tsx');
   for (const lazyOnly of [
+    'components/nodes/NodesModal.tsx',
+    'components/nodes/ComputePoolTab.tsx',
     'components/nodes/ComputeDevicesPanel.tsx',
     'components/nodes/AddDeviceWizard.tsx',
     'state/devices.ts',

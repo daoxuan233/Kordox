@@ -1,0 +1,11 @@
+[package]
+name = "arr-mod-smdp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arr-types = { path = "../../arr-types" }
+arr-kernel-api = { path = "../../arr-kernel-api" }

@@ -48,9 +48,6 @@ try {
     [IO.File]::WriteAllText("$root/control/go.txt",'wait',$utf8)
     $cfg = Get-Content config/model-aliases.e2e.json -Raw -Encoding UTF8 | ConvertFrom-Json
     $cfg.executables.agy.command = "$root\fake-cli.exe"
-    $cfg.runners.'mac-bridge'.command = "$root\fake-cli.exe"
-    $cfg.runners.'mac-bridge'.scriptPath = "$root\bridge"
-    $cfg.runners.'mac-bridge'.timeoutSec = 30
     [IO.File]::WriteAllText("$root/aliases.json",($cfg | ConvertTo-Json -Depth 30),$utf8)
     if (!(Test-Path -LiteralPath dist/index.html)) {
         npm.cmd run build
@@ -77,8 +74,8 @@ try {
     $db = "$env:APPDATA/$identifier/arrangement.db"
     if (!(Test-Path -LiteralPath $db)) { throw 'Packaged test produced no database' }
     $completed = $true
-    & "$PSScriptRoot/audit-u01.ps1" -DbPath $db
-    Check 'populated desktop U-01 audit'
+    & "$PSScriptRoot/audit-m2.ps1" -DbPath $db
+    Check 'populated desktop launch audit'
 } finally {
     foreach ($k in $keys) { [Environment]::SetEnvironmentVariable($k,$saved[$k]) }
     Pop-Location

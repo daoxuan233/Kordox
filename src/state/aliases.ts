@@ -6,11 +6,11 @@
  *     · ok 且 revision 变化 → 重新读取快照；
  *     · ok 且 revision 未变 → 只刷新问题列表；
  *     · ok = false（含 error 级问题，后端整体拒绝并保留上一版快照）→ 保留当前快照，只替换问题列表。
- * - 纯函数：角色 × 别名 × effort 矩阵（buildRoleMatrix）、默认路由描述（describeRoute，claude 默认 mac-1 · mac-bridge）、
- *   指令预览的选项与选择归一化（selectionOptions / normalizeSelection）、命令行展示（formatCommandLine，运行期占位符
- *   `<promptFile>` / `<bridgeProject>` 原样保留）。
- * - U-01：预览的节点选项永不出现「anthropic 角色 / 别名 → runner=local 的节点」，
- *   即使快照被伪造也只经解析器报错，前端不提供本机 Claude 入口。
+ * - 纯函数：角色 × 别名 × effort 矩阵（buildRoleMatrix）、默认路由描述（describeRoute：节点 ID + 传输 ID，
+ *   非本机传输即为远端）、指令预览的选项与选择归一化（selectionOptions / normalizeSelection）、命令行展示
+ *   （formatCommandLine，运行期占位符如 `<promptFile>` 原样保留）。
+ * - 预览的节点选项取角色配置的全部节点（不做厂商或节点写死判断）：是否允许在某台设备上运行由安全策略的放置规则
+ *   决定，解析器（aliases_preview）会以错误码说明被拒绝的原因。
  * - 只经 src/ipc/client.ts 访问后端（G0）；所有失败统一为 AppError，不抛到渲染层。
  */
 
@@ -236,9 +236,15 @@ export interface RouteInfo {
   runner: RunnerKind | null;
   /** 默认 node 是否启用（null = 快照中缺少该节点）。 */
   nodeEnabled: boolean | null;
+  /** 默认节点经非本机传输运行（快照中缺少该节点时为 false）。 */
   remote: boolean;
-  /** 如「opus · xhigh @ mac-1（mac-bridge）」。只用节点 ID，不用展示名。 */
+  /** 如「opus · xhigh @ box-1（ssh）」。只用节点 ID 与传输 ID，不用展示名。 */
   label: string;
+}
+
+/** 节点是否经远端传输运行（runner 不是本机）。 */
+export function isRemoteRunner(runner: RunnerKind | null | undefined): boolean {
+  return runner != null && runner !== 'local';
 }
 
 export function describeRoute(snapshot: Pick<AliasSnapshot, 'nodes'>, role: RoleView): RouteInfo {
@@ -250,7 +256,7 @@ export function describeRoute(snapshot: Pick<AliasSnapshot, 'nodes'>, role: Role
     node: role.default.node,
     runner,
     nodeEnabled: node ? node.enabled : null,
-    remote: runner === 'mac-bridge',
+    remote: isRemoteRunner(runner),
     label: `${role.default.alias} · ${role.default.effort} @ ${role.default.node}${runner ? `（${runner}）` : ''}`,
   };
 }
@@ -260,7 +266,7 @@ export interface MatrixRow {
   alias: AliasView | null;
   cells: EffortCell[];
   isDefault: boolean;
-  /** executable 不允许本机运行、只经 bridgeAgent 远端执行（如 claude）。 */
+  /** executable 不允许在本机运行，只能经角色配置的远端节点执行。 */
   remoteOnly: boolean;
 }
 
@@ -274,6 +280,7 @@ export interface RoleMatrix {
 export function buildRoleMatrix(snapshot: AliasSnapshot): RoleMatrix[] {
   return snapshot.roles.map((role) => {
     const efforts = sortEfforts(role.efforts);
+    const hasRemoteNode = role.nodes.some((id) => isRemoteRunner(snapshot.nodes.find((node) => node.id === id)?.runner));
     const rows = role.aliases.map((id): MatrixRow => {
       const alias = snapshot.aliases.find((item) => item.id === id) ?? null;
       const executable = alias ? (snapshot.executables.find((item) => item.id === alias.executable) ?? null) : null;
@@ -286,7 +293,7 @@ export function buildRoleMatrix(snapshot: AliasSnapshot): RoleMatrix[] {
             : { effort, supported: false, cliModel: null, verified: null, verifiedAt: null, verifiedVia: null },
         ),
         isDefault: id === role.default.alias,
-        remoteOnly: executable !== null && !executable.localEnabled && executable.bridgeAgent !== null,
+        remoteOnly: executable !== null && !executable.localEnabled && hasRemoteNode,
       };
     });
     return { role, efforts, route: describeRoute(snapshot, role), rows };
@@ -332,25 +339,13 @@ export function aliasEffortsForRole(snapshot: AliasSnapshot, role: RoleView, ali
 }
 
 /**
- * U-01：anthropic 角色 / 别名永不出现 runner=local 的节点选项
- * （即使快照把 local-win 加回 roles.claude.nodes，前端也不提供本机 Claude 入口）。
+ * 角色可选的预览节点：角色配置中、且快照中存在的全部节点（保持配置顺序）。不做厂商或节点写死过滤——
+ * 设备上能否运行由放置规则决定，解析器预览时会给出拒绝原因。
  */
-export function isLocalAnthropicBlocked(
-  _snapshot: AliasSnapshot,
-  role: RoleView,
-  alias: AliasView | null,
-  node: NodeConfigView,
-): boolean {
-  if (node.runner !== 'local') return false;
-  return role.providers.includes('anthropic') || alias?.provider === 'anthropic';
-}
-
-export function previewNodes(snapshot: AliasSnapshot, role: RoleView, aliasId: string): NodeConfigView[] {
-  const alias = findAlias(snapshot, aliasId);
+export function previewNodes(snapshot: AliasSnapshot, role: RoleView): NodeConfigView[] {
   return role.nodes
     .map((id) => snapshot.nodes.find((node) => node.id === id) ?? null)
-    .filter((node): node is NodeConfigView => node !== null)
-    .filter((node) => !isLocalAnthropicBlocked(snapshot, role, alias, node));
+    .filter((node): node is NodeConfigView => node !== null);
 }
 
 /** 把选择夹回快照允许的范围（别名 → effort → 节点依次回落到角色默认值 / 第一个可选项）。 */
@@ -364,8 +359,7 @@ export function normalizeSelection(snapshot: AliasSnapshot, selection: PreviewSe
     : efforts.includes(role.default.effort)
       ? role.default.effort
       : (efforts[0] ?? role.default.effort);
-  const nodes = previewNodes(snapshot, role, alias);
-  if (nodes.length === 0 && (role.providers.includes('anthropic') || findAlias(snapshot, alias)?.provider === 'anthropic')) return null;
+  const nodes = previewNodes(snapshot, role);
   const usable = nodes.filter((node) => node.enabled).map((node) => node.id);
   const all = nodes.map((node) => node.id);
   const node = all.includes(selection.node)
@@ -411,7 +405,7 @@ export function selectionOptions(snapshot: AliasSnapshot, selection: PreviewSele
     const verified = alias ? effortCell(alias, effort).verified : null;
     return { value: effort, label: verified ? `${effort} · ${verified}` : effort, disabled: false };
   });
-  const nodes = previewNodes(snapshot, role, selection.alias).map((node) => ({
+  const nodes = previewNodes(snapshot, role).map((node) => ({
     value: node.id,
     label: `${node.id}（${node.runner}${node.enabled ? '' : ' · 未启用'}）`,
     disabled: !node.enabled,
@@ -427,7 +421,7 @@ export function toPreviewRequest(selection: PreviewSelection): AliasesPreviewReq
 
 const PLACEHOLDER_RE = /^<[A-Za-z][A-Za-z0-9_-]*>$/;
 
-/** 运行期占位符（`<promptFile>`、`<bridgeProject>`）：真实值只在运行时生成，预览中原样显示。 */
+/** 运行期占位符（`<promptFile>`、`<remoteProject>`）：真实值只在运行时生成，预览中原样显示。 */
 export function isRuntimePlaceholder(arg: string): boolean {
   return PLACEHOLDER_RE.test(arg);
 }

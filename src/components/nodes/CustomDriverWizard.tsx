@@ -11,9 +11,13 @@
  * - 由 CustomDriversPanel / 初始化向导以 React.lazy 按需加载（独立 chunk，FA-13）；以 portal 渲染为独立模态：
  *   role="dialog" + aria-modal，Tab 在向导内循环，Esc 关闭（先收起确认区），按键不再冒泡到外层模态。
  * - 校验规则与后端 DriverSpec::validate 一致，提示为自然中文；颜色只来自 tokens（FA-01）。
+ * - 放置规则要求确认（M1-F04-A）：不再当作「体检请求没有完成」展示（不进入 probeErrors），改用统一的
+ *   PlacementConfirmPanel（ConfirmGate）；确认后只用冻结的体检请求附服务端 confirm 重发。携票重发被判定失效时转
+ *   「确认已过期 / 确认内容已变化」，只有用户点击「重新提交以获取最新确认」才以同一冻结请求不附确认发送一次，绝不自动重发。
+ *   切换项目 / 会话 / 运行或重新保存该工具后确认立即失效；离开第 3 步或关闭向导即放弃挂起的确认。
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Check, RefreshCw, Terminal, X, Zap } from 'lucide-react';
 import { Icon } from '../Icon';
@@ -25,17 +29,20 @@ import {
   EFFORT_SEPARATORS,
   PROMPT_MODES,
   draftToSpec,
-  driverProbeTone,
   emptyDraft,
   slugifyDriverId,
   specToDraft,
-  useCustomDriversStore,
   validateDraftStep,
   type DraftErrors,
   type DraftField,
   type DriverDraft,
-} from '../../state/customDrivers';
+} from '../../state/customDriverDraft';
+import { driverProbeTone, revokeProbePlacement, useCustomDriversStore } from '../../state/customDrivers';
+import { isPlacementOpen } from '../../state/preflight';
 import '../../styles/policy.css';
+
+/** 放置确认面板（统一 ConfirmGate）：独立 chunk，只在体检 / 实测连通收到放置挑战时加载（AD-20）。 */
+const PlacementConfirmPanel = lazy(() => import('../composer/PlacementConfirmPanel'));
 
 export const WIZARD_STEPS = ['工具与命令', '调用方式与解析', '体检与连通试跑'] as const;
 
@@ -43,12 +50,14 @@ export const PROMPT_MODE_LABEL: Readonly<Record<DriverPromptMode, string>> = {
   stdin: '标准输入',
   arg: '命令行参数',
   'file-ref': '临时文件',
+  pointer: '文件指引',
 };
 
 const PROMPT_FLAG_HINT: Readonly<Record<DriverPromptMode, string>> = {
   stdin: '可选：例如 -，表示从标准输入读取提示词',
   arg: '可选：例如 --message，提示词作为它的值；留空则直接作为最后一个参数',
   'file-ref': '可选：例如 --file，后面跟随临时提示词文件的路径',
+  pointer: '可选：命令行只传一句简短指引，提示工具去读取工作目录中的提示词文件',
 };
 
 export const EFFORT_MODE_LABEL: Readonly<Record<DriverEffort['mode'], string>> = {
@@ -64,7 +73,7 @@ export const PARSER_LABEL: Readonly<Record<ParserId, string>> = {
   'claude-stream-json': '流式 JSON（Claude Code 格式）',
   'agy-stream-json': '流式 JSON（Gemini / Antigravity 格式）',
   'codex-exec-json': '事件 JSON（Codex 格式）',
-  'mac-bridge-json': '远端桥接 JSON',
+  'transport-events': '远端传输事件',
 };
 
 const FOCUSABLE =
@@ -77,8 +86,13 @@ export function describeDriverError(error: { code: string; message: string } | n
   switch (error.code) {
     case 'EXECUTABLE_NOT_FOUND':
       return '没有找到这个命令。请确认工具已安装、在终端中可以直接运行，或改填完整路径。';
-    case 'LOCAL_ANTHROPIC_FORBIDDEN':
-      return '当前安全策略不允许在本机运行 Claude，可在「安全策略」页中开启后重试。';
+    case 'PLACEMENT_RULE_DENIED':
+      return '当前放置规则禁止运行此工具，可在「安全策略」页中检查规则。';
+    case 'CONFIRMATION_REQUIRED':
+      // 放置规则的确认挑战由确认区单独处理（不经这里）；其余原因的确认要求只做说明
+      return '在此设备上运行此工具需要先确认，请重新体检后在确认区中核对。';
+    case 'CONFIRM_DIGEST_MISMATCH':
+      return '之前的确认已失效，请重新体检以获取最新确认。';
     case 'PROCESS_TIMEOUT':
       return '工具在规定时间内没有响应，请检查网络、登录状态或调大超时时间。';
     case 'PROCESS_EXIT_NONZERO':
@@ -156,12 +170,24 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
   const [restoreTarget] = useState<HTMLElement | null>(() =>
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
+  /**
+   * 生命周期：alive = 仍挂载；seq = 「保存并体检」的请求代次（再次提交、返回上一步、卸载即递增，只有最新一次提交的保存结果才
+   * 继续）；probed = 本向导已发起且尚未撤销（离开第 3 步即撤销并清空）体检的工具 ID。
+   */
+  const life = useRef({ alive: true, seq: 0, probed: null as string | null });
 
   const upsert = useCustomDriversStore((state) => state.upsert);
   const probeDriver = useCustomDriversStore((state) => state.probe);
   const probe = useCustomDriversStore((state) => (savedId ? state.probes[savedId] : undefined));
   const probing = useCustomDriversStore((state) => (savedId ? state.probing[savedId] : undefined));
   const probeError = useCustomDriversStore((state) => (savedId ? state.probeErrors[savedId] : undefined));
+  // 放置规则要求确认：独立于 probeErrors，由统一的确认区展示（挑战 / 已失效 / 已收敛）
+  const placement = useCustomDriversStore((state) => (savedId ? state.placements[savedId] : undefined));
+  const placementBusy = placement?.busy === true;
+  const placementOpen = isPlacementOpen(placement);
+  // 确认待处理 / 携票重发在途：体检与实测连通按钮锁定
+  const placementLocked = placementBusy || placementOpen;
+  const placementLockTitle = placementOpen ? '请先在确认区中确认或放弃' : undefined;
 
   const editingId = driver?.spec.id ?? null;
   const taken = useMemo(() => takenIds.filter((id) => id !== editingId), [takenIds, editingId]);
@@ -177,6 +203,30 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
     },
     [restoreTarget],
   );
+  // 确认区只在第 3 步出现：离开第 3 步、换成另一个工具或关闭向导时直接撤销体检槽位所有权（M03）——挂起的确认随之放弃，
+  // 尚未返回的体检 / 携票重发迟到时静默丢弃，不会在向导关闭后再发布确认或写入结果
+  useEffect(() => {
+    if (step !== 3 || savedId === null) return undefined;
+    const id = savedId;
+    const current = life.current;
+    return () => {
+      // 撤销即交还本向导的体检所有权（R4 · M03）：之后卸载不再按 ID 跨代撤销他人后来新建的同 ID 体检槽位
+      current.probed = null;
+      revokeProbePlacement(id);
+    };
+  }, [step, savedId]);
+  // 生命周期（R3 · M03）：卸载即标记离场并作废在途的「保存并体检」——新建工具保存返回前 savedId 仍为 null，上面的清理无从得知
+  // 将要生成的 ID；迟到的保存结果据此不再设置状态、不发起体检（见 saveAndProbe）。本向导已发起且尚未撤销的体检一并撤销槽位
+  // （savedId 尚未提交渲染时同样覆盖）。
+  useEffect(() => {
+    const current = life.current;
+    current.alive = true;
+    return () => {
+      current.alive = false;
+      current.seq += 1;
+      if (current.probed !== null) revokeProbePlacement(current.probed);
+    };
+  }, []);
 
   const update = <K extends DraftField>(field: K, value: DriverDraft[K]): void => {
     setDraft((current) => {
@@ -203,10 +253,14 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
   };
 
   const saveAndProbe = async (): Promise<void> => {
+    const seq = ++life.current.seq;
     setSaving(true);
     setSaveError(null);
     setConfirmLive(false);
     const result = await upsert(draftToSpec(draft), driver ? driver.enabled : true);
+    // 保存返回前已关闭 / 卸载向导或已切离（返回上一步、再次提交）：立即结束——不写任何状态 / 错误 / 结果、不回调、不发起体检。
+    // 本次流程既未发起体检也未占用槽位，绝不撤销同 ID 的槽位（他人之后发起的体检照常进行，R4 · M03）
+    if (!life.current.alive || seq !== life.current.seq) return;
     setSaving(false);
     if (!result.ok) {
       setSaveError(result.error);
@@ -214,6 +268,7 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
     }
     setSavedId(result.value.spec.id);
     onSaved?.(result.value);
+    life.current.probed = result.value.spec.id;
     await probeDriver(result.value.spec.id, { live: false });
   };
 
@@ -236,6 +291,7 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
 
   const goBack = (): void => {
     if (step === 1 || saving) return;
+    life.current.seq += 1;
     setConfirmLive(false);
     setStep(step === 3 ? 2 : 1);
   };
@@ -547,6 +603,28 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
 
   const authText = probe?.authenticated === true ? '已登录' : probe?.authenticated === false ? '需要先登录' : '未检测';
 
+  /** 第 3 步的状态标题：放置确认（挑战 / 已失效 / 携票重发在途）优先于普通的体检失败说明。 */
+  const probeHeadline =
+    probing === 'passive'
+      ? '正在体检（只执行版本命令，不消耗额度）…'
+      : probing === 'live'
+        ? '正在实测连通…'
+        : placementBusy
+          ? '已确认，正在按发起时的请求继续…'
+          : placementOpen && placement?.phase.kind === 'invalidated'
+            ? '之前的确认已失效，是否重新提交由你决定'
+            : placementOpen
+              ? '需要你确认后才能继续'
+              : probeError
+                ? '体检请求没有完成'
+                : !probe
+                  ? '等待体检'
+                  : tone === 'ok'
+                    ? '体检通过，可以在编排中使用'
+                    : tone === 'idle'
+                      ? '没有找到这个工具'
+                      : '体检完成，但还需要处理';
+
   const stepThree = (
     <div className="cdw-result" data-probe-tone={tone}>
       {saving ? (
@@ -562,24 +640,19 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
         <>
           <div className="cdw-probe-head">
             <span className={`dot ${tone === 'run' ? 'run pulse' : tone}`} aria-hidden="true" />
-            <strong role="status">
-              {probing === 'passive'
-                ? '正在体检（只执行版本命令，不消耗额度）…'
-                : probing === 'live'
-                  ? '正在实测连通…'
-                  : probeError
-                    ? '体检请求没有完成'
-                    : !probe
-                      ? '等待体检'
-                      : tone === 'ok'
-                        ? '体检通过，可以在编排中使用'
-                        : tone === 'idle'
-                          ? '没有找到这个工具'
-                          : '体检完成，但还需要处理'}
-            </strong>
+            <strong role="status">{probeHeadline}</strong>
           </div>
           {(probeText || probeError) && (
             <p className="cdw-probe-note">{probeText ?? describeDriverError(probeError ?? null)}</p>
+          )}
+          {placement !== undefined && savedId !== null && (
+            <Suspense fallback={null}>
+              <PlacementConfirmPanel
+                state={placement}
+                action={placement.kind === 'live' ? '实测连通' : '体检'}
+                target={draft.displayName.trim() || savedId}
+              />
+            </Suspense>
           )}
           {probe && (
             <dl className="np-kv-grid cdw-kv" aria-label="体检结果">
@@ -623,7 +696,8 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
             <button
               type="button"
               className="btn-subtle btn-sm"
-              disabled={!savedId || probing !== undefined}
+              disabled={!savedId || probing !== undefined || placementLocked}
+              title={placementLockTitle}
               onClick={() => savedId && void probeDriver(savedId, { live: false })}
             >
               <Icon icon={RefreshCw} size="xs" />
@@ -633,7 +707,8 @@ export function CustomDriverWizard({ driver = null, takenIds, onClose, onSaved }
               type="button"
               className="btn-subtle btn-sm"
               aria-expanded={confirmLive}
-              disabled={!savedId || probing !== undefined || !probe?.resolvedPath}
+              disabled={!savedId || probing !== undefined || placementLocked || !probe?.resolvedPath}
+              title={placementLockTitle}
               onClick={() => setConfirmLive((value) => !value)}
             >
               <Icon icon={Zap} size="xs" />

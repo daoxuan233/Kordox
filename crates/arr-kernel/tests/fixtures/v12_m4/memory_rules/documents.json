@@ -1,0 +1,5 @@
+{
+  "AGENTS.md": "\ufeff# Project\r\nKeep this line.",
+  "CLAUDE.md": "User preface\n<!-- kordox:rules:begin v1 sha256=0000000000000000000000000000000000000000000000000000000000000000 -->\nEdited by user\n<!-- kordox:rules:end -->\nUser notes",
+  "GEMINI.md": "Team notes\n"
+}

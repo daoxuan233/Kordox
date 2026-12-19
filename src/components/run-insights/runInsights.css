@@ -1,0 +1,365 @@
+/* 运行洞察（run-insights）：颜色与描边只取设计 token（FA-01）；随懒加载块注入，不进入口样式。 */
+
+.ri-panel {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 4px 2px 16px;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ri-panel p {
+  margin: 0;
+}
+
+.ri-head {
+  display: grid;
+  gap: 4px;
+}
+
+.ri-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.ri-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.ri-section {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.ri-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ri-section-head h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.ri-muted {
+  color: var(--text-muted);
+}
+
+.ri-note {
+  color: var(--text-secondary);
+}
+
+.ri-warn {
+  color: var(--st-warn);
+}
+
+.ri-err {
+  color: var(--st-err);
+}
+
+.ri-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── 隔离等级徽标与节点来源标签 ── */
+
+.ri-iso {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ri-iso .pill-badge.is-unknown {
+  border-style: dashed;
+}
+
+.ri-node {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* ── 切流提示条 ── */
+
+.ri-switches {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ri-switch {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--st-warn);
+  border-radius: 6px;
+  background: var(--st-warn-soft);
+}
+
+.ri-switch strong {
+  font-weight: 600;
+}
+
+/* ── 时间线 ── */
+
+.ri-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.ri-step {
+  display: grid;
+  gap: 6px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border-default);
+}
+
+.ri-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ri-step-title {
+  font-weight: 600;
+}
+
+.ri-events {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ri-event {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ri-event-seq,
+.ri-event time {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ri-event-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.ri-event-detail {
+  color: var(--text-secondary);
+}
+
+.ri-event.is-unknown .ri-event-kind {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ri-event.is-failed .ri-event-kind {
+  color: var(--st-err);
+}
+
+.ri-event.is-switch .ri-event-kind {
+  color: var(--st-warn);
+}
+
+/* ── 预算 v2 仪表 ── */
+
+.ri-meter {
+  display: grid;
+  gap: 10px;
+}
+
+.ri-dim {
+  display: grid;
+  gap: 4px;
+}
+
+.ri-dim-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ri-dim-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ri-bar {
+  position: relative;
+  block-size: 6px;
+  border-radius: 3px;
+  background: var(--bg-inset);
+}
+
+.ri-bar-fill {
+  block-size: 100%;
+  border-radius: 3px;
+  background: var(--st-run);
+}
+
+.ri-dim.is-warned .ri-bar-fill {
+  background: var(--st-warn);
+}
+
+.ri-dim.is-exceeded .ri-bar-fill {
+  background: var(--st-err);
+}
+
+.ri-bar-tick {
+  position: absolute;
+  inset-block: -3px;
+  inline-size: 1px;
+  background: var(--text-muted);
+}
+
+/* ── 等待并续跑 ── */
+
+.ri-resume {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-inset);
+}
+
+.ri-resume-result.is-resumed {
+  color: var(--st-ok);
+}
+
+.ri-resume-result.is-parked {
+  color: var(--st-warn);
+}
+
+.ri-resume-result.is-reopened,
+.ri-resume-result.is-error {
+  color: var(--st-err);
+}
+
+/* ── trace 开关 / 检查 · Eval 报告 ── */
+
+.ri-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ri-toggle input {
+  margin: 0;
+}
+
+.ri-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.ri-facts div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+}
+
+.ri-facts dt {
+  color: var(--text-muted);
+}
+
+.ri-facts dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.ri-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ri-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.ri-table th,
+.ri-table td {
+  padding: 4px 6px;
+  border-block-end: 1px solid var(--border-hairline);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.ri-table th {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.ri-table td.ri-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ri-scroll {
+  max-block-size: 18rem;
+  overflow: auto;
+}
+
+.ri-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+/* ── 决策卡：「提高预算」新上限 ── */
+
+.ri-raise {
+  display: grid;
+  gap: 4px;
+}
+
+.ri-raise-input {
+  max-inline-size: 16rem;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ri-raise-input[aria-invalid='true'] {
+  border-color: var(--st-warn);
+}

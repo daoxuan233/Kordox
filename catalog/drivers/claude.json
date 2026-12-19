@@ -1,10 +1,14 @@
 {
   "display": "Claude Code CLI",
   "command": "claude",
+  "network": {
+    "apiHosts": ["api.anthropic.com"],
+    "webToolsArgs": ["--tools", "{profileTools},WebFetch,WebSearch", "--allowedTools", "WebFetch,WebSearch"]
+  },
+  "resumeArgs": ["--resume", "{session_ref}"],
+  "state": { "envVar": ["CLAUDE_CONFIG_DIR"], "homeRelative": ".claude", "login": "env_credential" },
   "enabled": true,
-  "localEnabled": false,
-  "localDisabledReason": "U-01",
-  "bridgeAgent": "claude",
+  "localEnabled": true,
   "supportsProviders": [
     "anthropic"
   ],
@@ -33,9 +37,25 @@
   },
   "profiles": {
     "readonly-chat": {
+      "readsWorkspace": true,
+      "nodeTail": [],
       "extraArgs": [
         "--permission-mode",
-        "plan"
+        "plan",
+        "--tools",
+        "Read,Glob,Grep",
+        "--strict-mcp-config"
+      ]
+    },
+    "sandbox-write": {
+      "carrier": "wrap",
+      "verified": "pending",
+      "extraArgs": [
+        "--permission-mode",
+        "acceptEdits",
+        "--tools",
+        "Read,Edit,Write,Glob,Grep",
+        "--strict-mcp-config"
       ]
     }
   },

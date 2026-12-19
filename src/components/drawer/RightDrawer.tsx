@@ -17,7 +17,7 @@
  * - artifact 面板：URL `?artifact=<相对路径>` 在当前会话所属项目就绪后自动接管（useArtifactStore.adoptPending）。
  */
 
-import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import { FileSearch, FolderTree, LayoutTemplate, ScrollText, X, type LucideIcon } from 'lucide-react';
 import { Icon } from '../Icon';
 import { useArtifactStore } from '../../state/artifacts';
@@ -25,11 +25,20 @@ import { useChatStore } from '../../state/chat';
 import { useOrchestrationStore } from '../../state/orchestration';
 import { useWorkspaceStore } from '../../state/projects';
 import { BUILTIN_DRAWER_PANELS, isBuiltinDrawerPanel, useUiStore, type BuiltinDrawerPanel } from '../../state/ui';
-import { ProjectFilesPanel } from '../sidebar/ProjectFilesPanel';
-import { ArtifactPreviewPanel } from './ArtifactPreviewPanel';
-import { AuditReplayPanel } from './AuditReplayPanel';
 import { DrawerResizeHandle } from './DrawerResizeHandle';
-import { ShellShowcase } from './ShellShowcase';
+
+const ArtifactPreviewPanel = lazy(() =>
+  import('./ArtifactPreviewPanel').then((mod) => ({ default: mod.ArtifactPreviewPanel })),
+);
+const AuditReplayPanel = lazy(() =>
+  import('./AuditReplayPanel').then((mod) => ({ default: mod.AuditReplayPanel })),
+);
+const ProjectFilesPanel = lazy(() =>
+  import('../sidebar/ProjectFilesPanel').then((mod) => ({ default: mod.ProjectFilesPanel })),
+);
+const ShellShowcase = lazy(() =>
+  import('./ShellShowcase').then((mod) => ({ default: mod.ShellShowcase })),
+);
 
 export const DRAWER_PANELS = BUILTIN_DRAWER_PANELS;
 
@@ -199,7 +208,7 @@ export function RightDrawer() {
         </div>
       </div>
       <div className="drawer-body" id={DRAWER_BODY_ID} role="tabpanel" aria-labelledby={drawerTabId(panel)} data-panel={panel}>
-        {body}
+        <Suspense fallback={null}>{body}</Suspense>
       </div>
     </div>
   );

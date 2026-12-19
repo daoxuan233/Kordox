@@ -23,7 +23,7 @@ import { create } from 'zustand';
 import { useMemo } from 'react';
 import { ipc } from '../ipc/client';
 import { AppError, toAppError } from '../ipc/errors';
-import { BRIDGE_PROJECT_ID_RE, type Project, type SessionSummary } from '../ipc/types';
+import { REMOTE_PROJECT_ID_RE, type Project, type SessionSummary } from '../ipc/types';
 import {
   PENDING_SESSION_PREFIX,
   buildTree,
@@ -103,8 +103,11 @@ export interface WorkspaceActions {
   registerProject(input: RegisterProjectInput): Promise<Project>;
   /** 软移除（永不触碰磁盘文件）；失败以 AppError reject。 */
   unregisterProject(projectId: string): Promise<void>;
-  /** 关联 / 解除 sync-console 项目 ID（空串与 null 均为解除）；格式不符以 INVALID_ARGUMENT reject。 */
-  linkBridgeProject(projectId: string, value: string | null): Promise<Project>;
+  /**
+   * 关联 / 解除远端项目 ID（远端传输侧用于映射本项目的标识；空串与 null 均为解除）；
+   * 格式不符以 INVALID_ARGUMENT reject。
+   */
+  linkRemoteProject(projectId: string, value: string | null): Promise<Project>;
   findProjectByPath(path: string): Project | null;
   setQuery(query: string): void;
   setOnlyActive(onlyActive: boolean): void;
@@ -612,19 +615,19 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       if (removedActive) get().selectSession(null);
     },
 
-    linkBridgeProject: async (projectId, value) => {
+    linkRemoteProject: async (projectId, value) => {
       const trimmed = value === null ? '' : value.trim();
       const next = trimmed === '' ? null : trimmed;
-      if (next !== null && !BRIDGE_PROJECT_ID_RE.test(next)) {
+      if (next !== null && !REMOTE_PROJECT_ID_RE.test(next)) {
         throw new AppError(
           'INVALID_ARGUMENT',
-          'sync-console 项目 ID 格式不正确：只允许字母、数字与 . _ : -，长度 1–128。',
-          { detail: { bridgeProjectId: next } },
+          '远端项目 ID 格式不正确：只允许字母、数字与 . _ : -，长度 1–128。',
+          { detail: { remoteProjectId: next } },
         );
       }
       let saved: Project;
       try {
-        saved = await attempt(() => ipc.projectUpdate({ id: projectId, bridgeProjectId: next }));
+        saved = await attempt(() => ipc.projectUpdate({ id: projectId, remoteProjectId: next }));
       } catch (error) {
         throw toAppError(error);
       }

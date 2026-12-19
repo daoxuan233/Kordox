@@ -224,18 +224,24 @@ fn assert_v21(raw: &Value) -> TestResult {
 }
 
 #[test]
-fn m3_evidence_preserves_u01_and_unverified_opus_max() -> TestResult {
+fn bundled_local_routing_preserves_opus_and_fable_verification() -> TestResult {
     let mut raw = bundled_config()?;
     let config = configured(&raw)?;
+    let remote_fixture: AliasConfig =
+        serde_json::from_str(include_str!("fixtures/aliases/baseline-v2.0.json"))?;
     for (role, node) in [
         (Role::Claude, None),
         (Role::Gemini, None),
         (Role::Controller, None),
-        (Role::Codex, Some("mac-2")),
+        (Role::Codex, Some("remote-b")),
     ] {
-        let error = config
-            .resolve_with_profile(role, None, None, node, RunProfile::SandboxWrite)
-            .err();
+        let error = (if node.is_some() {
+            &remote_fixture
+        } else {
+            &config
+        })
+        .resolve_with_profile(role, None, None, node, RunProfile::SandboxWrite)
+        .err();
         assert_eq!(
             error.map(|error| error.code),
             Some(ErrorCode::ExecutionModeForbidden)
@@ -243,11 +249,11 @@ fn m3_evidence_preserves_u01_and_unverified_opus_max() -> TestResult {
     }
     assert_eq!(
         raw["aliases"]["opus"]["efforts"]["high"]["verified"],
-        "live"
+        "listed"
     );
     assert_eq!(
         raw["aliases"]["opus"]["efforts"]["xhigh"]["verified"],
-        "live"
+        "listed"
     );
     assert_eq!(
         raw["aliases"]["opus"]["efforts"]["max"]["verified"],
@@ -255,23 +261,23 @@ fn m3_evidence_preserves_u01_and_unverified_opus_max() -> TestResult {
     );
     assert_eq!(
         raw["aliases"]["fable"]["efforts"]["high"]["verified"],
-        "live"
+        "listed"
     );
     assert!(config.routing.fallback.auto);
     assert_eq!(config.routing.fallback.policy, "same-provider-only");
-    let mac2 = &config.nodes["mac-2"];
-    assert!(mac2.enabled);
-    assert_eq!(mac2.providers, ["anthropic"]);
-    assert_eq!(mac2.agents, ["claude"]);
-    assert!(!config.policies.allow_local_anthropic);
-    let remote = config.preview(Role::Claude, Some("opus"), Some(Effort::Max), None)?;
-    assert!(remote
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("listed")));
+    assert_eq!(
+        config.nodes.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["local"]
+    );
+    assert!(config.executables["claude"].local_enabled);
+    assert_eq!(
+        config
+            .preview(Role::Claude, Some("opus"), Some(Effort::Max), None)?
+            .program,
+        "claude"
+    );
 
-    raw["roles"]["claude"]["nodes"] = json!(["mac-1", "local-win"]);
-    raw["nodes"]["local-win"]["providers"] = json!(["google", "openai", "custom", "anthropic"]);
+    raw["executables"]["claude"]["localEnabled"] = json!(false);
     let bytes = serde_json::to_vec(&raw)?;
     assert!(load_config(&bytes)
         .err()
@@ -283,23 +289,25 @@ fn m3_evidence_preserves_u01_and_unverified_opus_max() -> TestResult {
                 Role::Claude,
                 Some("fable"),
                 Some(Effort::High),
-                Some("local-win")
+                Some("local")
             )
             .err()
             .map(|error| error.code),
-        Some(ErrorCode::LocalAnthropicForbidden)
+        Some(ErrorCode::ExecutableDisabled)
     );
     Ok(())
 }
 
 #[test]
-fn legacy_plugin_options_are_preserved_for_the_adapter() -> TestResult {
-    let mut raw = bundled_config()?;
-    let legacy = json!({"args": ["tasks", "cancel", "{taskId}", "--json"]});
-    raw["runners"]["mac-bridge"]["cancel"] = legacy.clone();
-    let (config, _) = load_config(&serde_json::to_vec(&raw)?).unwrap_or_else(|issues| {
-        panic!("legacy migration rejected: {}", serde_json::json!(issues))
-    });
-    assert_eq!(config.runners["mac-bridge"].options["cancel"], legacy);
+fn plugin_options_are_preserved_in_loaded_config() -> TestResult {
+    let mut raw: Value = serde_json::from_str(include_str!("fixtures/aliases/baseline-v2.0.json"))?;
+    let option = json!("Return only the requested result.");
+    raw["runners"]["test-remote"]["promptSuffix"] = option.clone();
+    let (config, _) = load_config(&serde_json::to_vec(&raw)?)
+        .unwrap_or_else(|issues| panic!("plugin options rejected: {}", serde_json::json!(issues)));
+    assert_eq!(
+        config.runners["test-remote"].options["promptSuffix"],
+        option
+    );
     Ok(())
 }

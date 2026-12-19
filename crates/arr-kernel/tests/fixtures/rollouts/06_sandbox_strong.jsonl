@@ -1,0 +1,13 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-graph-v1","sha256":"2f936e34f6bc88dedd185a8a9d0824285acd8fc9c539d0d0b6a224487eaed6a8","builtin":false},"engine":"graph","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":600000,"synthetic":true}
+{"t":"event","seq":1,"kind":"run.started","schemaVersion":1,"payload":{"engine":"graph","host":"unified","state":"running"}}
+{"t":"event","seq":2,"kind":"step.queued","schemaVersion":1,"payload":{"step":"implement","attempt":1,"state":"pending"}}
+{"t":"event","seq":3,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"implement","attempt":1,"state":"running"}}
+{"t":"event","seq":4,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":322,"outputTokens":113,"costMicros":89}}
+{"t":"event","seq":5,"kind":"step.completed","schemaVersion":1,"payload":{"step":"implement","attempt":1,"state":"completed"}}
+{"t":"event","seq":6,"kind":"step.queued","schemaVersion":1,"payload":{"step":"verify","attempt":1,"state":"pending"}}
+{"t":"event","seq":7,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"verify","attempt":1,"state":"running","sandbox":{"fs":"strong","net":"proxy_only","localSockets":true}}}
+{"t":"event","seq":8,"kind":"verify.started","schemaVersion":1,"payload":{"step":"verify","attempt":1}}
+{"t":"event","seq":9,"kind":"verify.finished","schemaVersion":1,"payload":{"step":"verify","attempt":1,"passed":true}}
+{"t":"event","seq":10,"kind":"step.completed","schemaVersion":1,"payload":{"step":"verify","attempt":1,"state":"completed"}}
+{"t":"event","seq":11,"kind":"harvest.recorded","schemaVersion":1,"payload":{"step":"implement","files":2}}
+{"t":"event","seq":12,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":3720}}

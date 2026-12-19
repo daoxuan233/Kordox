@@ -8,7 +8,7 @@
  *   不会产生重复监听，也不会在异步 listen 尚未完成时泄漏（完成时若已无 handler 立即退订）。
  * - 负载信封 `{ v: 1, ts, data }`（同时兼容平铺 `{ v: 1, ts, ...fields }`）在此统一解包；v ≠ 1 的事件被丢弃。
  *
- * 事件规模（G0-M2）：9 个，= src-tauri/src/ipc/events.rs 的常量（IPC_EVENT 逐一镜像，EVENTS_EXHAUSTIVE /
+ * 事件规模：10 个，= crates/arr-kernel/src/ipc/events.rs 的常量（IPC_EVENT 逐一镜像，EVENTS_EXHAUSTIVE /
  * IPC_EVENT_EXHAUSTIVE 编译期断言）。M2 新增 `orch:run`（负载 OrchestrationRunView，rev 单调递增；
  * 乱序 / 重复 / 过期由 src/state/orchestration.ts 按 rev 丢弃）。
  */
@@ -19,7 +19,7 @@ import { toAppError } from './errors';
 import { ORCHESTRATION_STATES } from './types';
 import type { EventName, EventPayloadMap, OrchestrationRunView, Unlisten } from './types';
 
-/** 后端 events.rs 事件常量的前端镜像（9 个，声明顺序一致）。 */
+/** 后端 events.rs 事件常量的前端镜像（10 个，声明顺序一致）。 */
 export const IPC_EVENT = {
   RUN_SPAN: 'run:span',
   RUN_AGENT_EVENT: 'run:agent-event',
@@ -31,9 +31,10 @@ export const IPC_EVENT = {
   NODE_STATUS: 'node:status',
   /** M2 §0.5 #9：`EventEnvelope<OrchestrationRunView>`。 */
   ORCH_RUN: 'orch:run',
+  COMPANION_STATUS: 'companion:status',
 } as const satisfies Readonly<Record<string, EventName>>;
 
-/** 编译期断言：IPC_EVENT 的取值覆盖全部 9 个事件名。 */
+/** 编译期断言：IPC_EVENT 的取值覆盖全部 10 个事件名。 */
 export const IPC_EVENT_EXHAUSTIVE: [Exclude<EventName, (typeof IPC_EVENT)[keyof typeof IPC_EVENT]>] extends [never]
   ? true
   : never = true;

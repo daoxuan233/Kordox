@@ -1,0 +1,574 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feat/**', 'codex/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  oss-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: node --test scripts/check-oss-hygiene.test.mjs
+      - name: Scan for secrets
+        if: ${{ !cancelled() }}
+        run: npm run lint:secrets
+      - name: Require production bundle checks
+        run: |
+          test -f scripts/fe-assert-no-mock.mjs
+          test -f scripts/fe-bundle-budget.mjs
+          node -e "if (!require('./package.json').scripts['assert:no-mock']) process.exit(1)"
+      - name: Check production bundle for mocks
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f scripts/fe-assert-no-mock.mjs ]; then
+            npm ci
+            npm run build
+            npm run assert:no-mock --if-present
+          fi
+      - name: Check OSS hygiene
+        if: ${{ !cancelled() }}
+        run: npm run lint:oss -- --milestone M4
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: '24.18.0'
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: List M1 targets and regression locks
+        shell: bash
+        run: |
+          cargo test --locked -p arr-kernel --test 'm1_*' --test v12_m4_cnp_nodes -- --list
+          cargo test --locked -p arr-drivers --test m1_win_cmd_shim_golden --test m1_spawn_merge --test m1_mcp_probe -- --list
+          cargo test --locked -p arrangement-studio --test m1_context_fixture -- --list
+          cargo test --locked -p arrangement-studio --test v11_m2_workflow_integration -- m1_acceptance:: --list
+          cargo test --locked -p kordox-ctx-mcp --test tools -- --list
+          cargo test --locked -p asnode -p arr-node-wire -p arr-mod-context --lib -- --list
+          cargo test --locked -p arr-mod-context --test context -- --list
+      - name: Run workspace tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --workspace | tee "$RUNNER_TEMP/workspace-tests.log"
+      - name: Require passing M1 acceptance, W4 and B13 precheck cases
+        shell: bash
+        run: |
+          tr -d '\r' < "$RUNNER_TEMP/workspace-tests.log" > "$RUNNER_TEMP/passed.log"
+          require_pass() {
+            for case_name in "$@"; do
+              grep -E "^test ([^ ]+::)?${case_name} \.\.\. ok$" "$RUNNER_TEMP/passed.log" ||
+                { echo "::error::Missing passing test: $case_name"; exit 1; }
+            done
+          }
+          require_pass gemini_heals_once_with_audited_consent_and_l0 \
+            resumed_bundle_reaches_r3_by_pointer_and_lossless_mcp_pages \
+            in_scope_entropy_requires_t2 scope_escalates_to_t3_but_hook_integrity_cannot_be_approved \
+            chat_resends_once_and_rejects_another_turn orch_start_confirms_before_launch_and_rejects_replay \
+            runtime_seat_confirm_is_bound_to_run_and_card v7_checkpoint_retries_with_legacy_seed_after_upgrade_to_v11 \
+            genuine_old_node_connects_but_stripped_offer_is_rejected \
+            cnp_negotiates_v02_and_falls_back_to_v01_with_old_node cnp_downgrade_strip_is_rejected
+          require_pass no_vendor_role_branching npm_golden pnpm_golden nonstandard_golden escape_golden \
+            spawn_rejects_linked_shim_script_and_path_node verifier_argv0_checks_survive_merge \
+            every_builtin_preserves_the_body_outside_argv batch_prompt_lives_only_for_the_accepted_child \
+            r3_prompt_120kb_diff_has_no_sha_placeholder card_worktree_r3_context_reads_commit_range \
+            r3_bundle_120kb_read_range_reconstructs_final_hunk \
+            kordox_ctx_direct_mode_keeps_unowned_files kordox_ctx_swap_after_materialize_aborts \
+            kordox_ctx_materialization_is_not_harvested kordox_verify_toml_still_flagged \
+            kordox_ctx_link_aborts_harvest capture_aborts_when_ctx_is_staged capture_releases_only_owned_ctx
+          require_pass lan_git_bundle_reconnects_at_v02_and_sends_only_missing_chunks \
+            large_diff_resumes_and_materializes_original lan_session_refuses_paired_v02_node_now_offering_only_v01 \
+            incoming_and_checkout_ancestors_must_not_be_links linked_partial_is_never_opened_for_writing \
+            runtime_gc_keeps_active_transfers_and_enforces_peer_quota \
+            ack_only_after_verified_final_part_and_commit_is_idempotent \
+            resume_revalidates_stored_chunks_and_refuses_changed_manifest \
+            writable_jobs_cannot_consume_a_context_reserved_workspace \
+            refuses_linked_storage_ancestors_and_materialized_directories \
+            rejects_unsafe_manifests_and_oversized_binary_becomes_pointer \
+            receiving_rejects_declared_and_disguised_large_binary canonical_roundtrip_dedup_and_expiration \
+            budget_and_all_degradation_levels sanitized_context_and_rule_order \
+            harvested_context_diff_is_lossless_past_the_preview_limit
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            require_pass standard_shims_launch_node_with_lossless_argv_and_stdin \
+              absolute_pathext_preserves_spelling_and_rejects_links
+          fi
+      - run: cargo test --locked -p asnode --lib -- --nocapture
+      - run: cargo test --locked -p arr-mod-context
+      - run: cargo test --locked -p arr-node-wire
+      - run: cargo test --locked -p arr-drivers --test m1_spawn_merge
+      - name: Run K-41 locked 25-file suite & enforce non-zero execution + unified invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -n 'KORDOX_BUILTIN_HOST' -- crates src-tauri; then
+            echo "::error::Unified host must not have a runtime switch"
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+
+          log="$RUNNER_TEMP/locked-suite.log"
+          require_execution() {
+            tr -d '\r' | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$log" ||
+              { echo "::error::No passing execution for $1"; exit 1; }
+          }
+          locked() {
+            cargo test --locked -p "$@" | require_execution "$3"
+          }
+
+          cargo test --locked -p arrangement-studio --test v12_m3_real_process_kill -- --test-threads=1 |
+            require_execution v12_m3_real_process_kill
+          grep -Fx 'test v3_04_50_real_process_tree_kills_and_recovery ... ok' "$log"
+
+          locked arr-kernel --test m0_approval_guard
+          locked arr-kernel --test m0_dag_fail_closed
+          locked arr-kernel --test m0_legacy_compat
+          locked arr-kernel --test m1_compat_matrix
+          locked arr-kernel --test m1_guarded_entry
+          locked arr-kernel --test m1_harness_ipc
+          locked arr-kernel --test m1_harvest_gate_redteam
+          locked arr-kernel --test m1_kernel_only_dag
+          locked arr-kernel --test m1_seat_confirm
+          locked arr-kernel --test m1_slot_seat_routing
+          locked arr-kernel --test m1_smdp_l0_l4
+          locked arr-kernel --test m1_verify_phase1
+          locked arr-kernel --test m1_isolation_integration
+          locked arr-kernel --test m0_placement_policy
+          locked arrangement-studio --test ipc_contract
+          locked arrangement-studio --test orch_core_suite
+          locked arrangement-studio --test v11_m2_workflow_integration
+          # support/m1_acceptance.rs and support/replan_cleanup.rs run inside this binary.
+          grep -Fx 'test m1_acceptance::gemini_heals_once_with_audited_consent_and_l0 ... ok' "$log"
+          grep -Fx 'test replan_failures::verifier_receipt ... ok' "$log"
+          locked arrangement-studio --test v11_m1_integration
+          locked arrangement-studio --test e2e_desktop
+          locked arrangement-studio --test m4_replay
+          locked arrangement-studio --test storage_m2_integration
+          locked arrangement-studio --test telemetry_m2_tests
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            locked arrangement-studio --test e2e_audit
+          fi
+
+  redteam:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: macos-sandbox
+            os: macos-latest
+          - leg: linux-strong
+            os: ubuntu-latest
+          - leg: linux-standard
+            os: ubuntu-latest
+          - leg: windows-failclosed
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      LEG: ${{ matrix.leg }}
+    steps:
+      - name: Probe host sandbox capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$LEG" in
+            macos-sandbox)
+              command -v sandbox-exec
+              sandbox-exec -p '(version 1) (allow default) (deny network*)' /bin/echo 'Seatbelt self-check: OK'
+              ;;
+            linux-*)
+              cc -x c -o "$RUNNER_TEMP/landlock-abi" - <<'C'
+          #include <linux/landlock.h>
+          #include <stdio.h>
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          int main(void) {
+              printf("%ld\n", syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION));
+          }
+          C
+              LANDLOCK_ABI=$("$RUNNER_TEMP/landlock-abi")
+              USER_MOUNT_NET_NS=no
+              if unshare -Urmn -- id -u; then USER_MOUNT_NET_NS=yes; fi
+              echo "LANDLOCK_ABI=$LANDLOCK_ABI USER_MOUNT_NET_NS=$USER_MOUNT_NET_NS"
+              (( LANDLOCK_ABI >= 3 ))
+              if [[ "$LEG" == linux-strong ]]; then
+                [[ "$USER_MOUNT_NET_NS" == yes ]] ||
+                  { echo "::error::Strong requires user, mount and network namespaces"; exit 1; }
+              fi
+              ;;
+            windows-failclosed)
+              echo 'Windows: Weak / no native OS sandbox; require remote routing or fail-closed'
+              ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Require RT cases and platform-specific execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/redteam.log"
+          if [[ "$LEG" == linux-strong ]]; then export KORDOX_EXPECT_SANDBOX=strong; fi
+          suite() {
+            "$@" | tr -d '\r' | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$log" ||
+              { echo "::error::Missing passing execution: $*"; exit 1; }
+          }
+          require_pass() {
+            for case_name in "$@"; do
+              grep -Fx "test $case_name ... ok" "$log" ||
+                { echo "::error::Missing passing test: $case_name"; exit 1; }
+            done
+          }
+
+          if [[ "$LEG" != windows-failclosed ]]; then
+            suite cargo test --locked -p arr-sandbox --lib
+            suite cargo test --locked -p arr-sandbox --test proxy
+            require_pass rt05_loopback_denials_are_structured_and_close_the_connection
+            case "$LEG" in
+              macos-sandbox)
+                suite cargo test --locked -p arr-sandbox --test red_team
+                require_pass seatbelt::rt04a_b_c_seatbelt_offline_binds_literal_profile_bytes \
+                  seatbelt::rt04a_b_c_rt05_seatbelt_proxy_only_or_fail_closed
+                ;;
+              linux-strong)
+                suite cargo test --locked -p arr-sandbox --test red_team -- --skip tier::rt04d_standard
+                require_pass tier::rt04a_b_c_and_rt05_use_the_mounted_proxy_only_on_strong
+                ;;
+              linux-standard)
+                # Deny user namespaces for this suite only, including the common RT cases.
+                suite sudo systemd-run --quiet --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+                  --working-directory="$PWD" --setenv="HOME=$HOME" --setenv="PATH=$PATH" \
+                  --property=RestrictNamespaces=~user --setenv=KORDOX_EXPECT_SANDBOX=standard \
+                  "$(command -v cargo)" test --locked -p arr-sandbox --test red_team -- --skip tier::rt04a_b_c
+                require_pass tier::rt04d_standard_socket_families_socketpair_io_uring_and_compat_abis \
+                  tier::inherited_fd_rejects_standard_probe
+                ;;
+            esac
+            require_pass rt01_02_03_04_06_07_08_10_11_12_direct_and_descendants \
+              rt10b_reject_existing_or_late_cross_root_hard_link rt13_recheck_program_identity_and_argv0_at_exec
+          fi
+
+          # V3-06, RT-09/11 and RT-13..15 must also compile and pass on Windows.
+          suite cargo test --locked -p arr-sandbox --test admission
+          require_pass rt09_and_rt13_missing_weak_and_stale_probes_never_launch \
+            rt13_direct_validation_precedes_wrap_and_only_the_carrier_reaches_spawn
+          if [[ "$LEG" == windows-failclosed ]]; then
+            require_pass windows_rejects_even_a_valid_foreign_preparation host_without_a_backend_has_no_usable_fallback
+          fi
+          suite cargo test --locked -p arr-sandbox --test environment
+          require_pass rt11_blocks_home_runtime_and_disguised_paths_without_prefix_collisions
+          suite cargo test --locked -p arrangement-studio --test v12_m3_sandbox_assembly
+          require_pass rt13_verifier_is_injected_not_the_raw_kernel_launcher
+          if [[ "$LEG" == windows-failclosed ]]; then require_pass windows_never_registers_a_weak_backend; fi
+          suite cargo test --locked -p arrangement-studio --test v12_m3_sandbox_rt
+          require_pass rt11_environment_reaches_a_real_child_and_home_is_removed \
+            rt13_without_admission_never_starts_verifier registered_host_enforces_isolation_on_each_real_verifier_attempt
+          suite cargo test --locked -p arr-kernel --test v12_m3_sandbox_decisions
+          require_pass rt09_no_provider_parks_one_attempt_and_stop_cancels_it
+          suite cargo test --locked -p arr-kernel --test v12_m3_sandbox_admission
+          require_pass rt09_a_weak_provider_cannot_upgrade_itself_by_returning_a_strong_ticket
+          suite cargo test --locked -p arr-kernel --test v12_m3_cnp_sandbox
+          require_pass required_sandbox_and_verify_refuse_legacy_without_writing_a_frame
+          suite cargo test --locked -p arr-kernel --test v12_m3_cnp_protocol_floor
+          require_pass protocol_floor_is_persistent_per_fingerprint_and_only_rises
+          suite cargo test --locked -p arr-kernel --test v12_m3_remote_ticket_chain
+          require_pass controller_without_local_sandbox_dispatches_and_harvests_over_paired_v03 \
+            invalid_receipts_never_enter_harvest
+
+          # harness = false: main runs integration() once, with no libtest summary.
+          cargo test --locked -p arr-kernel --test v12_m3_transport_sidecar 2>&1 | tr -d '\r' | tee "$log"
+          test "$(grep -Ec '^[[:space:]]*Running tests[/\\]v12_m3_transport_sidecar\.rs ' "$log")" -eq 1
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test -- --run
+      - run: npm run build
+      - run: node --test scripts/__tests__/fe-lint-copy.test.mjs
+      - name: Check frontend lint and bundle budget
+        run: |
+          if [ -f scripts/fe-lint-copy.mjs ]; then node scripts/fe-lint-copy.mjs; fi
+          node scripts/fe-lint-tokens.mjs
+          node scripts/fe-svg-lint.mjs
+          if [ -f scripts/fe-bundle-budget.mjs ]; then node scripts/fe-bundle-budget.mjs; fi
+
+  deps-direction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - run: node --test scripts/deps-direction.test.mjs
+      - run: node scripts/deps-direction.mjs --milestone M4
+      - name: Guard prompt limits and the host lookup boundary
+        shell: bash
+        run: |
+          if git grep -nE 'ARG_PROMPT_LIMIT|AGY_ARG_MAX_BYTES|fn truncation\(|R3_DIFF_MAX_BYTES' -- crates; then exit 1; fi
+          test "$(git grep -l 'which::' -- ':(glob)crates/**/src/**')" = crates/arr-kernel-api/src/exec.rs
+          git grep -n 'fn resolve_program' -- crates
+          diff -u <(printf '%s\n' crates/arr-kernel/src/aliases/resolve.rs crates/arr-drivers/src/module.rs \
+            crates/arr-kernel-api/src/exec.rs crates/modules/arr-mod-isolation/src/lib.rs) \
+            <(git grep -l 'fn resolve_program' -- ':(glob)crates/**/src/**')
+          test -f crates/arr-ccp/Cargo.lock
+          test -f relay/Cargo.lock
+
+  kernel-only:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Check isolated crates and kernel closure
+        shell: bash
+        run: |
+          for pkg in arr-types arr-cnp arr-kernel-api arr-node-wire arr-kernel arr-drivers; do
+            cargo check --locked -p "$pkg"
+          done
+          tree=$(cargo tree -p arr-kernel -e normal,build,dev --all-features --prefix none --locked)
+          if grep -E '^(arr-drivers|arr-mod-|asnode|arr-sandbox|kordox-eval)\b|^(blake3|zstd) ' <<< "$tree"; then exit 1; fi
+      - run: cargo test --locked -p arr-kernel --test m1_kernel_only_dag
+      - run: cargo test --locked -p arr-kernel --test m0_sandbox_merge_idempotency
+      - run: cargo test --locked -p arr-kernel --lib sandbox::merge::tests::second_replace_failure_rolls_back
+      - name: Install Linux libraries for nested composition fixtures
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Cache dependencies for offline node, MCP and desktop fixtures
+        run: cargo fetch --locked
+      - name: Run M1 acceptance and compatibility from the isolated kernel
+        shell: bash
+        run: |
+          cargo test --locked -p arr-kernel --test m1_acceptance_single_vendor \
+            --test m1_acceptance_lan_large_ctx --test m1_acceptance_boundary_escalation \
+            --test m1_compat_matrix --test m1_no_vendor_role_branching \
+            --test m1_large_diff_bundle --test m1_harvest_gate_redteam --test m1_seat_confirm
+      - run: cargo test --locked -p arr-kernel --test v12_m3_append_only --test v12_m3_budget_v2_authority --test v12_m3_decisions_rebuild_preserves_shape --test v12_m3_migration_multigen --test v12_m3_repos --test v12_m3_trace_and_cooldown_constraints --test v12_m3_wire_values_accepted
+
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - name: Check rollout hygiene without fixture exemptions
+        shell: bash
+        run: |
+          node scripts/check-oss-hygiene.mjs --json > "$RUNNER_TEMP/oss.json"
+          jq -e 'all(.hits[]; .path | startswith("crates/arr-kernel/tests/fixtures/rollouts/") | not)' "$RUNNER_TEMP/oss.json"
+          node scripts/secret-scan.mjs
+      - name: Install Linux desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Provision dependencies before offline evaluation
+        run: cargo fetch --locked
+      - name: Test evaluator and legacy replay offline
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kordox-eval | tee "$RUNNER_TEMP/eval-tests.log"
+          grep -Fx 'test cli_validates_compares_and_stubs_replay ... ok' "$RUNNER_TEMP/eval-tests.log"
+          cargo test --locked -p arrangement-studio --test v12_m3_trace_legacy_replay | tee "$RUNNER_TEMP/legacy.log"
+          grep -Fx 'test legacy_recording_replays_twice_and_drives_unified_host ... ok' "$RUNNER_TEMP/legacy.log"
+          cargo build --locked --bin kordox-eval
+      - name: Validate, compare twice and check replay compatibility offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          traces=(crates/arr-kernel/tests/fixtures/rollouts/*.jsonl)
+          total=${#traces[@]}
+          (( total >= 12 ))
+          passed=0
+          bin=target/debug/kordox-eval
+          out="$RUNNER_TEMP/eval-compare"
+          mkdir -p "$out"
+          : > "$RUNNER_TEMP/metrics.jsonl"
+          compare_twice() {
+            "$bin" compare "$1" "$2" > "$3"
+            "$bin" compare "$1" "$2" > "$RUNNER_TEMP/second.json"
+            cmp "$3" "$RUNNER_TEMP/second.json"
+          }
+          for trace in "${traces[@]}"; do
+            echo "Checking $trace"
+            (( $(wc -c < "$trace") <= 256 * 1024 ))
+            "$bin" validate "$trace"
+            compare_twice "$trace" "$trace" "$RUNNER_TEMP/first.json"
+            jq -e '.a == .b and .a.engineKnown and .a.completedRuns > 0' "$RUNNER_TEMP/first.json"
+
+            # The stub returns REPLAY_NOT_READY only after checking compatibility.
+            status=0
+            "$bin" replay "$trace" || status=$?
+            if (( status != 3 )); then
+              echo "::error::Expected REPLAY_NOT_READY (3) for $trace, got $status"
+              exit 1
+            fi
+            jq -c --arg trace "${trace##*/}" '{trace: $trace, compare: .}' "$RUNNER_TEMP/first.json" >> "$RUNNER_TEMP/metrics.jsonl"
+            (( passed += 1 ))
+          done
+          echo "Replay compatibility: $passed/$total"
+          (( passed == total && passed >= 12 ))
+          jq -s --argjson total "$total" --argjson passed "$passed" \
+            '{total: $total, compatible: $passed, traces: .}' "$RUNNER_TEMP/metrics.jsonl" > "$out/report.json"
+          fixtures=crates/arr-kernel/tests/fixtures/rollouts
+          compare_twice "$fixtures/11_summary_baseline.jsonl" "$fixtures/12_summary_candidate.jsonl" "$out/summary-pair.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-compare
+          path: ${{ runner.temp }}/eval-compare/
+          if-no-files-found: error
+
+  v12-m3-acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - run: node --test scripts/v12-m3-acceptance.test.mjs
+      - run: node scripts/v12-m3-acceptance.mjs --check
+
+  modules-matrix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p arrangement-studio --locked --no-default-features
+      - name: Compile individual modules and defaults
+        shell: bash
+        run: |
+          for feature in mod-drivers mod-isolation mod-gates mod-context mod-smdp; do
+            cargo check -p arrangement-studio --locked --no-default-features --features "$feature"
+          done
+          cargo check -p arrangement-studio --locked
+      - name: Compile all five modules independently of defaults
+        run: cargo check -p arrangement-studio --locked --no-default-features --features mod-drivers,mod-isolation,mod-gates,mod-context,mod-smdp
+      - name: Assert optional modules are absent
+        shell: bash
+        run: |
+          tree=$(cargo tree -p arrangement-studio --locked --no-default-features --edges normal,build --prefix none --format '{p} {f}')
+          if grep -E '^(arr-drivers|arr-mod-gates|arr-mod-isolation|arr-mod-context|arr-mod-smdp|asnode)\b' <<< "$tree"; then exit 1; fi
+          default_tree=$(cargo tree -p arrangement-studio --locked --edges normal,build --prefix none --format '{p} {f}')
+          node_tree=$(cargo tree -p asnode --locked --edges normal,build --prefix none --format '{p} {f}')
+          if grep -E 'test-hooks' <<< "$tree"$'\n'"$default_tree"$'\n'"$node_tree"; then exit 1; fi
+
+  ts-bindings-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Export TypeScript bindings
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/ts-bindings-drift.log"
+          cargo test --locked -p arrangement-studio --test ipc_contract export_bindings -- --exact --color never | tee "$log"
+          if ! grep -Fxq 'test export_bindings ... ok' "$log" ||
+             ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"; then
+            echo "::error::Expected the exact export_bindings test to pass."
+            exit 1
+          fi
+      - name: Check tracked and new bindings
+        run: |
+          git diff --exit-code -- src/ipc/bindings
+          test -z "$(git ls-files --others --exclude-standard -- src/ipc/bindings)"
+
+  version-consistency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/version-consistency.mjs --check
+
+  v12-m4-acceptance:
+    needs: [rust, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # V4-19 reads the O02 merge and both of its parents; V4-17 inspects tags.
+          fetch-depth: 0
+      - name: Install Linux desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Provision dependencies before the offline acceptance run
+        run: cargo fetch --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix companion ci
+      - run: node --test scripts/v12-m4-acceptance.test.mjs
+      - name: Run M4 acceptance
+        run: node scripts/v12-m4-acceptance.mjs --json acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: v12-m4-acceptance
+          path: acceptance.json
+          if-no-files-found: error

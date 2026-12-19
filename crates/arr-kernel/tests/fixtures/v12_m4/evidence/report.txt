@@ -1,0 +1,18 @@
+### 合并证据 · bbbbbbbbbbbb
+
+| 项 | 结果 |
+|---|---|
+| 合并态验证 | 通过 0/0 项检查（档案 未记录，隔离 fs=未记录 net=未记录） |
+| 对抗测试 | 未运行 |
+| 审查台账 | 0 条，覆盖 0 个文件 |
+| 收割闸门 | 未处置风险 0 条；已接受 0 条 |
+| 公共契约 | 未记录 |
+| 放行记录 | 0 条 |
+| 变异测试 | 未启用 |
+
+复现：在 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 上依次执行 未记录
+证据摘要：sha256:{sha256}
+<details><summary>审查台账明细</summary>
+
+
+</details>

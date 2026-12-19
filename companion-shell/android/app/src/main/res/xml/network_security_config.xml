@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  companion-shell —— 网络安全配置（S01-D7、S01 §5.5）：全局禁明文，信任锚只有系统证书，例外集合为空。
+  不信任用户安装的 CA，不固定证书，不设任何按域例外或调试覆盖；今后任何例外都须先修订 ADR 0001。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

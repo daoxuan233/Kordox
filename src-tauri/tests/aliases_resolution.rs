@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 use arrangement_studio::{
     aliases::{model::AliasConfig, resolve::render_args, validate::load_config},
     error::ErrorCode,
-    ipc::dto::{Effort, IssueLevel, Role, VerifiedLevel},
+    ipc::dto::{Effort, Role, VerifiedLevel},
     runner::contract::{
         ArgTemplate, ProgramKind, PromptDelivery, RunnerKind, RuntimeArgs, RuntimeSlot,
     },
@@ -66,7 +66,7 @@ fn golden_resolution_matrix() {
             (Ok((resolved, warnings)), None) => {
                 assert_eq!(Some(resolved.cli_model.clone()), case.cli_model);
                 assert_eq!(resolved.runner, RunnerKind::Local);
-                assert_eq!(resolved.node, "local-win");
+                assert_eq!(resolved.node, "local");
                 assert_eq!(
                     resolved.program,
                     dunce::canonicalize(&local_program).assert_value()
@@ -88,17 +88,17 @@ fn golden_resolution_matrix() {
 }
 
 #[test]
-fn default_bridge_preview_shows_mapping_without_enabling_execution() {
+fn default_remote_preview_shows_mapping_without_enabling_execution() {
     let config = load_config(BASELINE)
         .unwrap_or_else(|_| panic!("valid config"))
         .0;
-    assert_eq!(config.roles["claude"].default.node, "mac-1");
-    assert_eq!(config.nodes["mac-1"].runner, "mac-bridge");
+    assert_eq!(config.roles["claude"].default.node, "remote-a");
+    assert_eq!(config.nodes["remote-a"].runner, "test-remote");
     assert_eq!(config.aliases["opus"].executable, "claude");
     let preview = config
         .preview(Role::Claude, None, None, None)
         .assert_value();
-    assert_eq!(preview.program, "mac-bridge");
+    assert_eq!(preview.program, "test-remote");
     assert_eq!(preview.prompt_delivery, "file-ref");
     assert!(preview.args.is_empty());
     assert!(preview
@@ -119,14 +119,14 @@ fn default_bridge_preview_shows_mapping_without_enabling_execution() {
 fn remote_resolution_keeps_the_transport_id_and_omits_provider_commands() {
     let mut raw: Value = serde_json::from_slice(BASELINE).assert_value();
     raw["aliases"]["opus"]["efforts"]["xhigh"]["verified"] = json!("live");
-    raw["runners"]["lab-node"] = raw["runners"]["mac-bridge"].clone();
-    raw["nodes"]["mac-1"]["runner"] = json!("lab-node");
+    raw["runners"]["lab-node"] = raw["runners"]["test-remote"].clone();
+    raw["nodes"]["remote-a"]["runner"] = json!("lab-node");
     let config = load(&raw);
     let invocation = config
-        .resolve(Role::Claude, None, None, Some("mac-1"))
+        .resolve(Role::Claude, None, None, Some("remote-a"))
         .assert_value();
     assert_eq!(invocation.runner.as_str(), "lab-node");
-    assert_eq!(invocation.node, "mac-1");
+    assert_eq!(invocation.node, "remote-a");
     assert_eq!(invocation.executable, "claude");
     assert_eq!(invocation.aliases_revision, config.revision);
     assert_eq!(invocation.prompt_delivery, PromptDelivery::FileRef);
@@ -135,7 +135,7 @@ fn remote_resolution_keeps_the_transport_id_and_omits_provider_commands() {
 }
 
 #[test]
-fn u01_guards_survive_a_forged_snapshot_and_enabled_alternative() {
+fn local_route_still_requires_a_compatible_enabled_executable() {
     let mut raw: Value = serde_json::from_slice(BASELINE).assert_value();
     raw["aliases"]["opus-via-agy"]["enabled"] = json!(true);
     let mut config = load(&raw);
@@ -148,31 +148,28 @@ fn u01_guards_survive_a_forged_snapshot_and_enabled_alternative() {
         ErrorCode::NodeUnavailable
     );
     let role = config.roles.get_mut("claude").assert_value();
-    role.nodes.push("local-win".into());
-    role.default.node = "local-win".into();
+    role.nodes.push("local".into());
+    role.default.node = "local".into();
     config
         .nodes
-        .get_mut("local-win")
+        .get_mut("local")
         .assert_value()
         .providers
         .push("anthropic".into());
-    for alias in ["opus", "opus-via-agy"] {
-        assert_eq!(
-            config
-                .resolve(Role::Claude, Some(alias), Some(Effort::High), None)
-                .err()
-                .assert_value()
-                .code,
-            ErrorCode::LocalAnthropicForbidden
-        );
-    }
     assert_eq!(
         config
             .preview(Role::Claude, None, None, None)
             .err()
             .assert_value()
             .code,
-        ErrorCode::LocalAnthropicForbidden
+        ErrorCode::ExecutableDisabled
+    );
+    assert_eq!(
+        config
+            .preview(Role::Claude, Some("opus-via-agy"), Some(Effort::High), None)
+            .assert_value()
+            .program,
+        "agy"
     );
     config
         .roles
@@ -191,72 +188,30 @@ fn u01_guards_survive_a_forged_snapshot_and_enabled_alternative() {
 }
 
 #[test]
-fn u01_l5_blocks_mixed_case_provider_before_verification() {
-    let mut config = load_config(BASELINE)
-        .unwrap_or_else(|_| panic!("valid baseline"))
-        .0;
-    let provider = "AnThRoPiC";
-    let role = config.roles.get_mut("claude").assert_value();
-    role.nodes.push("local-win".into());
-    role.providers = vec![provider.into()];
-    config
-        .nodes
-        .get_mut("local-win")
-        .assert_value()
-        .providers
-        .push(provider.into());
-    config.aliases.get_mut("opus").assert_value().provider = provider.into();
-    let executable = config.executables.get_mut("claude").assert_value();
-    executable.supports_providers = vec![provider.into()];
-    executable.local_enabled = true;
-    assert_eq!(
-        config
-            .resolve(
-                Role::Claude,
-                Some("opus"),
-                Some(Effort::High),
-                Some("local-win")
-            )
-            .err()
-            .assert_value()
-            .code,
-        ErrorCode::LocalAnthropicForbidden
-    );
-}
-
-#[test]
-fn local_anthropic_opt_in_warns_but_claude_stays_disabled() {
+fn configured_local_route_needs_no_vendor_opt_in() {
     let mut raw: Value = serde_json::from_slice(BASELINE).assert_value();
-    raw["policies"]["allowLocalAnthropic"] = json!(true);
+    raw["executables"]["claude"]["localEnabled"] = json!(true);
+    raw["executables"]["claude"]["localDisabledReason"] = Value::Null;
     raw["roles"]["claude"]["nodes"]
         .as_array_mut()
         .assert_value()
-        .push(json!("local-win"));
-    raw["nodes"]["local-win"]["providers"]
+        .push(json!("local"));
+    raw["nodes"]["local"]["providers"]
         .as_array_mut()
         .assert_value()
         .push(json!("anthropic"));
-    let (config, issues) =
-        load_config(&serde_json::to_vec(&raw).assert_value()).unwrap_or_else(|issues| {
-            panic!("{}", serde_json::to_string_pretty(&issues).assert_value())
-        });
-    assert!(issues.iter().any(|issue| issue.rule == "V-19"
-        && issue.level == IssueLevel::Warning
-        && issue.path == "/policies/allowLocalAnthropic"));
-    assert!(!config.executables["claude"].local_enabled);
-    // Selection rejects the disabled local executable before verification or command lookup.
+    let config = load(&raw);
     assert_eq!(
         config
-            .resolve(
+            .preview(
                 Role::Claude,
                 Some("opus"),
                 Some(Effort::High),
-                Some("local-win")
+                Some("local")
             )
-            .err()
             .assert_value()
-            .code,
-        ErrorCode::ExecutableDisabled
+            .program,
+        "claude"
     );
 }
 
@@ -322,12 +277,11 @@ fn runtime_args_check_span_containment_and_task_ids() {
     let prompt = span.path().join("prompt.txt");
     fs::write(&prompt, "not part of argv").assert_value();
     let templates = [
-        ArgTemplate::Runtime(RuntimeSlot::BridgeProject),
         ArgTemplate::Runtime(RuntimeSlot::PromptFile),
         ArgTemplate::Runtime(RuntimeSlot::TaskId),
     ];
     let mut runtime = RuntimeArgs {
-        bridge_project: Some("team/studio".into()),
+        remote_project: Some("team/studio".into()),
         task_id: Some("task:123".into()),
     };
     let rendered = render_args(
@@ -338,12 +292,11 @@ fn runtime_args_check_span_containment_and_task_ids() {
         &span_id,
     )
     .assert_value();
-    assert_eq!(rendered[0], "team/studio");
     assert_eq!(
-        rendered[1],
+        rendered[0],
         dunce::canonicalize(&prompt).assert_value().into_os_string()
     );
-    assert_eq!(rendered[2], "task:123");
+    assert_eq!(rendered[1], "task:123");
     let alternate = span.path().join("not-the-prompt.txt");
     fs::write(&alternate, "wrong name in the right directory").assert_value();
     assert_eq!(
@@ -387,10 +340,10 @@ fn runtime_args_check_span_containment_and_task_ids() {
         .code,
         ErrorCode::UnsafeArgument
     );
-    runtime.bridge_project = None;
+    runtime.task_id = Some("task:123".into());
     assert_eq!(
         render_args(
-            &templates,
+            &[ArgTemplate::Runtime(RuntimeSlot::RemoteProject)],
             ProgramKind::Exe,
             &runtime,
             Some(&prompt),
@@ -399,6 +352,6 @@ fn runtime_args_check_span_containment_and_task_ids() {
         .err()
         .assert_value()
         .code,
-        ErrorCode::BridgeProjectUnmapped
+        ErrorCode::UnsafeArgument
     );
 }

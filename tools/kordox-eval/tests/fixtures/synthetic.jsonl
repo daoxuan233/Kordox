@@ -1,0 +1,9 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-demo","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","builtin":false},"engine":"graph","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":0,"synthetic":true}
+{"t":"prompt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","text":""}
+{"t":"parser","kind":"final","payload":{"format":"json"}}
+{"t":"output","summary":"Synthetic run completed."}
+{"t":"review","conclusion":"passed"}
+{"t":"event","seq":1,"kind":"decision.opened","schemaVersion":1,"payload":{}}
+{"t":"event","seq":2,"kind":"decision.resolved","schemaVersion":1,"payload":{}}
+{"t":"event","seq":3,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":12,"outputTokens":3,"costMicros":7}}
+{"t":"event","seq":4,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":125}}

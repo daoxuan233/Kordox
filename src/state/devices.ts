@@ -171,13 +171,13 @@ export function describeDeviceError(error: { code: string; message: string } | n
   if (!error) return null;
   const message = error.message.toLowerCase();
   switch (error.code) {
-    case 'BRIDGE_AUTH_FAILED':
+    case 'REMOTE_AUTH_FAILED':
       return action === 'lan'
         ? '配对码不正确或已过期。请在远端设备上重新开启「共享本机算力」，使用新显示的 6 位配对码再试一次。'
         : '对方拒绝了连接请求，请核对登录凭据后重试。';
     case 'NODE_UNAVAILABLE':
     case 'REMOTE_NODE_OFFLINE':
-    case 'BRIDGE_UNAVAILABLE':
+    case 'REMOTE_UNAVAILABLE':
     case 'PROCESS_TIMEOUT':
     case 'PROCESS_SPAWN_FAILED':
     case 'EXECUTABLE_NOT_FOUND':

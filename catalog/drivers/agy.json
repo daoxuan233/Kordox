@@ -1,9 +1,11 @@
 {
   "display": "Antigravity CLI",
   "command": "agy",
+  "network": {
+    "apiHosts": ["generativelanguage.googleapis.com", "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com"]
+  },
   "enabled": true,
   "localEnabled": true,
-  "bridgeAgent": null,
   "supportsProviders": [
     "google",
     "anthropic"
@@ -34,6 +36,13 @@
   },
   "profiles": {
     "readonly-chat": {
+      "readsWorkspace": true,
+      "nodeTail": [],
+      "extraArgs": []
+    },
+    "sandbox-write": {
+      "carrier": "wrap",
+      "verified": "pending",
       "extraArgs": []
     }
   },

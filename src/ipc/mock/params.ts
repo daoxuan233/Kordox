@@ -58,7 +58,7 @@ export const STAGE_SPECS: Record<MockStage, StageSpec> = {
   'remote-running': {
     view: 'chat',
     openModal: null,
-    summary: 'Claude · opus · xhigh @ mac-1 远端执行中（已拿到 remoteTaskId）',
+    summary: 'Claude · opus · xhigh @ remote-mac-a 远端执行中（已拿到 remoteJobId）',
   },
   'remote-unknown': {
     view: 'chat',
@@ -68,7 +68,7 @@ export const STAGE_SPECS: Record<MockStage, StageSpec> = {
   'u01-locked': {
     view: 'chat',
     openModal: 'nodes',
-    summary: 'U-01 锁定：本机 Claude 已禁用；本机运行 Claude 被 LOCAL_ANTHROPIC_FORBIDDEN 拒绝',
+    summary: '本机 Claude 受迁移规则限制；尝试执行会返回 PLACEMENT_RULE_DENIED',
   },
   'orch-planning': { view: M2_STAGE_VIEWS['orch-planning'], openModal: null, summary: 'Claude / Gemini 双提案并行中' },
   'orch-d4-off': { view: M2_STAGE_VIEWS['orch-d4-off'], openModal: null, summary: '审阅总闸关闭，保留 Gemini 独立提案' },

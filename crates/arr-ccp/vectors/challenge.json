@@ -1,0 +1,14 @@
+{
+  "challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+  "input": {
+    "action": "merge.apply",
+    "confirmDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+    "deviceId": "demo-phone-1",
+    "method": "merge.apply",
+    "nonce": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "paramsDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+    "requestId": "demo-request-1",
+    "sessionId": "44444444444444444444444444444444",
+    "tier": "t2"
+  }
+}

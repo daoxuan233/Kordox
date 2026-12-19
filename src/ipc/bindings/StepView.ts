@@ -3,5 +3,6 @@ import type { Role } from "./Role";
 import type { StepKind } from "./StepKind";
 import type { StepPhase } from "./StepPhase";
 import type { StepState } from "./StepState";
+import type { WorkflowSlot } from "./WorkflowSlot";
 
-export type StepView = { workflowNodeId?: string, id: string, seq: number, phase: StepPhase, kind: StepKind, role: Role, round: number, attempt: number, taskCardId: string | null, subjectStepId: string | null, spanId: string | null, state: StepState, outputSummary: string | null, outputError: string | null, createdAt: number, startedAt: number | null, endedAt: number | null, };
+export type StepView = { workflowNodeId?: string, id: string, seq: number, phase: StepPhase, kind: StepKind, role: Role, slot?: WorkflowSlot, round: number, attempt: number, taskCardId: string | null, subjectStepId: string | null, spanId: string | null, state: StepState, outputSummary: string | null, outputError: string | null, createdAt: number, startedAt: number | null, endedAt: number | null, };

@@ -11,14 +11,17 @@ use arr_cnp::{
     error::{AppError, ErrorCode},
     execution::{AbortReason, AgentEvent, ExitInfo, RawLine},
     node::*,
-    rpc::{CnpRequest, JSON_RPC_VERSION, PROTOCOL_VERSION},
+    rpc::{
+        negotiate_protocol, protocol_at_least, version_unsupported, CnpRequest, JSON_RPC_VERSION,
+        LEGACY_PROTOCOL_VERSION, PROTOCOL_VERSION, SANDBOX_PROTOCOL_VERSION, SUPPORTED_PROTOCOLS,
+    },
     types::{Effort, TranscriptStream},
 };
 use arr_drivers::{
     clock::now_utc_ms,
     guard::{scan_command, scan_path, scan_tool_call},
     runner::{
-        parsers::{StreamParser, ToolOperand},
+        parsers::{ParserFactory, StreamParser, ToolOperand},
         probe::{collect_probe_output, successful_reply, LIVE_TIMEOUT, PROMPT},
         supervisor::{ProcessSupervisor, SupervisedChild},
     },
@@ -31,11 +34,15 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{
-    drivers::Drivers,
+use arr_node_wire::{
     io_error, load_identity_bytes, tls,
     wire::{self, challenge, parse, protocol_error, value, AuthStatus, ClientPeer, Wire},
-    workspace::Workspace,
+};
+
+use crate::{
+    drivers::{Drivers, Invocation},
+    sandbox::{self, encode_run_event, Sandbox},
+    workspace::{PromptFile, Workspace},
 };
 
 const MAX_RUNS: usize = 4;
@@ -59,10 +66,14 @@ pub struct Node {
     supervisor: ProcessSupervisor,
     pair: Mutex<Option<PairWindow>>,
     active: Mutex<HashMap<(String, String), Active>>,
-    workspace_ops: Mutex<()>,
+    workspace_ops: Arc<Mutex<()>>,
+    context_gc: Arc<crate::context::Gc>,
     slots: Arc<Semaphore>,
     probes: Semaphore,
+    sandbox: Option<Arc<dyn arr_kernel_api::sandbox::SandboxProvider>>,
 }
+
+type NodeEvent = (RunEvent, Option<SandboxReceipt>);
 
 struct PairWindow {
     code: String,
@@ -99,8 +110,76 @@ impl Drop for Listener {
     }
 }
 
+impl Drivers {
+    fn run_invocation<'a>(
+        &self,
+        run: &'a RunStart,
+        cwd: &Path,
+        sandbox: Option<&Sandbox>,
+    ) -> Result<Invocation<'a>, AppError> {
+        use arr_types::catalog::{
+            pinned_node_template, platform_profile_args, Carrier, PinnedTemplate,
+        };
+
+        let timeout = Duration::from_secs(1800);
+        let Some(write) = sandbox
+            .filter(|_| run.write_scope == WriteScope::WorkspaceWrite)
+            .and_then(|_| pinned_node_template(&run.driver_id, "sandbox-write"))
+            .filter(|pin| pin.profile.carrier == Some(Carrier::Wrap))
+        else {
+            // The direct renderer rejects all non-native writes.
+            return self.invocation(run, cwd, timeout);
+        };
+
+        // Reuse program, model and prompt validation. Only replace the exact
+        // catalog suffix; the workspace and sandbox still see the original scope.
+        let base = RunStart {
+            write_scope: WriteScope::ReadOnly,
+            ..run.clone()
+        };
+        let Invocation {
+            mut spec,
+            parser,
+            file_prompt,
+        } = self.invocation(&base, cwd, timeout)?;
+        if file_prompt.is_some() {
+            return Err(AppError::new(
+                ErrorCode::UnsafeArgument,
+                "Sandbox writes cannot use a batch launcher",
+            ));
+        }
+        let suffix = |pin: PinnedTemplate| {
+            platform_profile_args(&pin.profile.extra_args, std::env::consts::OS)
+                .into_iter()
+                .chain(pin.profile.node_tail.iter().cloned())
+                .chain(pin.invoke.prompt.arg_marker.iter().cloned())
+                .map(std::ffi::OsString::from)
+        };
+        let read = pinned_node_template(&run.driver_id, "readonly-chat")
+            .ok_or_else(sandbox::unavailable)?;
+        let start = write.invoke.base_args.len() + write.invoke.effort_args.len();
+        let tail = spec.args.get(start..).ok_or_else(sandbox::unavailable)?;
+        if !tail.iter().cloned().eq(suffix(read)) {
+            return Err(sandbox::unavailable());
+        }
+        spec.args.splice(start.., suffix(write));
+        Ok(Invocation {
+            spec,
+            parser,
+            file_prompt: None,
+        })
+    }
+}
+
 impl Node {
     pub fn new(options: NodeOptions) -> Result<Arc<Self>, AppError> {
+        Self::with_sandbox_provider(options, None)
+    }
+
+    pub fn with_sandbox_provider(
+        options: NodeOptions,
+        sandbox: Option<Arc<dyn arr_kernel_api::sandbox::SandboxProvider>>,
+    ) -> Result<Arc<Self>, AppError> {
         if options
             .pair_code
             .as_deref()
@@ -110,10 +189,12 @@ impl Node {
         {
             return Err(protocol_error());
         }
-        std::fs::create_dir_all(&options.work_root)
-            .map_err(io_error("Could not create node work root"))?;
-        let root = dunce::canonicalize(options.work_root)
+        let root = std::path::absolute(&options.work_root)
             .map_err(io_error("Could not resolve node work root"))?;
+        arr_mod_context::secure_fs::Dir::open(&options.work_root, true)
+            .map_err(io_error("Could not create node work root"))?;
+        let context_gc = Arc::<crate::context::Gc>::default();
+        context_gc.if_due(&root, std::time::SystemTime::now())?;
         let key = load_identity_bytes(&root.join("node.pkcs8"))?;
         let identity = Identity::from_pkcs8(&key)?;
         let tls = tls::server_config(key)?;
@@ -124,7 +205,11 @@ impl Node {
             display_name: options.display_name,
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
-            protocol_version: PROTOCOL_VERSION.into(),
+            protocol_version: SANDBOX_PROTOCOL_VERSION.into(),
+            protocols: SUPPORTED_PROTOCOLS
+                .iter()
+                .map(|version| (*version).into())
+                .collect(),
             capabilities: NodeFeatures {
                 drivers: drivers.ids(),
                 workspace_write: true,
@@ -145,10 +230,18 @@ impl Node {
             pair: Mutex::new(pair),
             supervisor: ProcessSupervisor::new()?,
             active: Mutex::new(HashMap::new()),
-            workspace_ops: Mutex::new(()),
+            workspace_ops: Arc::new(Mutex::new(())),
+            context_gc,
             slots: Arc::new(Semaphore::new(MAX_RUNS)),
             probes: Semaphore::new(2),
+            sandbox,
         }))
+    }
+
+    #[doc(hidden)]
+    pub async fn serve_connection(self: Arc<Self>, wire: Wire) -> Result<(), AppError> {
+        let (_stop, token) = watch::channel(false);
+        self.session(wire, None, true, token).await
     }
 
     pub fn info(&self) -> &NodeInfo {
@@ -244,13 +337,18 @@ impl Node {
             .is_ok_and(|pubkey| pubkey == peer.pubkey)
     }
 
-    async fn pair(&self, peer: &ClientPeer, req: PairRequest) -> Result<PairResponse, AppError> {
+    async fn pair(
+        &self,
+        protocol: &str,
+        peer: &ClientPeer,
+        req: PairRequest,
+    ) -> Result<PairResponse, AppError> {
         if req.pubkey != peer.pubkey {
             return Err(auth_error());
         }
         verify(
             &req.pubkey,
-            &challenge(b"pair", &peer.transcript, &peer.pubkey),
+            &challenge(protocol, &[], b"pair", &peer.transcript, &peer.pubkey),
             &req.signature,
         )?;
         let mut window = self.pair.lock().await;
@@ -283,11 +381,15 @@ impl Node {
             .map_err(io_error("Could not publish controller key"))?;
         *window = None;
         Ok(PairResponse {
-            node: self.info.clone(),
+            node: self.info.for_session(protocol),
             controller_id: peer.id.clone(),
-            signature: self
-                .identity
-                .sign(&challenge(b"paired", &peer.transcript, &peer.pubkey)),
+            signature: self.identity.sign(&challenge(
+                protocol,
+                &[],
+                b"paired",
+                &peer.transcript,
+                &peer.pubkey,
+            )),
         })
     }
 
@@ -298,9 +400,11 @@ impl Node {
         mut authorized: bool,
         mut stop: watch::Receiver<bool>,
     ) -> Result<(), AppError> {
+        let mut selected = peer.as_ref().map(|_| wire.protocol());
         let Wire {
             mut reader,
             mut writer,
+            ..
         } = wire;
         let (requests, mut incoming) = mpsc::channel(8);
         let (connected, mut disconnected) = watch::channel(());
@@ -329,12 +433,34 @@ impl Node {
                 request = incoming.recv() => {
                     let Some(request) = request else { break Ok(()); };
                     let id = request.id;
+                    let (verify_stop, verify_token) = watch::channel(false);
+                    let verifying = request.method == VERIFY_RUN;
                     let call = async {
                         if request.jsonrpc != JSON_RPC_VERSION { return Err(protocol_error()); }
+                        let modern_hello = matches!(request.method.as_str(), NODE_INFO | NODE_HELLO)
+                            && request.params.get("protocols").is_some();
+                        if modern_hello {
+                            let offer: ProtocolOffer = parse(request.params.clone())?;
+                            let offered: Vec<_> = offer.protocols.iter().map(String::as_str).collect();
+                            let best = negotiate_protocol(SUPPORTED_PROTOCOLS, &offered).ok_or_else(version_unsupported)?;
+                            if selected.is_some_and(|version| version != best) {
+                                return Err(version_unsupported());
+                            }
+                            selected = Some(best);
+                        }
+                        let protocol = *selected.get_or_insert(LEGACY_PROTOCOL_VERSION);
+                        if (verifying && protocol != SANDBOX_PROTOCOL_VERSION)
+                            || protocol == LEGACY_PROTOCOL_VERSION && matches!(request.method.as_str(),
+                            BUNDLE_PUT | BUNDLE_ACK | BUNDLE_COMMIT | JOB_CREATE | JOB_EVENTS | JOB_CANCEL | JOB_READBACK | CAPS_REPORT)
+                            || protocol_at_least(protocol, PROTOCOL_VERSION) && matches!(request.method.as_str(),
+                                SYNC_BUNDLE | WORKSPACE_PREPARE | RUN_START | RUN_CANCEL | TASK_CREATE | TASK_EVENTS | TASK_CANCEL | TASK_READBACK)
+                        {
+                            return Err(version_unsupported());
+                        }
                         match request.method.as_str() {
                             NODE_PAIR => {
                                 let peer = peer.as_ref().ok_or_else(auth_error)?;
-                                let result = self.pair(peer, parse(request.params)?).await?;
+                                let result = self.pair(protocol, peer, parse(request.params)?).await?;
                                 authorized = true;
                                 value(result)
                             }
@@ -343,28 +469,70 @@ impl Node {
                                 consent = true;
                                 value(self.consent(true))
                             }
-                            RUN_START | TASK_CREATE => {
+                            RUN_START | TASK_CREATE | JOB_CREATE => {
                                 if !authorized || !consent { return Err(auth_error()); }
-                                let run: RunStart = parse(request.params)?;
+                                let (run, sandbox) = if protocol == SANDBOX_PROTOCOL_VERSION {
+                                    let run: RunStartV3 = parse(request.params)?;
+                                    if run.write_scope == WriteScope::WorkspaceWrite
+                                        && run.sandbox.as_ref().is_some_and(|s| s.attempt != run.span_id)
+                                    {
+                                        return Err(sandbox::unavailable());
+                                    }
+                                    let sandbox = run.sandbox.map(|request| Sandbox::require(self.sandbox.as_ref(), request))
+                                        .transpose()?;
+                                    (RunStart {
+                                        span_id: run.span_id, driver_id: run.driver_id, model: run.model,
+                                        effort: run.effort, prompt: run.prompt, write_scope: run.write_scope,
+                                        allowed_paths: run.allowed_paths, workspace_ref: run.workspace_ref,
+                                    }, sandbox)
+                                } else {
+                                    (parse(request.params)?, None)
+                                };
                                 if owned_run.is_some() {
                                     return Err(AppError::new(ErrorCode::InvalidArgument, "Connection already started a task"));
                                 }
-                                let result = self.start(owner, run, events.clone()).await?;
+                                let result = self.start(owner, run, sandbox, events.clone()).await?;
                                 owned_run = Some(result.span_id.clone());
                                 value(result)
                             }
-                            _ => self.request(owner, authorized, consent, request).await,
+                            VERIFY_RUN => {
+                                if !authorized || !consent { return Err(auth_error()); }
+                                let job: VerifyJob = parse(request.params)?;
+                                let sandbox = Sandbox::require(self.sandbox.as_ref(), job.sandbox.clone())?;
+                                let _permit = self.slots.try_acquire().map_err(|_| busy())?;
+                                let workspace = Workspace::new(&self.root, owner, &job.verify_job_id)?;
+                                let result = sandbox::verify_job(&self.supervisor, &self.root,
+                                    &self.identity, &workspace, job, sandbox, verify_token).await?;
+                                value(result)
+                            }
+                            _ => self.request(owner, authorized, consent, protocol, request).await,
                         }
                     };
+                    tokio::pin!(call);
                     let reply = tokio::select! {
-                        reply = call => reply,
-                        _ = stopped(&mut stop) => break Ok(()),
-                        _ = disconnected.changed() => break Ok(()),
+                        reply = &mut call => Some(reply),
+                        _ = stopped(&mut stop) => None,
+                        _ = disconnected.changed() => None,
                     };
+                    let Some(reply) = reply else {
+                        if verifying {
+                            verify_stop.send_replace(true);
+                            let _ = call.await;
+                        }
+                        break Ok(());
+                    };
+                    let reject = reply.as_ref().err().is_some_and(|error| error.code == ErrorCode::CnpVersionUnsupported);
                     if let Err(error) = bounded(writer.response(id, reply)).await { break Err(error); }
+                    if reject { break Err(version_unsupported()); }
                 }
-                Some(event) = output.recv() => {
-                    if let Err(error) = bounded(writer.notify(RUN_EVENT, event)).await { break Err(error); }
+                Some((event, receipt)) = output.recv() => {
+                    let protocol = selected.unwrap_or(LEGACY_PROTOCOL_VERSION);
+                    let method = if protocol_at_least(protocol, PROTOCOL_VERSION) { JOB_EVENTS } else { RUN_EVENT };
+                    let payload = match encode_run_event(protocol, event, receipt) {
+                        Ok(payload) => payload,
+                        Err(error) => break Err(error),
+                    };
+                    if let Err(error) = bounded(writer.notify(method, payload)).await { break Err(error); }
                 }
             }
         };
@@ -390,13 +558,15 @@ impl Node {
         owner: &str,
         authorized: bool,
         consent: bool,
+        protocol: &str,
         req: CnpRequest,
     ) -> Result<Value, AppError> {
         match req.method.as_str() {
-            NODE_INFO => return value(&self.info),
+            NODE_INFO => return value(self.info.for_session(protocol)),
             NODE_HELLO => {
                 return value(NodeHello {
-                    protocol: PROTOCOL_VERSION.into(),
+                    protocol: protocol.into(),
+                    protocols: self.info.for_session(protocol).protocols,
                     device_id: self.info.device_id.clone(),
                     pubkey: self.info.pubkey.clone(),
                     os: self.info.os.clone(),
@@ -407,7 +577,8 @@ impl Node {
             _ if !authorized => return Err(auth_error()),
             HEALTH_PING => {
                 return value(HealthPong {
-                    protocol_version: PROTOCOL_VERSION.into(),
+                    protocol_version: protocol.into(),
+                    protocols: self.info.for_session(protocol).protocols,
                     active_runs: self.active.lock().await.len() as u32,
                 })
             }
@@ -417,52 +588,71 @@ impl Node {
         }
         let params = req.params;
         match req.method.as_str() {
-            DRIVER_PROBE | PROBE_PASSIVE => {
-                let req: DriverProbeRequest = parse(params)?;
+            DRIVER_PROBE | PROBE_PASSIVE | CAPS_REPORT => {
+                let probe: DriverProbeRequest = parse(params)?;
                 let _limit = self.probes.try_acquire().map_err(|_| busy())?;
-                value(
-                    self.drivers
-                        .probe(&self.supervisor, &self.root, req.driver_id.as_deref())
-                        .await?,
-                )
+                let drivers = self
+                    .drivers
+                    .probe(&self.supervisor, &self.root, probe.driver_id.as_deref())
+                    .await?;
+                if req.method == CAPS_REPORT && protocol == SANDBOX_PROTOCOL_VERSION {
+                    value(CapsReportV3 {
+                        device_id: self.info.device_id.clone(),
+                        drivers,
+                        sandbox: parse(value(arr_sandbox::effective_caps(
+                            self.sandbox.as_deref(),
+                        ))?)?,
+                        account_labels: Vec::new(),
+                    })
+                } else if req.method == CAPS_REPORT {
+                    value(CapsReport {
+                        device_id: self.info.device_id.clone(),
+                        drivers,
+                    })
+                } else {
+                    value(drivers)
+                }
             }
             PROBE_LIVE => {
                 let req: LiveProbeRequest = parse(params)?;
                 if !req.confirmed {
-                    return Err(AppError::new(
-                        ErrorCode::BridgeConfirmRequired,
+                    return Err(arr_cnp::rpc::remote_redispatch_required(
                         "Confirm the live probe",
                     ));
                 }
                 let _limit = self.probes.try_acquire().map_err(|_| busy())?;
                 let dir = tempfile::tempdir_in(&self.root)
                     .map_err(io_error("Could not isolate live probe"))?;
-                let (spec, parser) = self.drivers.invocation(
-                    &RunStart {
-                        span_id: String::new(),
-                        driver_id: req.driver_id,
-                        model: req.model,
-                        effort: Effort::Medium,
-                        prompt: PROMPT.into(),
-                        write_scope: WriteScope::ReadOnly,
-                        allowed_paths: None,
-                        workspace_ref: None,
-                    },
-                    dir.path(),
-                    LIVE_TIMEOUT,
-                )?;
+                let run = RunStart {
+                    span_id: String::new(),
+                    driver_id: req.driver_id,
+                    model: req.model,
+                    effort: Effort::Medium,
+                    prompt: PROMPT.into(),
+                    write_scope: WriteScope::ReadOnly,
+                    allowed_paths: None,
+                    workspace_ref: None,
+                };
+                let Invocation {
+                    spec,
+                    parser,
+                    file_prompt,
+                } = self.drivers.invocation(&run, dir.path(), LIVE_TIMEOUT)?;
+                let _prompt = file_prompt
+                    .map(|text| PromptFile::stage_probe(dir.path(), text))
+                    .transpose()?;
                 let lines = collect_probe_output(&self.supervisor, spec, &[]).await?;
                 value(LiveProbeResult {
                     ok: successful_reply(parser, &lines),
                     probed_at: now_utc_ms(),
                 })
             }
-            RUN_CANCEL | TASK_CANCEL => {
+            RUN_CANCEL | TASK_CANCEL | JOB_CANCEL => {
                 let req: RunCancel = parse(params)?;
                 self.cancel(owner, &req.span_id, req.reason).await?;
                 value(())
             }
-            TASK_READBACK | TASK_EVENTS => {
+            TASK_READBACK | TASK_EVENTS | JOB_READBACK | JOB_EVENTS => {
                 let req: SpanRequest = parse(params)?;
                 let mut status = Workspace::new(&self.root, owner, &req.span_id)?
                     .readback()
@@ -477,6 +667,43 @@ impl Node {
                 let workspace = Workspace::new(&self.root, owner, &req.span_id)?;
                 let _lock = self.workspace_ops.lock().await;
                 value(workspace.sync(req).await?)
+            }
+            arr_kernel_api::context::CONTEXT_SUPPORTED
+                if protocol_at_least(protocol, PROTOCOL_VERSION) =>
+            {
+                value(true)
+            }
+            BUNDLE_PUT | BUNDLE_ACK | BUNDLE_COMMIT
+                if params.get("key").is_some() || params.get("bundle_id").is_some() =>
+            {
+                let lock = self.workspace_ops.clone().lock_owned().await;
+                let root = self.root.clone();
+                let owner = owner.to_owned();
+                let method = req.method;
+                let gc = self.context_gc.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _lock = lock;
+                    gc.if_due(&root, std::time::SystemTime::now())?;
+                    crate::context::request(&root, &owner, &method, params)
+                })
+                .await
+                .map_err(|_| wire::offline())?
+            }
+            BUNDLE_PUT => {
+                let req: BundlePut = parse(params)?;
+                let workspace = Workspace::new(&self.root, owner, &req.manifest.span_id)?;
+                let _lock = self.workspace_ops.lock().await;
+                value(workspace.put(req).await?)
+            }
+            BUNDLE_ACK | BUNDLE_COMMIT => {
+                let manifest: BundleManifest = parse(params)?;
+                let workspace = Workspace::new(&self.root, owner, &manifest.span_id)?;
+                let _lock = self.workspace_ops.lock().await;
+                if req.method == BUNDLE_ACK {
+                    value(workspace.ack(&manifest).await?)
+                } else {
+                    value(workspace.commit(&manifest).await?)
+                }
             }
             FETCH_DIFF => {
                 let req: FetchDiff = parse(params)?;
@@ -498,13 +725,17 @@ impl Node {
             }
             WORKSPACE_DISCARD => {
                 let req: SpanRequest = parse(params)?;
-                let _lock = self.workspace_ops.lock().await;
+                let lock = self.workspace_ops.clone().lock_owned().await;
                 if self.is_active(owner, &req.span_id).await {
                     return Err(busy());
                 }
-                Workspace::new(&self.root, owner, &req.span_id)?
-                    .discard()
-                    .await?;
+                let workspace = Workspace::new(&self.root, owner, &req.span_id)?;
+                tokio::task::spawn_blocking(move || {
+                    let _lock = lock;
+                    workspace.discard()
+                })
+                .await
+                .map_err(|_| wire::offline())??;
                 value(())
             }
             _ => Err(AppError::not_implemented(&req.method)),
@@ -545,27 +776,52 @@ impl Node {
         self: &Arc<Self>,
         owner: &str,
         run: RunStart,
-        events: mpsc::Sender<RunEvent>,
+        sandbox: Option<Sandbox>,
+        events: mpsc::Sender<NodeEvent>,
     ) -> Result<RunStatus, AppError> {
         let lock = self.workspace_ops.lock().await;
         let workspace = Workspace::new(&self.root, owner, &run.span_id)?;
         if workspace.readback().await.is_ok() {
             return Err(AppError::new(
-                ErrorCode::BridgeResultUnknown,
-                "Span already accepted; use task.readback",
+                ErrorCode::RemoteResultUnknown,
+                "Span already accepted; read back its status",
             ));
         }
         let permit = self.slots.clone().try_acquire_owned().map_err(|_| busy())?;
         let cwd = workspace.checkout();
-        let (spec, parser) = self
-            .drivers
-            .invocation(&run, &cwd, Duration::from_secs(1800))?;
+        let Invocation {
+            spec,
+            parser,
+            file_prompt,
+        } = self.drivers.run_invocation(&run, &cwd, sandbox.as_ref())?;
         if let Some(paths) = &run.allowed_paths {
             crate::git::check_scope(&cwd, paths)?;
         }
         workspace.begin(&run).await?;
-        let child = match self.supervisor.spawn(spec).await {
-            Ok(child) => child,
+        let spawn = async {
+            let prompt = file_prompt
+                .map(|text| workspace.stage_prompt(text))
+                .transpose()?;
+            let (spec, guard) = if let Some(sandbox) = sandbox {
+                let prompt_path = cwd.with_file_name("prompt.txt");
+                let (spec, guard) = sandbox
+                    .wrap(
+                        &self.root,
+                        spec,
+                        run.write_scope == WriteScope::WorkspaceWrite,
+                        prompt.as_ref().map(|_| prompt_path.as_path()),
+                        false,
+                    )
+                    .await?;
+                (spec, Some(guard))
+            } else {
+                (spec, None)
+            };
+            let child = self.supervisor.spawn(spec).await?;
+            Ok::<_, AppError>((child, prompt, guard))
+        };
+        let (child, prompt, guard) = match spawn.await {
+            Ok(started) => started,
             Err(error) => {
                 workspace
                     .save_status(&RunStatus {
@@ -603,7 +859,14 @@ impl Node {
                 events,
                 token,
             };
-            let result = worker.execute().await;
+            let mut result = worker.execute().await;
+            if guard.is_some() && result.as_ref().is_ok_and(|exit| exit.code == Some(125)) {
+                result = Err(sandbox::unavailable());
+            }
+            drop(prompt);
+            let receipt = guard
+                .filter(|_| result.is_ok())
+                .and_then(|guard| guard.receipt(&node.identity, key.1.clone(), false).ok());
             let (state, error, exit) = match result {
                 Ok(exit) if exit.code == Some(0) => (RunState::Succeeded, None, Some(exit)),
                 Ok(exit) => (RunState::Failed, None, Some(exit)),
@@ -641,7 +904,8 @@ impl Node {
                 exit,
                 error: saved.err().or(error),
             };
-            let _ = tokio::time::timeout(WRITE_LIMIT, worker.events.send(terminal)).await;
+            let _ =
+                tokio::time::timeout(WRITE_LIMIT, worker.events.send((terminal, receipt))).await;
         });
         drop(lock);
         Ok(status)
@@ -653,7 +917,7 @@ struct Execution {
     workspace: Workspace,
     run: RunStart,
     parser: Box<dyn StreamParser>,
-    events: mpsc::Sender<RunEvent>,
+    events: mpsc::Sender<NodeEvent>,
     token: watch::Receiver<Option<AbortReason>>,
 }
 
@@ -687,7 +951,7 @@ impl Execution {
         cwd: &Path,
         run: &RunStart,
         parser: &mut dyn StreamParser,
-        events: &mpsc::Sender<RunEvent>,
+        events: &mpsc::Sender<NodeEvent>,
         lines: &mut mpsc::Receiver<Result<RawLine, AppError>>,
     ) -> Result<(), AppError> {
         parser.set_work_dir(cwd);
@@ -742,19 +1006,22 @@ impl Execution {
 }
 
 async fn send_event(
-    sender: &mpsc::Sender<RunEvent>,
+    sender: &mpsc::Sender<NodeEvent>,
     run: &RunStart,
     raw: Option<RawLine>,
     events: Vec<AgentEvent>,
 ) -> Result<(), AppError> {
     sender
-        .send(RunEvent {
-            span_id: run.span_id.clone(),
-            events,
-            raw,
-            exit: None,
-            error: None,
-        })
+        .send((
+            RunEvent {
+                span_id: run.span_id.clone(),
+                events,
+                raw,
+                exit: None,
+                error: None,
+            },
+            None,
+        ))
         .await
         .map_err(|_| wire::offline())
 }

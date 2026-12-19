@@ -9,6 +9,6 @@
   {"role":"claude","alias":"opus","effort":"high","error":"MODEL_UNVERIFIED"},
   {"role":"claude","error":"MODEL_UNVERIFIED"},
   {"role":"claude","alias":"opus-via-agy","effort":"high","error":"ALIAS_DISABLED"},
-  {"role":"claude","effort":"high","node":"local-win","error":"NODE_UNAVAILABLE"},
+  {"role":"claude","effort":"high","node":"local","error":"NODE_UNAVAILABLE"},
   {"role":"codex","error":"MODEL_UNVERIFIED"}
 ]

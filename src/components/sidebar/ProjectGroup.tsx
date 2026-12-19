@@ -1,7 +1,7 @@
 /**
  * 项目分组（FE-03 · prototype `.proj-group`）：ARIA tree 的一级 treeitem，内含会话 `role="group"`。
  *
- * - 头部：折叠箭头 · 文件夹 · 项目名 · 待处理提示点 · 会话计数 · sync-console 关联标识；悬停时显示
+ * - 头部：折叠箭头 · 文件夹 · 项目名 · 待处理提示点 · 会话计数 · 远端项目关联标识；悬停时显示
  *   `⋯`（项目菜单）与 `+`（新建会话）。两枚图标按钮不进入 Tab 序列（tabIndex = -1，APG tree 不在
  *   treeitem 内放可 Tab 的控件）：键盘用户聚焦项目后按 Shift+F10 打开同一菜单（菜单首项即「新建会话」）。
  * - 点击头部切换折叠；折叠状态的写库规则见 state/projects.ts。
@@ -60,7 +60,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     filterActive ? `匹配 ${sessions.length} 个` : null,
     group.running > 0 ? `${group.running} 个在跑` : null,
     attentionLabel,
-    project.bridgeProjectId ? `已关联 sync-console 项目 ${project.bridgeProjectId}` : null,
+    project.remoteProjectId ? `已关联远端项目 ${project.remoteProjectId}` : null,
   ]
     .filter(Boolean)
     .join('，');
@@ -92,7 +92,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           <span className="proj-cnt" aria-hidden="true">
             {count}
           </span>
-          {project.bridgeProjectId && (
+          {project.remoteProjectId && (
             <span className="proj-sync" aria-hidden="true">
               <Icon icon={GitBranch} size="xs" />
             </span>

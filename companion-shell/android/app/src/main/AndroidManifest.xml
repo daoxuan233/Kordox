@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  companion-shell —— 应用清单（M4-M02；S01-D6、S01 §4.6、§5.4、§5.5）。
+  合并后权限集合必须恰为 S01-D6：本清单声明 INTERNET、ACCESS_NETWORK_STATE、CAMERA、POST_NOTIFICATIONS；
+  WAKE_LOCK 由 UnifiedPush connector 3.3.6 带入；<applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION 由 androidx.core 带入；
+  androidx.credentials → androidx.biometric 带入的 USE_BIOMETRIC / USE_FINGERPRINT 以 tools:node="remove" 剔除。
+  不声明任何 App Links / 自定义 scheme；除主 Activity 外的自有组件一律 exported="false"；不含文件分享组件。
+  合并后导出组件恰为 {MainActivity, UnifiedPush 的 MessagingReceiverImpl 与 RaiseToForegroundService}（S01 §4.6）：
+  androidx.profileinstaller 带入的导出接收器（只服务 adb / 基准测试的基线配置文件安装）以 tools:node="remove" 剔除。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="false"
+        tools:targetApi="31">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:exported="true"
+            android:label="@string/title_activity_main"
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme.NoActionBarLaunch">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:node="remove" />
+
+        <service
+            android:name=".push.KordoxPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

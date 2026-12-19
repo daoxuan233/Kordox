@@ -43,6 +43,17 @@ export const DEVELOPER_DRAWER_PANEL = 'developer';
 export type ModalId = 'nodes';
 
 /**
+ * M1-F05 · 一次性「定位到席位小节」请求（顶栏模型独立性胶囊的「更换审查席位」建议入口发起）。
+ * 由画布侧消费一次即清空：可编辑的自定义模板 → 流程编辑器选中节点并聚焦席位小节；内置模板或无可编辑目标 →
+ * 按节点对应的角色打开节点配置抽屉并定位到席位选择组。字段均可缺省（缺省时由画布按当前运行推断）。
+ */
+export interface SeatSectionRequest {
+  templateId?: string;
+  nodeId?: string;
+  cardKey?: string;
+}
+
+/**
  * 状态来源：url = 查询参数覆盖；storage = localStorage 镜像；default = 缺省值；
  * user = 用户在界面上的显式操作；settings = 与 DB 设置对齐；hints = 开发态舞台提示。
  */
@@ -83,6 +94,8 @@ export interface UiSnapshot {
   modal: ModalId | null;
   /** V1.1 M0：开发者模式（缺省关闭，localStorage 镜像持久化；关闭时隐藏一切开发态诊断与底层字段）。 */
   developerMode: boolean;
+  /** M1-F05：待画布消费的「定位到席位小节」请求（消费一次即清空）。 */
+  seatSectionRequest: SeatSectionRequest | null;
 }
 
 export interface UiActions {
@@ -109,6 +122,10 @@ export interface UiActions {
   hydrateFromSettings(settings: Pick<Settings, 'sidebarCollapsed' | 'drawerWidth'>): void;
   /** 开发态舞台提示（mock 的 `?stage=u01-locked` 会请求打开 NodesModal）。 */
   applyDevHints(hints: Pick<DevUiHints, 'openModal'>): void;
+  /** M1-F05：写入一次性席位定位请求，并经 setView 切到画布视图（已在画布时不变）。 */
+  openSeatSection(req: SeatSectionRequest): void;
+  /** M1-F05：取走待处理的席位定位请求（取走后清空；没有请求时返回 null）。 */
+  consumeSeatSectionRequest(): SeatSectionRequest | null;
 }
 
 export type UiStore = UiSnapshot & UiActions;
@@ -265,6 +282,7 @@ export function readInitialUi(env: UiEnv = {}): UiSnapshot {
     drawerProjectId: null,
     modal: null,
     developerMode: readStoredDeveloperMode(storage),
+    seatSectionRequest: null,
   };
 }
 
@@ -368,6 +386,23 @@ export const useUiStore = create<UiStore>()((set, get) => ({
 
   applyDevHints: (hints) => {
     if (hints.openModal && get().modal === null) set({ modal: hints.openModal });
+  },
+
+  openSeatSection: (req) => {
+    // 每次请求都是新对象：同一目标的再次请求也视为新的一次定位；只保留非空字段
+    const next: SeatSectionRequest = {
+      ...(req.templateId ? { templateId: req.templateId } : {}),
+      ...(req.nodeId ? { nodeId: req.nodeId } : {}),
+      ...(req.cardKey ? { cardKey: req.cardKey } : {}),
+    };
+    set({ seatSectionRequest: next });
+    get().setView('canvas');
+  },
+
+  consumeSeatSectionRequest: () => {
+    const request = get().seatSectionRequest;
+    if (request !== null) set({ seatSectionRequest: null });
+    return request;
   },
 }));
 

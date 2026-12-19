@@ -3,10 +3,11 @@
  *
  * - 交互选择 role / alias / effort / node（选项来自快照：角色允许的别名、角色 ∩ 别名的 effort、角色节点），
  *   选择变化即调用 aliases_preview（过期响应丢弃），「重新预览」强制再请求一次。
- * - 展示：实际 program、resolvedPath、逐项 args（运行期占位符 `<promptFile>` / `<bridgeProject>` 高亮、原样保留）、
+ * - 展示：实际 program、resolvedPath、逐项 args（运行期占位符 `<promptFile>` / `<remoteProject>` 高亮、原样保留）、
  *   完整命令行（仅展示用引号规则）、promptDelivery、envRemoved / envSetKeys（只有变量名）与 warnings。
  * - 解析失败（如 pending → MODEL_UNVERIFIED、未启用节点 → NODE_UNAVAILABLE）以 ErrorCard 展示错误码，不降级、不改写选择。
- * - U-01：anthropic 角色 / 别名的节点选项永不出现本机节点（state/aliases.ts previewNodes）。
+ * - 节点选项列出角色的全部节点（state/aliases.ts previewNodes）；本机是否允许运行由安全策略的放置规则判定，
+ *   预览不做额外过滤，被规则禁止的组合由后端以错误码返回。
  */
 
 import { useMemo, useState } from 'react';

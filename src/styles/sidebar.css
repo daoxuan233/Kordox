@@ -715,7 +715,7 @@
   color: var(--text-muted);
   font-size: 10.5px;
 }
-.files-bridge {
+.files-remote {
   align-self: flex-start;
   max-width: 100%;
   overflow: hidden;

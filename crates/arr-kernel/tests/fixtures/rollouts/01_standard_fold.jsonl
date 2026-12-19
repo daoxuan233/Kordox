@@ -1,0 +1,11 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-plan-v1","sha256":"bb475dc71951f299555e8211b57a843157b3fe49bab5255bc719b7889371f8bd","builtin":false},"engine":"standard","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":100000,"synthetic":true}
+{"t":"event","seq":1,"kind":"run.started","schemaVersion":1,"payload":{"engine":"standard","host":"unified","state":"planning","execution":"plan_only"}}
+{"t":"event","seq":2,"kind":"plan.event","schemaVersion":1,"payload":{"action":"Start","index":1}}
+{"t":"event","seq":3,"kind":"step.queued","schemaVersion":1,"payload":{"step":"draft","attempt":1,"state":"pending"}}
+{"t":"event","seq":4,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"draft","attempt":1,"state":"running"}}
+{"t":"parser","kind":"final","payload":{"format":"json"}}
+{"t":"event","seq":5,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":120,"outputTokens":32,"costMicros":18}}
+{"t":"event","seq":6,"kind":"step.completed","schemaVersion":1,"payload":{"step":"draft","attempt":1,"state":"completed"}}
+{"t":"review","conclusion":"passed"}
+{"t":"output","summary":"Plan approved with two tasks."}
+{"t":"event","seq":7,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":840}}

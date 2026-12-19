@@ -118,28 +118,35 @@ it('requires confirmation for mock merges and discard, and records merge receipt
     attempt: 1,
     targetWorktreeId: tree.id,
   };
-  const taskId = backend.state.isoRefs[0].remoteTaskId!;
+  const ref = backend.state.isoRefs[0];
+  const taskId = ref.remoteJobId!;
+  const transportId = [...backend.state.turns.values()]
+    .flatMap((turns) => turns.flatMap((turn) => turn.spans))
+    .find((span) => span.id === ref.spanId)!.runner;
+  const preview = await backend.invoke('sandbox_merge_preview', sandbox);
+  const merge = { ...sandbox, confirm: preview.confirm, expectedOutputsDigest: preview.outputsDigest,
+    expectedTargetHead: preview.targetHead, expectedTargetState: preview.targetState, idempotencyKey: crypto.randomUUID(),
+    approvedOutOfScopePaths: [], allowRemerge: false };
+  await expect(backend.invoke('sandbox_merge_outputs', { ...merge, confirm: { ...preview.confirm, digest: 'bad' } }))
+    .rejects.toMatchObject({ code: 'CONFIRM_DIGEST_MISMATCH' });
   await expect(
-    backend.invoke('sandbox_merge_outputs', { ...sandbox, confirmed: false }),
-  ).rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
-  await expect(
-    backend.invoke('bridge_task_merge', { taskId, confirmed: false }),
-  ).rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
-  await expect(
-    backend.invoke('project_worktree_discard', { worktreeId: tree.id, confirmed: false }),
-  ).rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
+    backend.invoke('remote_job_merge', { transportId, req: { taskId, confirmed: false } }),
+  ).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', detail: { reason: 'remote_redispatch' } });
+  const challenge = backend.invoke('project_worktree_discard', { worktreeId: tree.id });
+  await expect(challenge).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', detail: { reason: 'discard_worktree' } });
+  const confirm = await challenge.then(() => { throw new Error('Expected challenge'); }, error => error.detail);
   expect(
-    await backend.invoke('sandbox_merge_outputs', { ...sandbox, confirmed: true }),
+    await backend.invoke('sandbox_merge_outputs', merge),
   ).toMatchObject({
     targetPath: tree.path,
     mergedFiles: [finished.taskCards[0].outputs[0].relPath],
     commitSha: null,
   });
-  expect(await backend.invoke('bridge_task_merge', { taskId, confirmed: true })).toMatchObject({
+  expect(await backend.invoke('remote_job_merge', { transportId, req: { taskId, confirmed: true } })).toMatchObject({
     taskId,
     state: 'done',
   });
-  await backend.invoke('project_worktree_discard', { worktreeId: tree.id, confirmed: true });
+  await backend.invoke('project_worktree_discard', { worktreeId: tree.id, confirm });
   expect(
     (await backend.invoke('project_worktree_list', { projectId: finished.projectId }))[0]
       .discardedAt,
@@ -147,10 +154,15 @@ it('requires confirmation for mock merges and discard, and records merge receipt
   const audit = await backend.invoke('audit_logs_query', {
     runId: finished.id,
     projectId: finished.projectId,
-    limit: 1,
+    limit: 2,
   });
-  expect(audit.items[0].action).toBe('sandbox_merge_outputs');
-  expect((await backend.invoke('audit_logs_query', { subjectId: taskId })).items[0].action).toBe(
-    'bridge_task_merge',
-  );
+  expect(audit.items.map(row => row.action)).toEqual(['project_worktree_discard', 'sandbox_merge_outputs']);
+  const [record] = await backend.invoke('approval_audit_list', { outcome: 'succeeded', limit: 1 });
+  expect(record.entry.action).toBe('worktree.discard');
+  expect(audit.items[0].payload?.approvalAuditSeq).toBe(record.seq);
+  expect(await backend.invoke('approval_audit_verify', undefined)).toMatchObject({ head_seq: record.seq, first_broken_seq: null });
+  expect((await backend.invoke('audit_logs_query', { subjectId: taskId })).items[0]).toMatchObject({
+    action: 'remote_job_merge',
+    subjectType: 'remote_job',
+  });
 });

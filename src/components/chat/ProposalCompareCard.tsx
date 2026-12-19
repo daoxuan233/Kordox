@@ -1,11 +1,11 @@
 /**
  * ProposalCompareCard（M2-FE-02 · m2-plan §1.4 / §1.9 / §3.2）：双提案对比卡，默认折叠。
  *
- * - 左 Claude、右 Gemini：按 summary / approach / risks / 任务卡草案逐行对齐。结构取自各自提案 span 原话中
+ * - 左规划席位（claude）、右审查席位（gemini）：按 summary / approach / risks / 任务卡草案逐行对齐。结构取自各自提案 span 原话中
  *   最后一个 `json arrangement-plan/v1` 围栏块；解析不到时回落为 `StepView.outputSummary`（只陈述，不改写）。
  * - R1 逐轮意见：`run.reviews(gate = r1)` 按轮次分组，要点以 blocking / major / minor 标签呈现；R1 被短路时说明原因。
- * - 综合结论：综合步骤的摘要 + 要点来源标注（采纳 Claude / 采纳 Gemini / 双方共识 / 融合新增）+ D4 方案分歧决策的回执。
- * - 总闸关闭（`run.review.master === false`）时显式显示「D4：保留 Gemini 独立提案」徽标（D4 铁律，§1.4 第 9 行）。
+ * - 综合结论：综合步骤的摘要 + 要点来源标注（采纳规划席位 / 采纳审查席位 / 双方共识 / 融合新增）+ D4 方案分歧决策的回执。
+ * - 总闸关闭（`run.review.master === false`）时显式显示「D4：保留审查独立提案」徽标（D4 铁律，§1.4 第 9 行）。
  * - 只读：没有任何操作按钮（人工干预只经 DecisionCard）。
  */
 
@@ -13,25 +13,22 @@ import { memo, useId, useMemo, useState } from 'react';
 import { ChevronRight, GitCompare } from 'lucide-react';
 import { Icon } from '../Icon';
 import type { DecisionChoiceKind, OrchestrationRunView, ReviewRoundView, SpanView, StepView } from '../../ipc/types';
+import { CHOICE_LABEL } from './decisionMeta';
 import { MarkdownView } from './MarkdownView';
 import {
-  APPROACH_SOURCE_LABEL,
-  CHOICE_LABEL,
   REVIEW_MAX_ROUNDS,
   SEVERITY_ORDER,
   VERDICT_LABEL,
   effectiveGates,
   groupReviews,
-  parsePlanBlock,
-  severityCounts,
-  tagApproach,
   verdictTone,
-  type PlanDoc,
 } from './orchMeta';
+// M1-F01：提案解析 / 要点来源标注等本卡专用规则在 proposalMeta.ts（随本卡 chunk 懒加载）
+import { APPROACH_SOURCE_LABEL, parsePlanBlock, severityCounts, tagApproach, type PlanDoc } from './proposalMeta';
 import { aliasLabel, roleLabel, stateLabel } from './spanMeta';
 
 /** 双提案对比卡的 D4 徽标文案（单测与截图核对以此为准）。 */
-export const D4_KEEP_LABEL = '审查已关：保留 Gemini 独立提案';
+export const D4_KEEP_LABEL = '审查已关：保留审查席位独立提案';
 
 const ADOPT_CHOICES: ReadonlySet<DecisionChoiceKind> = new Set<DecisionChoiceKind>([
   'synthesize_with_dispute',
@@ -129,7 +126,7 @@ function ReviewItem({ review, steps }: { review: ReviewRoundView; steps: readonl
     <li className="pc-review" data-review-id={review.id}>
       <div className="pc-review-head">
         <span className="pc-review-who">
-          {roleLabel(review.reviewerRole)} 审 {subject ? roleLabel(subject.role) : '对方提案'}
+          {roleLabel(review.reviewerRole)}席位审阅{subject ? `${roleLabel(subject.role)}席位提案` : '对方提案'}
         </span>
         <span className={`pill-badge ${tone === 'idle' ? '' : tone}`}>
           {review.verdict ? VERDICT_LABEL[review.verdict] : '审阅中'}
@@ -161,10 +158,7 @@ export interface ProposalCompareCardProps {
   defaultOpen?: boolean;
 }
 
-/** 是否有可对比的数据（提案步骤或 R1 审阅）。 */
-export function hasProposalData(run: OrchestrationRunView): boolean {
-  return run.steps.some((step) => step.kind === 'proposal') || run.reviews.some((review) => review.gate === 'r1');
-}
+// M1-F01：挂载判定 hasProposalData 已迁至 orchMeta.ts（入口侧纯函数），本卡由 OrchestrationTurn 以 React.lazy 按需加载。
 
 export const ProposalCompareCard = memo(function ProposalCompareCard({
   run,
@@ -234,7 +228,7 @@ export const ProposalCompareCard = memo(function ProposalCompareCard({
       >
         <Icon icon={ChevronRight} size="xs" className="pc-chevron" />
         <Icon icon={GitCompare} size="xs" />
-        <span className="pc-title">双提案对比 · Claude ⇄ Gemini</span>
+        <span className="pc-title">双提案对比 · 规划 ⇄ 审查</span>
         <span className="pc-badges">
           {keepIndependent && (
             <span className="d4-keep-badge" data-testid="d4-keep-badge">
@@ -246,7 +240,7 @@ export const ProposalCompareCard = memo(function ProposalCompareCard({
       </button>
       {open && (
         <div className="pc-body" id={bodyId}>
-          <div className="pc-grid" role="table" aria-label="Claude 与 Gemini 提案逐项对齐">
+          <div className="pc-grid" role="table" aria-label="规划席位与审查席位提案逐项对齐">
             <div className="pc-grid-row pc-grid-head" role="row">
               <span className="pc-row-label" role="columnheader">
                 对齐项
@@ -278,7 +272,7 @@ export const ProposalCompareCard = memo(function ProposalCompareCard({
             {r1Skipped ? (
               <p className="pc-none">
                 {keepIndependent
-                  ? 'R1 已短路：总闸关闭，Gemini 独立提案原样提交 Claude 综合（独立视角）。'
+                  ? 'R1 已短路：总闸关闭，审查席位的独立提案原样提交规划席位综合（独立视角）。'
                   : 'R1 已短路：本次编排关闭了 R1 互审，两份提案直接进入综合。'}
               </p>
             ) : r1Groups.length === 0 ? (
@@ -302,7 +296,7 @@ export const ProposalCompareCard = memo(function ProposalCompareCard({
           </div>
 
           <div className="pc-section pc-synth">
-            <h4 className="pc-section-title">综合结论（Claude）</h4>
+            <h4 className="pc-section-title">综合结论（规划席位）</h4>
             {adoption && adoption.choice && (
               <p className="pc-adopt" data-choice={adoption.choice}>
                 方案分歧已由你拍板：
@@ -312,7 +306,7 @@ export const ProposalCompareCard = memo(function ProposalCompareCard({
             {synthesisStep === null ? (
               <p className="pc-none">综合尚未开始。</p>
             ) : synthesisStep.state === 'running' || synthesisStep.state === 'pending' ? (
-              <p className="pc-none">Claude 正在综合双提案…</p>
+              <p className="pc-none">规划席位正在综合双提案…</p>
             ) : synthesisSummary ? (
               <MarkdownView source={synthesisSummary} className="pc-md" />
             ) : (

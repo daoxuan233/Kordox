@@ -1,0 +1,142 @@
+name: Companion Android
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feat/**', 'codex/**']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Also build a signed release APK when signing secrets are configured
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 2 * * *'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KORDOX_COMPANION_BASE: /
+  VITE_COMPANION_RP_ID: ${{ vars.KORDOX_COMPANION_RP_ID }}
+  KORDOX_COMPANION_RP_ID: ${{ vars.KORDOX_COMPANION_RP_ID }}
+  KORDOX_ANDROID_APP_ID: ${{ vars.KORDOX_ANDROID_APP_ID }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: |
+            companion/package-lock.json
+            companion-shell/package-lock.json
+      - &java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - &gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - &android-sdk
+        name: Install pinned Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdkmanager" --licenses > /dev/null)
+          "$sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - &toolchain-evidence
+        name: Verify and print toolchain evidence
+        run: |
+          lsb_release -ds
+          java_version=$(java -version 2>&1)
+          printf '%s\n' "$java_version"
+          gradle_version=$(gradle --version)
+          printf '%s\n' "$gradle_version"
+          node -v
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed
+          grep -Eq '^(openjdk|java) version "21([."]|$)' <<< "$java_version"
+          grep -Fxq 'Gradle 8.14.3' <<< "$gradle_version"
+          test "$(node -v)" = v24.18.0
+          grep -Eq '^distributionUrl=.*/gradle-8\.14\.3-(bin|all)\.zip$' companion-shell/android/gradle/wrapper/gradle-wrapper.properties
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          if git grep -nE '\b(externalNativeBuild|ndkVersion)\b' -- 'companion-shell/android/*.gradle' 'companion-shell/android/*.gradle.kts'; then
+            echo 'Native build tooling is not permitted in the Android shell.'
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - run: node scripts/companion-apk.mjs --check-deps
+      - run: node --test companion-shell/tests/
+      - run: node --test scripts/secret-scan.test.mjs
+      - run: node scripts/secret-scan.mjs
+      - run: node --test scripts/companion-apk.test.mjs
+      - name: Build and verify debug APK
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+        run: node scripts/companion-apk.mjs build
+      - name: Build and verify signed APK when configured
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        env:
+          KORDOX_ANDROID_KEYSTORE_B64: ${{ secrets.KORDOX_ANDROID_KEYSTORE_B64 }}
+          KORDOX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KORDOX_ANDROID_KEYSTORE_PASSWORD }}
+          KORDOX_ANDROID_KEY_ALIAS: ${{ secrets.KORDOX_ANDROID_KEY_ALIAS }}
+          KORDOX_ANDROID_KEY_PASSWORD: ${{ secrets.KORDOX_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KORDOX_ANDROID_KEYSTORE_B64" || -z "$KORDOX_ANDROID_KEYSTORE_PASSWORD" ||
+                -z "$KORDOX_ANDROID_KEY_ALIAS" || -z "$KORDOX_ANDROID_KEY_PASSWORD" ]]; then
+            unset KORDOX_ANDROID_KEYSTORE_B64 KORDOX_ANDROID_KEYSTORE_PASSWORD KORDOX_ANDROID_KEY_ALIAS KORDOX_ANDROID_KEY_PASSWORD
+            node scripts/companion-apk.mjs build
+          else
+            umask 077
+            export KORDOX_ANDROID_KEYSTORE_FILE
+            KORDOX_ANDROID_KEYSTORE_FILE=$(mktemp "$RUNNER_TEMP/kordox-android.XXXXXXXX")
+            trap 'rm -f -- "$KORDOX_ANDROID_KEYSTORE_FILE"' EXIT
+            printf '%s' "$KORDOX_ANDROID_KEYSTORE_B64" | base64 --decode > "$KORDOX_ANDROID_KEYSTORE_FILE"
+            unset KORDOX_ANDROID_KEYSTORE_B64
+            node scripts/companion-apk.mjs build --release
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kordox-companion-android
+          path: |
+            target/companion-apk/kordox-companion-*.apk
+            target/companion-apk/SHA256SUMS
+          if-no-files-found: error
+
+  emulator-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *node
+      - *java
+      - *gradle
+      - *android-sdk
+      - *toolchain-evidence
+      - run: node scripts/companion-apk.mjs build
+      - name: Enable emulator access to KVM
+        run: sudo chmod a+rw /dev/kvm
+      - name: Test startup handshake and the unregistered-plugin case
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: default
+          arch: x86_64
+          script: gradle -p companion-shell/android :app:connectedDebugAndroidTest

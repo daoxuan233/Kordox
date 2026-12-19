@@ -1,0 +1,15 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-graph-v1","sha256":"2f936e34f6bc88dedd185a8a9d0824285acd8fc9c539d0d0b6a224487eaed6a8","builtin":false},"engine":"graph","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":300000,"synthetic":true}
+{"t":"event","seq":1,"kind":"run.started","schemaVersion":1,"payload":{"engine":"graph","host":"unified","state":"running"}}
+{"t":"event","seq":2,"kind":"step.queued","schemaVersion":1,"payload":{"step":"write","attempt":1,"state":"pending"}}
+{"t":"event","seq":3,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"write","attempt":1,"state":"running","seat":"first"}}
+{"t":"event","seq":4,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":31,"outputTokens":7,"costMicros":5}}
+{"t":"event","seq":5,"kind":"step.checkpointed","schemaVersion":1,"payload":{"step":"write","attempt":1,"transcriptCursor":2,"harvestSha":"925bbe049ae2eba7327bbd67a83a3e46ebe8ec3f4a268c86e7c11b8f4f15c2af"}}
+{"t":"event","seq":6,"kind":"quota.cooled","schemaVersion":1,"payload":{"seat":"first","reason":"rate_limited","retryAfterMs":60000}}
+{"t":"event","seq":7,"kind":"decision.opened","schemaVersion":1,"payload":{"decision":"d1","kind":"capacity_exhausted","rev":0}}
+{"t":"event","seq":8,"kind":"decision.resolved","schemaVersion":1,"payload":{"decision":"d1","kind":"capacity_exhausted","choice":"switch_seat","rev":1}}
+{"t":"event","seq":9,"kind":"seat.switched","schemaVersion":1,"payload":{"from":"first","to":"second","step":"write"}}
+{"t":"event","seq":10,"kind":"step.queued","schemaVersion":1,"payload":{"step":"write","attempt":2,"state":"pending"}}
+{"t":"event","seq":11,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"write","attempt":2,"state":"running","seat":"second","transcriptCursor":2,"harvestSha":"925bbe049ae2eba7327bbd67a83a3e46ebe8ec3f4a268c86e7c11b8f4f15c2af"}}
+{"t":"event","seq":12,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":54,"outputTokens":18,"costMicros":9}}
+{"t":"event","seq":13,"kind":"step.completed","schemaVersion":1,"payload":{"step":"write","attempt":2,"state":"completed"}}
+{"t":"event","seq":14,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":2320}}

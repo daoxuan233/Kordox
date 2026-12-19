@@ -17,7 +17,7 @@ export interface ProjectMenuItem {
   id: string;
   label: string;
   icon: LucideIcon;
-  /** 次要说明（如当前关联的 sync-console 项目 ID）。 */
+  /** 次要说明（如当前关联的远端项目 ID）。 */
   hint?: string;
   danger?: boolean;
   disabled?: boolean;

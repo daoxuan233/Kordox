@@ -11,13 +11,25 @@
  * - 回放：帧只来自 run.steps 的真实时间戳，不产生 DB 之外的步骤或时刻。
  * - 控制岛：恢复 Auto 托管（settings_update{ routeMode: 'auto', routePins: {} }）、定位待决策、适应画布。
  * - 节点配置抽屉（registerDrawerPanel('node')）：alias · display、pending 档置灰并说明原因、只列同厂商节点
- *   （Claude 不含 local-win）、离线置灰、aliases_preview、保存为 routePins（routeMode = manual）。
+ *   （工具在本机被放置规则锁定时不含本机节点，锁定说明取 nodeConfigModel.localLockNote）、离线置灰、
+ *   aliases_preview、保存为 routePins（routeMode = manual）。
+ * - 中立传输口径（V1.2）：Claude 模块卡状态胶囊 = 远端算力池胶囊 remotePillId('claude')（'claude@remote'）；
+ *   位置 / 节点运行方式只呈现 transportKindLabel 的中立传输方式（如 SSH），不出现任何传输插件或设备名。
+ * - 带风险通过（M0-F03 · F03 R1 m7）：实时跟随时派发模块摘要取 taskCardDigest，任务卡 riskFlags 非空时卡头渲染
+ *   TaskFlowCard · RiskPassBadge 且模块卡 data-risk-pass="true"；回放静态帧与蓝图不渲染。
+ * - 别名级放置判定（M1-F04-A）：同一可执行工具下按 (provider, executable, cliModel, deviceId) 求值，只锁被放置规则命中的
+ *   别名、其余合法别名照常可选；以后端预检为准——离线预估与后端结论不一致时以后端覆盖界面状态（选项 / 锁定说明 / 节点回落），
+ *   显示覆盖提示（placementOverrideNote）并经 reportPlacementOverride 计数上报一次。
  *
  * IPC 经 vi.mock 替换 src/ipc/client（不引用开发态 mock 目录，G0）。
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { lazy } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearUiExtensionsForTest, registerUiExtension } from '../../../kernel/extensions';
+import type { WorkflowDrawerSectionContext } from '../../../kernel/slotContexts';
+import { resetKernelModulesStore, useKernelModulesStore } from '../../../state/kernelModules';
 import {
   LIMITS,
   defaultReviewConfig,
@@ -30,25 +42,45 @@ import {
   type DecisionView,
   type NodeStatus,
   type OrchestrationRunView,
+  type PlacementRule,
+  type PreflightIssue,
+  type PreflightReport,
+  type PreflightReq,
   type RouteEntryView,
   type Settings,
   type StepView,
+  type TaskCardView,
 } from '../../../ipc/types';
 import { resetAliasesStore, useAliasesStore } from '../../../state/aliases';
-import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
+import { remotePillId, resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
 import { getDrawerPanel } from '../../../state/drawerRegistry';
+import { POLICY_DENIED_REASON, transportKindLabel } from '../../../state/nodes';
 import { resetOrchestrationStore, useOrchestrationStore } from '../../../state/orchestration';
+import { readPlacementOverrides, resetPlacementOverrides } from '../../../state/placementOverrides';
 import { resetWorkspaceStore, useWorkspaceStore } from '../../../state/projects';
 import { resetReviewStore, useReviewStore } from '../../../state/review';
 import { useToastStore } from '../../../state/toast';
 import { resetUiStore, useUiStore } from '../../../state/ui';
+import { RISK_PASS_LABEL } from '../../chat/orchMeta';
 import { ReviewPopover } from '../../composer/ReviewPopover';
 import { resetOrchComposerStore, useOrchComposerStore } from '../../composer/orchComposerStore';
 import { DrawerSlot } from '../../layout/DrawerSlot';
-import { buildReplayFrames, sortSteps } from '../canvasModel';
+import { NODE_SPECS, buildReplayFrames, sortSteps, taskCardDigest } from '../canvasModel';
 import { NODE_DRAWER_PANEL, resetCanvasStore, useCanvasStore } from '../canvasStore';
 import { NodeConfigDrawer } from '../NodeConfigDrawer';
-import { PENDING_EFFORT_REASON } from '../nodeConfigModel';
+import {
+  PENDING_EFFORT_REASON,
+  aliasChoices,
+  aliasPlacement,
+  findRoleView,
+  judgePlacement,
+  localLockNote,
+  localLockOf,
+  localPlacementOf,
+  placementKey,
+  placementOverrideNote,
+  vendorNodes,
+} from '../nodeConfigModel';
 import { TopologyCanvas } from '../TopologyCanvas';
 
 const fake = vi.hoisted(() => ({
@@ -59,6 +91,7 @@ const fake = vi.hoisted(() => ({
     aliasesPreview: vi.fn(),
     settingsUpdate: vi.fn(),
     orchGet: vi.fn(),
+    preflightCheck: vi.fn(),
   },
 }));
 
@@ -73,15 +106,28 @@ vi.mock('../../../ipc/client', () => ({
 const T = Date.UTC(2026, 10, 29, 2, 0, 0);
 const SESSION_ID = 's-1';
 
+/** 中立的设备 / 传输样本（与 src/ipc/mock/fixtures.ts 同口径）：本机节点、两台远端节点与缺省远端传输。 */
+const LOCAL_NODE = 'local';
+const REMOTE_A = 'remote-mac-a';
+const REMOTE_B = 'remote-mac-b';
+const TRANSPORT = 'ssh';
+/** 远端节点的位置文本：节点展示名 · 中立的传输方式（transportKindLabel，不出现传输插件名）。 */
+const REMOTE_A_LOCATION = `${REMOTE_A} · ${transportKindLabel(TRANSPORT)}`;
+const LOCAL_LOCATION = 'Local · 原生 CLI';
+
 function effort(level: AliasEffortView['effort'], verified: AliasEffortView['verified'], cliModel: string | null = null): AliasEffortView {
-  return { effort: level, cliModel, verified, verifiedAt: null, verifiedVia: verified === 'live' ? 'mac-bridge@mac-1' : null };
+  return { effort: level, cliModel, verified, verifiedAt: null, verifiedVia: verified === 'live' ? REMOTE_A : null };
 }
 
 function alias(id: string, display: string, provider: string, executable: string, efforts: AliasEffortView[]): AliasView {
   return { id, display, provider, executable, enabled: true, cliModel: `${id}-cli`, efforts, notes: null };
 }
 
-/** 别名快照：claude 角色的 nodes 被刻意「伪造」加入 local-win（且该节点声称支持 anthropic），用来证明 U-01 过滤。 */
+/**
+ * 别名快照：claude 角色的 nodes 被刻意「伪造」加入本机节点（且该节点声称支持 anthropic），而 claude 工具在本机被
+ * 安全策略锁定（localEnabled = false · 策略锁定原因），用来证明本机放置锁定的过滤与锁定说明（localLockNote）。
+ * V1.2：远端节点能承载哪些工具只由节点的 agents 声明（ExecutableView / NodeConfigView 不再携带远端映射字段）。
+ */
 const SNAPSHOT: AliasSnapshot = {
   schemaVersion: '2.0',
   revision: 'rev-canvas-test',
@@ -89,7 +135,7 @@ const SNAPSHOT: AliasSnapshot = {
   sourceSha256: 'b'.repeat(64),
   loadedAt: T,
   issues: [],
-  policies: { allowLocalAnthropic: false, envStripPatterns: [], envStripNames: [] },
+  policies: { envStripPatterns: [], envStripNames: [] },
   limits: {
     maxPromptBytes: LIMITS.maxPromptBytes,
     defaultTimeoutSec: 1920,
@@ -103,8 +149,8 @@ const SNAPSHOT: AliasSnapshot = {
       providers: ['google'],
       aliases: ['hydrogen'],
       efforts: ['low'],
-      nodes: ['local-win'],
-      default: { alias: 'hydrogen', effort: 'low', node: 'local-win' },
+      nodes: [LOCAL_NODE],
+      default: { alias: 'hydrogen', effort: 'low', node: LOCAL_NODE },
       available: true,
       unavailableReason: null,
     },
@@ -114,8 +160,8 @@ const SNAPSHOT: AliasSnapshot = {
       providers: ['anthropic'],
       aliases: ['opus', 'fable'],
       efforts: ['high', 'xhigh', 'max'],
-      nodes: ['mac-1', 'mac-2', 'local-win'],
-      default: { alias: 'opus', effort: 'xhigh', node: 'mac-1' },
+      nodes: [REMOTE_A, REMOTE_B, LOCAL_NODE],
+      default: { alias: 'opus', effort: 'xhigh', node: REMOTE_A },
       available: true,
       unavailableReason: null,
     },
@@ -125,8 +171,8 @@ const SNAPSHOT: AliasSnapshot = {
       providers: ['google'],
       aliases: ['carbon', 'neon'],
       efforts: ['high', 'xhigh'],
-      nodes: ['local-win'],
-      default: { alias: 'carbon', effort: 'high', node: 'local-win' },
+      nodes: [LOCAL_NODE],
+      default: { alias: 'carbon', effort: 'high', node: LOCAL_NODE },
       available: true,
       unavailableReason: null,
     },
@@ -136,8 +182,8 @@ const SNAPSHOT: AliasSnapshot = {
       providers: ['openai'],
       aliases: ['sol'],
       efforts: ['high', 'xhigh'],
-      nodes: ['local-win'],
-      default: { alias: 'sol', effort: 'high', node: 'local-win' },
+      nodes: [LOCAL_NODE],
+      default: { alias: 'sol', effort: 'high', node: LOCAL_NODE },
       available: true,
       unavailableReason: null,
     },
@@ -151,18 +197,25 @@ const SNAPSHOT: AliasSnapshot = {
     alias('sol', 'GPT6.2-sol', 'openai', 'codex', [effort('high', 'live'), effort('xhigh', 'live')]),
   ],
   executables: [
-    { id: 'agy', display: 'agy', enabled: true, localEnabled: true, localDisabledReason: null, bridgeAgent: null, supportsProviders: ['google'] },
-    { id: 'codex', display: 'Codex CLI', enabled: true, localEnabled: true, localDisabledReason: null, bridgeAgent: null, supportsProviders: ['openai'] },
-    { id: 'claude', display: 'Claude Code', enabled: true, localEnabled: false, localDisabledReason: 'U-01', bridgeAgent: 'claude', supportsProviders: ['anthropic'] },
+    { id: 'agy', display: 'agy', enabled: true, localEnabled: true, localDisabledReason: null, supportsProviders: ['google'] },
+    { id: 'codex', display: 'Codex CLI', enabled: true, localEnabled: true, localDisabledReason: null, supportsProviders: ['openai'] },
+    {
+      id: 'claude',
+      display: 'Claude Code',
+      enabled: true,
+      localEnabled: false,
+      localDisabledReason: POLICY_DENIED_REASON,
+      supportsProviders: ['anthropic'],
+    },
   ],
   runners: [
     { id: 'local', display: 'LocalCliRunner', enabled: true },
-    { id: 'mac-bridge', display: 'MacBridgeCliRunner', enabled: true },
+    { id: TRANSPORT, display: 'SSH 远端传输', enabled: true },
   ],
   nodes: [
-    { id: 'local-win', display: 'Local Win', runner: 'local', enabled: true, providers: ['google', 'openai', 'anthropic'], agents: ['agy', 'codex'], bridgeNode: null },
-    { id: 'mac-1', display: 'mac-1', runner: 'mac-bridge', enabled: true, providers: ['anthropic'], agents: ['claude'], bridgeNode: 'mac-1' },
-    { id: 'mac-2', display: 'mac-2', runner: 'mac-bridge', enabled: true, providers: ['anthropic'], agents: ['claude'], bridgeNode: 'mac-2' },
+    { id: LOCAL_NODE, display: 'Local', runner: 'local', enabled: true, providers: ['google', 'openai', 'anthropic'], agents: ['agy', 'codex'] },
+    { id: REMOTE_A, display: REMOTE_A, runner: TRANSPORT, enabled: true, providers: ['anthropic'], agents: ['claude'] },
+    { id: REMOTE_B, display: REMOTE_B, runner: TRANSPORT, enabled: true, providers: ['anthropic'], agents: ['claude'] },
   ],
 };
 
@@ -187,7 +240,7 @@ function cliRow(executable: string): CliStatus {
 function nodeRow(id: string, runner: NodeStatus['runner'], online: boolean | null, providers: string[]): NodeStatus {
   return {
     id,
-    display: id === 'local-win' ? 'Local Win' : id,
+    display: id === LOCAL_NODE ? 'Local' : id,
     runner,
     enabled: true,
     online,
@@ -195,14 +248,14 @@ function nodeRow(id: string, runner: NodeStatus['runner'], online: boolean | nul
     providers,
     runningSpans: 0,
     lastProbeAt: T,
-    detail: online === false ? 'bridge 心跳超时' : null,
+    detail: online === false ? '远端心跳超时' : null,
   };
 }
 
 const NODES: NodeStatus[] = [
-  nodeRow('local-win', 'local', true, ['google', 'openai']),
-  nodeRow('mac-1', 'mac-bridge', true, ['anthropic']),
-  nodeRow('mac-2', 'mac-bridge', false, ['anthropic']),
+  nodeRow(LOCAL_NODE, 'local', true, ['google', 'openai']),
+  nodeRow(REMOTE_A, TRANSPORT, true, ['anthropic']),
+  nodeRow(REMOTE_B, TRANSPORT, false, ['anthropic']),
 ];
 
 const BASE_SETTINGS: Settings = {
@@ -219,10 +272,10 @@ const CODEX_ADJUSTMENT = 'sol·max 未实测（MODEL_UNVERIFIED），已回落 s
 
 /** run.route 刻意与角色默认值不同：证明参数舱取的是 run.route 而不是 defaults。 */
 const ROUTE: RouteEntryView[] = [
-  { role: 'controller', alias: 'hydrogen', effort: 'low', node: 'local-win', runner: 'local', source: 'default', adjustment: null },
-  { role: 'claude', alias: 'fable', effort: 'high', node: 'mac-1', runner: 'mac-bridge', source: 'pin', adjustment: null },
-  { role: 'gemini', alias: 'neon', effort: 'xhigh', node: 'local-win', runner: 'local', source: 'tier', adjustment: null },
-  { role: 'codex', alias: 'sol', effort: 'xhigh', node: 'local-win', runner: 'local', source: 'tier', adjustment: CODEX_ADJUSTMENT },
+  { slot: null, seat: null, adjustments: [], role: 'controller', alias: 'hydrogen', effort: 'low', node: LOCAL_NODE, runner: 'local', source: 'default', adjustment: null },
+  { slot: null, seat: null, adjustments: [], role: 'claude', alias: 'fable', effort: 'high', node: REMOTE_A, runner: TRANSPORT, source: 'pin', adjustment: null },
+  { slot: null, seat: null, adjustments: [], role: 'gemini', alias: 'neon', effort: 'xhigh', node: LOCAL_NODE, runner: 'local', source: 'tier', adjustment: null },
+  { slot: null, seat: null, adjustments: [], role: 'codex', alias: 'sol', effort: 'xhigh', node: LOCAL_NODE, runner: 'local', source: 'tier', adjustment: CODEX_ADJUSTMENT },
 ];
 
 interface StepSeed {
@@ -284,6 +337,8 @@ function makeRun(patch: Partial<OrchestrationRunView> = {}): OrchestrationRunVie
     writeIsolation: 'write_lock',
     triage: { level: 'L3', scoreX10: 86, reasons: ['跨模块改动'], band: 'clear', llmReviewed: false, llmSpanId: null },
     route: ROUTE,
+    routeAdjustments: [],
+    smdp: null,
     review: defaultReviewConfig(),
     aliasesRevision: SNAPSHOT.revision,
     steps: LIVE_STEPS,
@@ -292,6 +347,7 @@ function makeRun(patch: Partial<OrchestrationRunView> = {}): OrchestrationRunVie
     decisions: [],
     summarySpanId: null,
     replanCount: 0,
+    queuedDecisionCount: 0,
     createdAt: T,
     updatedAt: T + 18400,
     endedAt: null,
@@ -315,6 +371,33 @@ function completedRun(): OrchestrationRunView {
   });
 }
 
+/** 任务卡夹具（只用于派发模块的摘要与「带风险通过」状态；riskFlags 缺省 = 未带风险）。 */
+function taskCard(id: string, patch: Partial<TaskCardView> = {}): TaskCardView {
+  return {
+    id,
+    cardKey: `TC-${id}`,
+    seq: 1,
+    revision: 1,
+    title: `任务卡 ${id}`,
+    goal: '实现流式导出',
+    writeScope: ['src/export.rs'],
+    acceptance: ['单测通过'],
+    dependsOn: [],
+    effortHint: null,
+    stage: 'dispatched',
+    r2Result: 'passed',
+    r2Note: null,
+    execState: 'passed',
+    attempts: 1,
+    r3Limit: 2,
+    r3ExtraRounds: 0,
+    outputs: [],
+    updatedAt: T + 18000,
+    rev: 1,
+    ...patch,
+  };
+}
+
 function seedRun(run: OrchestrationRunView): void {
   useOrchestrationStore.setState({ runs: { [run.id]: run }, byTurn: { [run.turnId]: run.id } });
 }
@@ -327,7 +410,7 @@ function commandPreview(req: AliasesPreviewReq): CommandPreview {
   return {
     program: 'node',
     resolvedPath: 'C:\\tools\\node.exe',
-    args: ['bridge.mjs', 'tasks', 'create', '--agent', req.role, '--model', String(req.alias), '--effort', String(req.effort),
+    args: ['transport.mjs', 'tasks', 'create', '--agent', req.role, '--model', String(req.alias), '--effort', String(req.effort),
       '--node', String(req.node), '--prompt-file', '<promptFile>'],
     promptDelivery: 'file',
     envRemoved: ['ANTHROPIC_API_KEY'],
@@ -397,7 +480,7 @@ beforeEach(() => {
   useWorkspaceStore.setState({ activeSessionId: SESSION_ID });
   useCliStatusStore.setState({
     status: 'ready',
-    cli: [cliRow('agy'), cliRow('codex'), cliRow('mac-bridge')],
+    cli: [cliRow('agy'), cliRow('codex'), cliRow(TRANSPORT)],
     nodes: NODES,
     cliError: null,
     nodesError: null,
@@ -405,6 +488,11 @@ beforeEach(() => {
   fake.ipc.aliasesSnapshot.mockImplementation(async () => SNAPSHOT);
   fake.ipc.aliasesPreview.mockImplementation(async (req: AliasesPreviewReq) => commandPreview(req));
   fake.ipc.settingsUpdate.mockImplementation(async (patch: Partial<Settings>) => ({ ...BASE_SETTINGS, ...patch }));
+  // 缺省：后端无法核对放置（抽屉沿用离线预估）；别名级放置用例按需改写
+  fake.ipc.preflightCheck.mockImplementation(async () => {
+    throw { code: 'NOT_IMPLEMENTED', message: 'preflight_check 尚未实现', retryable: false };
+  });
+  resetPlacementOverrides();
 });
 
 afterEach(() => {
@@ -468,10 +556,12 @@ describe('M2 画布 · DAG 骨架与参数舱', () => {
     ]);
     const claude = nodeEl('claude');
     expect([field(claude, 'alias'), field(claude, 'effort'), field(claude, 'mode')]).toEqual(['fable', 'high', '手动锁定']);
-    expect(field(claude, 'location')).toBe('mac-1 · mac-bridge');
+    // 远端位置只呈现中立的传输方式（transportKindLabel：ssh → SSH），不出现传输插件名
+    expect(REMOTE_A_LOCATION).toBe('remote-mac-a · SSH');
+    expect(field(claude, 'location')).toBe(REMOTE_A_LOCATION);
     const gemini = nodeEl('gemini');
     expect([field(gemini, 'alias'), field(gemini, 'effort'), field(gemini, 'mode')]).toEqual(['neon', 'xhigh', 'Auto 托管']);
-    expect(field(gemini, 'location')).toBe('Local Win · 原生 CLI');
+    expect(field(gemini, 'location')).toBe(LOCAL_LOCATION);
     const codex = nodeEl('codex');
     expect([field(codex, 'alias'), field(codex, 'effort'), field(codex, 'mode')]).toEqual(['sol', 'xhigh', 'Auto 托管']);
     expect(field(codex, 'adjustment')).toBe(CODEX_ADJUSTMENT);
@@ -525,11 +615,14 @@ describe('M2 画布 · DAG 骨架与参数舱', () => {
 
     const claude = nodeEl('claude');
     expect([field(claude, 'alias'), field(claude, 'effort'), field(claude, 'mode')]).toEqual(['opus', 'high', '手动锁定']);
-    expect(field(claude, 'location')).toBe('mac-1 · mac-bridge');
-    expect(claude.querySelector('[data-node-state="claude"]')?.textContent).toBe('mac-1 可用');
+    expect(field(claude, 'location')).toBe(REMOTE_A_LOCATION);
+    // Claude 模块卡状态胶囊 = 远端算力池胶囊（`<工具>@remote`，不绑定传输或节点 ID）：两台远端节点中只有 A 在线
+    expect(remotePillId('claude')).toBe('claude@remote');
+    expect(NODE_SPECS.claude.pill).toBe(remotePillId('claude'));
+    expect(claude.querySelector('[data-node-state="claude"]')?.textContent).toBe(`${REMOTE_A} 可用`);
     const gemini = nodeEl('gemini');
     expect([field(gemini, 'alias'), field(gemini, 'effort'), field(gemini, 'mode')]).toEqual(['carbon', 'high', '角色默认']);
-    expect(field(gemini, 'location')).toBe('Local Win · 原生 CLI');
+    expect(field(gemini, 'location')).toBe(LOCAL_LOCATION);
     const controller = nodeEl('controller');
     expect([field(controller, 'alias'), field(controller, 'effort'), field(controller, 'runner')]).toEqual([
       'hydrogen',
@@ -551,7 +644,7 @@ describe('M2 画布 · DAG 骨架与参数舱', () => {
     expect(edgeClasses('r2')).toContain('muted');
     expect(within(gate('r2')).queryByText('下次生效')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '配置 Claude 主控 参数' }));
+    fireEvent.click(screen.getByRole('button', { name: '配置 规划 参数' }));
     expect(useUiStore.getState().drawer).toBe(NODE_DRAWER_PANEL);
     expect(useCanvasStore.getState().selectedRole).toBe('claude');
     expect(nodeEl('claude').classList.contains('selected')).toBe(true);
@@ -712,6 +805,73 @@ describe('M2 画布 · 静止优先（空闲不运行任何动画）', () => {
   });
 });
 
+/* ───────────────────────── 带风险通过（M0-F03 · F03 R1 m7） ───────────────────────── */
+
+describe('M2 画布 · 派发模块「带风险通过」（F03 R1 m7）', () => {
+  it('实时跟随：任务卡 riskFlags 非空 → 派发模块卡头渲染 RiskPassBadge、data-risk-pass="true"，摘要取 taskCardDigest', () => {
+    const run = makeRun({
+      taskCards: [
+        taskCard('card-1', { riskFlags: [' review_risk_accepted ', 'review_risk_accepted', 'blocking_ignored'] }),
+        taskCard('card-2', { seq: 2, stage: 'r2_review', r2Result: null, execState: 'pending' }),
+      ],
+    });
+    const digest = taskCardDigest(run);
+    expect(digest).toEqual({
+      text: `2 张任务卡 · 已派发 1 · ${RISK_PASS_LABEL} 1`,
+      riskCards: 1,
+      riskFlags: ['review_risk_accepted', 'blocking_ignored'],
+    });
+    seedSnapshot();
+    seedRun(run);
+    render(<TopologyCanvas />);
+    expect(board().getAttribute('data-live')).toBe('true');
+
+    const assign = nodeEl('assign');
+    expect(assign.getAttribute('data-risk-pass')).toBe('true');
+    expect(assign.classList.contains('has-risk')).toBe(true);
+    const badge = within(assign).getByTestId('risk-pass-badge');
+    expect(badge.className).toBe('pill-badge warn risk-pass-badge');
+    expect(badge.getAttribute('role')).toBe('note');
+    expect(badge.textContent).toContain(RISK_PASS_LABEL);
+    expect(badge.getAttribute('title')).toContain(`${RISK_PASS_LABEL}：`);
+    // 徽标与状态胶囊同在卡头右侧
+    expect(badge.closest('.node-strip-end')?.querySelector('[data-node-state="assign"]')).not.toBeNull();
+    expect(assign.querySelector('.dn-desc')?.textContent).toBe(digest.text);
+    // 只有派发模块带风险徽标
+    for (const id of ['controller', 'claude', 'gemini', 'codex', 'guard']) {
+      expect(nodeEl(id).hasAttribute('data-risk-pass')).toBe(false);
+    }
+    expect(document.querySelectorAll('[data-risk-pass="true"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="risk-pass-badge"]')).toHaveLength(1);
+
+    // 回放静态帧：不渲染带风险徽标，摘要回到模块说明
+    fireEvent.click(screen.getByRole('button', { name: '回放上次编排' }));
+    fireEvent.click(screen.getByRole('button', { name: '暂停回放' }));
+    expect(board().getAttribute('data-live')).toBe('false');
+    expect(nodeEl('assign').hasAttribute('data-risk-pass')).toBe(false);
+    expect(within(nodeEl('assign')).queryByTestId('risk-pass-badge')).toBeNull();
+    expect(nodeEl('assign').querySelector('.dn-desc')?.textContent).toBe(NODE_SPECS.assign.desc);
+
+    // 回到跟随：恢复
+    fireEvent.click(screen.getByRole('button', { name: '跟随当前运行' }));
+    expect(nodeEl('assign').getAttribute('data-risk-pass')).toBe('true');
+    expect(within(nodeEl('assign')).getByTestId('risk-pass-badge')).toBeTruthy();
+  });
+
+  it('没有带风险通过的任务卡（riskFlags 缺省 / 仅空白）：不渲染徽标，摘要不含「带风险通过」', () => {
+    const run = makeRun({ taskCards: [taskCard('card-1'), taskCard('card-2', { seq: 2, riskFlags: ['  ', ''] })] });
+    expect(taskCardDigest(run)).toEqual({ text: '2 张任务卡 · 已派发 2', riskCards: 0, riskFlags: [] });
+    seedSnapshot();
+    seedRun(run);
+    render(<TopologyCanvas />);
+    const assign = nodeEl('assign');
+    expect(assign.hasAttribute('data-risk-pass')).toBe(false);
+    expect(assign.classList.contains('has-risk')).toBe(false);
+    expect(within(assign).queryByTestId('risk-pass-badge')).toBeNull();
+    expect(assign.querySelector('.dn-desc')?.textContent).toBe('2 张任务卡 · 已派发 2');
+  });
+});
+
 /* ───────────────────────── 回放（只用 DB 中的步骤） ───────────────────────── */
 
 describe('M2 画布 · 回放上次编排（不伪造任何步骤）', () => {
@@ -770,7 +930,7 @@ describe('M2 画布 · 回放上次编排（不伪造任何步骤）', () => {
     const status = screen.getByRole('status');
     expect(status.getAttribute('data-replay-total')).toBe('16');
     expect(status.getAttribute('data-replay-frame')).toBe('1');
-    expect(status.textContent).toContain('Claude 独立提案 开始');
+    expect(status.textContent).toContain('规划 独立提案 开始');
     expect(nodeEl('claude').classList.contains('running')).toBe(true);
     expect(nodeEl('gemini').classList.contains('running')).toBe(false);
     expect(nodeEl('gemini').querySelector('[data-node-state="gemini"]')?.textContent).toBe('本次未派发');
@@ -811,7 +971,7 @@ describe('M2 画布 · 底部悬浮控制岛', () => {
     seedRun(makeRun());
     useOrchComposerStore.setState({
       routeMode: 'manual',
-      routePins: { claude: { alias: 'fable', effort: 'high', node: 'mac-1' } },
+      routePins: { claude: { alias: 'fable', effort: 'high', node: REMOTE_A } },
     });
     render(<TopologyCanvas />);
     const dock = screen.getByRole('group', { name: '画布控制岛' });
@@ -881,6 +1041,44 @@ describe('M2 画布 · 底部悬浮控制岛', () => {
 /* ───────────────────────── 节点配置抽屉 ───────────────────────── */
 
 describe('M2 画布 · 节点配置抽屉（registerDrawerPanel("node")）', () => {
+  it('仅运行中的 Codex 将只读执行节点交给抽屉插槽', async () => {
+    const run = makeRun();
+    const when = vi.fn((ctx: WorkflowDrawerSectionContext) => ctx.enabledModules.includes('race'));
+    registerUiExtension<WorkflowDrawerSectionContext>({
+      id: 'race.test-executor',
+      module: 'race',
+      slot: 'workflow-drawer.section',
+      order: 1,
+      when,
+      Component: lazy(async () => ({
+        default: ({ ctx }: { ctx: WorkflowDrawerSectionContext }) => <span data-testid="executor-section">{ctx.runId}</span>,
+      })),
+    });
+    try {
+      useKernelModulesStore.setState({ status: 'ready', enabledModules: ['race'] });
+      seedSnapshot();
+      render(<><TopologyCanvas /><DrawerSlot /></>);
+      const openCodex = () => fireEvent.click(screen.getByRole('button', { name: '配置 执行 参数' }));
+      openCodex();
+      expect(screen.getByTestId('node-config-drawer').getAttribute('data-role')).toBe('codex');
+      expect(when).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '配置 审查 参数' }));
+      act(() => seedRun(run));
+      expect(when).not.toHaveBeenCalled();
+      openCodex();
+      const drawer = screen.getByTestId('node-config-drawer');
+      expect((await within(drawer).findByTestId('executor-section')).textContent).toBe(run.id);
+      expect(when).toHaveBeenCalledWith(expect.objectContaining({
+        runId: run.id, projectId: run.projectId, readOnly: true, nodeId: 'codex',
+        node: expect.objectContaining({ slot: 'executor', kind: 'execute' }),
+      }));
+    } finally {
+      cleanup();
+      clearUiExtensionsForTest();
+      resetKernelModulesStore();
+    }
+  });
+
   it('画布 chunk 注册 node 面板；点击角色模块卡在 DrawerSlot 中打开该角色的配置抽屉', async () => {
     expect(getDrawerPanel(NODE_DRAWER_PANEL)).toBe(NodeConfigDrawer);
     seedSnapshot();
@@ -891,24 +1089,35 @@ describe('M2 画布 · 节点配置抽屉（registerDrawerPanel("node")）', () 
         <DrawerSlot />
       </>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '配置 Gemini 协同审查 参数' }));
+    fireEvent.click(screen.getByRole('button', { name: '配置 审查 参数' }));
     expect(useUiStore.getState().drawer).toBe(NODE_DRAWER_PANEL);
     const drawer = screen.getByTestId('node-config-drawer');
     expect(drawer.getAttribute('data-role')).toBe('gemini');
     expect(nodeEl('gemini').classList.contains('selected')).toBe(true);
-    expect(within(drawer).getByText('neon · xhigh @ Local Win · 原生 CLI · Auto 托管')).toBeTruthy();
-    expect(choiceValues('node').map((item) => item.value)).toEqual(['local-win']);
+    expect(within(drawer).getByText(`neon · xhigh @ ${LOCAL_LOCATION} · Auto 托管`)).toBeTruthy();
+    expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE]);
+    // agy 未被本机锁定：不出现本机锁定说明
+    expect(drawer.querySelector('[data-field="local-lock"]')).toBeNull();
     await waitFor(() =>
-      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'gemini', alias: 'carbon', effort: 'high', node: 'local-win' }),
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'gemini', alias: 'carbon', effort: 'high', node: LOCAL_NODE }),
     );
     await waitFor(() => expect(screen.getByTestId('node-command-preview')).toBeTruthy());
   });
 
-  it('Claude：alias · display；pending 档置灰并说明原因；节点只列同厂商（不含 local-win）且离线置灰；aliases_preview；保存为 routePins', async () => {
+  it('Claude：alias · display；pending 档置灰并说明原因；本机锁定时节点只列同厂商远端节点（不含本机节点）且离线置灰；锁定说明取 localLockNote；aliases_preview；保存为 routePins', async () => {
     seedSnapshot();
     act(() => useCanvasStore.getState().selectRole('claude'));
     const close = vi.fn();
     render(<NodeConfigDrawer close={close} />);
+
+    // 本机锁定说明由 nodeConfigModel.localLockNote 按工具与放置规则生成（不再写死 Claude 文案）
+    const claudeRole = findRoleView(SNAPSHOT, 'claude');
+    expect(claudeRole).not.toBeNull();
+    const lockText = claudeRole ? localLockNote(SNAPSHOT, claudeRole, 'opus') : null;
+    expect(lockText).toBe('策略锁定：安全策略禁止 Claude Code 在本机运行，本机节点不会出现在可选列表，只经远端节点运行。');
+    const lockNote = screen.getByTestId('node-config-drawer').querySelector('[data-field="local-lock"]');
+    expect(lockNote?.textContent).toContain(lockText ?? '—');
+    expect(screen.getByTestId('node-config-drawer').textContent).not.toContain('Claude 当前只经远端节点运行');
 
     expect(choiceValues('alias').map((item) => item.text)).toEqual(['opus · Opus 5.5', 'fable · Fable 4']);
 
@@ -924,20 +1133,22 @@ describe('M2 画布 · 节点配置抽屉（registerDrawerPanel("node")）', () 
     expect(within(effortReasons).getByText(PENDING_EFFORT_REASON)).toBeTruthy();
 
     const nodes = choiceValues('node');
-    expect(nodes.map((item) => item.value)).toEqual(['mac-1', 'mac-2']);
-    expect(nodes.map((item) => item.value)).not.toContain('local-win');
-    expect(nodes.find((item) => item.value === 'mac-2')).toMatchObject({ disabled: true });
-    expect(nodes.find((item) => item.value === 'mac-2')?.text).toContain('离线');
-    expect(nodes.find((item) => item.value === 'mac-1')).toMatchObject({ disabled: false });
-    expect(screen.queryByRole('button', { name: /Local Win|local-win/ })).toBeNull();
+    expect(nodes.map((item) => item.value)).toEqual([REMOTE_A, REMOTE_B]);
+    expect(nodes.map((item) => item.value)).not.toContain(LOCAL_NODE);
+    expect(nodes.find((item) => item.value === REMOTE_B)).toMatchObject({ disabled: true });
+    expect(nodes.find((item) => item.value === REMOTE_B)?.text).toContain('离线');
+    expect(nodes.find((item) => item.value === REMOTE_A)).toMatchObject({ disabled: false });
+    // 节点的运行方式只显示中立的传输方式（transportKindLabel）
+    expect(nodes.find((item) => item.value === REMOTE_A)?.text).toBe(`${REMOTE_A}（${transportKindLabel(TRANSPORT)}） · 在线`);
+    expect(screen.queryByRole('button', { name: /^Local（/ })).toBeNull();
 
     // 底层派发指令预览（aliases_preview，运行期占位符原样显示）
     await waitFor(() =>
-      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'xhigh', node: 'mac-1' }),
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'xhigh', node: REMOTE_A }),
     );
     await waitFor(() =>
       expect(screen.getByTestId('node-command-preview').textContent).toBe(
-        'node bridge.mjs tasks create --agent claude --model opus --effort xhigh --node mac-1 --prompt-file <promptFile>',
+        `node transport.mjs tasks create --agent claude --model opus --effort xhigh --node ${REMOTE_A} --prompt-file <promptFile>`,
       ),
     );
 
@@ -952,25 +1163,417 @@ describe('M2 画布 · 节点配置抽屉（registerDrawerPanel("node")）', () 
     fireEvent.click(screen.getByRole('button', { name: 'opus · Opus 5.5' }));
     fireEvent.click(screen.getByRole('button', { name: 'high · live' }));
     await waitFor(() =>
-      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'high', node: 'mac-1' }),
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'high', node: REMOTE_A }),
     );
 
     // 置灰项点击无效
-    fireEvent.click(screen.getByRole('button', { name: /^mac-2/ }));
-    expect(document.querySelector('[data-choice="node"] button[aria-pressed="true"]')?.getAttribute('data-value')).toBe('mac-1');
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${REMOTE_B}`) }));
+    expect(document.querySelector('[data-choice="node"] button[aria-pressed="true"]')?.getAttribute('data-value')).toBe(REMOTE_A);
 
     fireEvent.click(screen.getByRole('button', { name: '保存为手动锁定' }));
     await waitFor(() =>
       expect(fake.ipc.settingsUpdate).toHaveBeenCalledWith({
         routeMode: 'manual',
-        routePins: { claude: { alias: 'opus', effort: 'high', node: 'mac-1' } },
+        routePins: { claude: { alias: 'opus', effort: 'high', node: REMOTE_A } },
       }),
     );
     await waitFor(() => expect(useOrchComposerStore.getState().routeMode).toBe('manual'));
-    expect(useOrchComposerStore.getState().routePins).toEqual({ claude: { alias: 'opus', effort: 'high', node: 'mac-1' } });
+    expect(useOrchComposerStore.getState().routePins).toEqual({ claude: { alias: 'opus', effort: 'high', node: REMOTE_A } });
     await waitFor(() => expect(screen.getByRole('button', { name: '清除此角色锁定' })).toBeTruthy());
     expect((screen.getByRole('button', { name: '保存为手动锁定' }) as HTMLButtonElement).disabled).toBe(true);
     expect(close).not.toHaveBeenCalled();
+  });
+});
+
+/* ───────────────────────── 别名级放置判定与后端覆盖 ───────────────────────── */
+
+/** 放置规则（ts-rs 导出的 PlacementRule）；deviceScope 缺省为本机。 */
+function placementRule(
+  id: string,
+  effect: PlacementRule['effect'],
+  selector: Partial<PlacementRule['selector']>,
+): PlacementRule {
+  return { id, enabled: true, effect, origin: 'user', reason: null, selector: { deviceScope: 'local', ...selector } };
+}
+
+/**
+ * 别名级放置夹具：claude 工具在本机未被后端禁用（localEnabled = true），是否允许完全由放置规则（离线预估）或后端预检
+ * 逐别名判定；opus（opus-cli）与 fable（fable-cli）同厂商、同可执行工具。Claude 角色的节点按参数指定（第一个为默认节点）。
+ */
+function placementSnapshot(rules: PlacementRule[] | undefined, nodes: string[]): AliasSnapshot {
+  return {
+    ...SNAPSHOT,
+    revision: 'rev-placement-test',
+    policies: { envStripPatterns: [], envStripNames: [], placementRules: rules },
+    roles: SNAPSHOT.roles.map((role) =>
+      role.id === 'claude' ? { ...role, nodes, default: { ...role.default, node: nodes[0] } } : role,
+    ),
+    executables: SNAPSHOT.executables.map((exe) =>
+      exe.id === 'claude' ? { ...exe, localEnabled: true, localDisabledReason: null } : exe,
+    ),
+  };
+}
+
+function seedPlacementSnapshot(snapshot: AliasSnapshot): void {
+  useAliasesStore.setState({ status: 'ready', snapshot, error: null });
+  fake.ipc.aliasesSnapshot.mockImplementation(async () => snapshot);
+}
+
+function roleOf(snapshot: AliasSnapshot, id: string) {
+  const role = findRoleView(snapshot, id);
+  if (role === null) throw new Error(`快照中缺少角色 ${id}`);
+  return role;
+}
+
+function aliasOf(snapshot: AliasSnapshot, id: string): AliasView {
+  const found = snapshot.aliases.find((item) => item.id === id);
+  if (!found) throw new Error(`快照中缺少别名 ${id}`);
+  return found;
+}
+
+function policyIssue(code: string, message: string): PreflightIssue {
+  return { check: 'policy', driverId: 'claude', error: { code, message, retryable: false } as PreflightIssue['error'] };
+}
+
+function preflightReport(projectId: string, issues: PreflightIssue[]): PreflightReport {
+  return {
+    ready: issues.length === 0,
+    projectId,
+    workflowId: null,
+    policy: 'strict',
+    projectPathValid: true,
+    activeWriteRunId: null,
+    gitIndexLocked: null,
+    targets: [{ driverId: 'claude', modelId: 'opus-cli', deviceId: null }],
+    issues,
+  };
+}
+
+function pressedValue(name: string): string | null {
+  return document.querySelector(`[data-choice="${name}"] button[aria-pressed="true"]`)?.getAttribute('data-value') ?? null;
+}
+
+function choiceButton(name: string, value: string): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>(`[data-choice="${name}"] button[data-value="${value}"]`);
+  if (!button) throw new Error(`缺少选项 ${name} = ${value}`);
+  return button;
+}
+
+/** opus 的 xhigh 档部署独立模型（efforts[xhigh].cliModel），其余档位沿用别名默认模型 opus-cli。 */
+function deepEffortSnapshot(rules: PlacementRule[], nodes: string[]): AliasSnapshot {
+  const base = placementSnapshot(rules, nodes);
+  return {
+    ...base,
+    aliases: base.aliases.map((item) =>
+      item.id === 'opus'
+        ? { ...item, efforts: [effort('high', 'live'), effort('xhigh', 'live', 'opus-deep-cli'), effort('max', 'pending')] }
+        : item,
+    ),
+  };
+}
+
+/** 让后端预检挂起，直到测试显式给出结论（便于断言覆盖前后的界面）。 */
+function holdPreflight(): { resolve?: (report: PreflightReport) => void } {
+  const pending: { resolve?: (report: PreflightReport) => void } = {};
+  fake.ipc.preflightCheck.mockImplementation(
+    () =>
+      new Promise<PreflightReport>((resolve) => {
+        pending.resolve = resolve;
+      }),
+  );
+  return pending;
+}
+
+describe('M2 画布 · 别名级放置判定与后端覆盖（nodeConfigModel · 后端预检为准）', () => {
+  it('同一可执行工具下按 (provider, executable, cliModel, deviceId) 求值：只锁被规则命中的别名，其余合法别名仍可选', async () => {
+    const denyOpus = placementRule('deny-opus-local', 'deny', { provider: 'Anthropic', executable: 'claude', model: 'opus-*' });
+    const locked = placementSnapshot([denyOpus], [REMOTE_A, LOCAL_NODE]);
+    const role = roleOf(locked, 'claude');
+    const access = { rules: [denyOpus] };
+
+    // 纯函数：同厂商、同工具，只有模型命中的 opus 在本机被锁；厂商按不区分大小写匹配
+    const opusLocal = aliasPlacement(aliasOf(locked, 'opus'), LOCAL_NODE);
+    expect(opusLocal).toEqual({ provider: 'anthropic', executable: 'claude', cliModel: 'opus-cli', deviceId: LOCAL_NODE });
+    expect(localLockOf(locked, opusLocal, access)).toEqual({ policy: true, source: 'offline', overridden: false });
+    expect(localLockOf(locked, aliasPlacement(aliasOf(locked, 'fable'), LOCAL_NODE), access)).toBeNull();
+
+    // 设备参与求值：限定到具体设备的规则不影响其他设备上的同一别名
+    const denyOnDevice = placementRule('deny-opus-device', 'deny', {
+      executable: 'claude',
+      model: 'opus-cli',
+      deviceScope: { device: LOCAL_NODE },
+    });
+    expect(localLockOf(locked, opusLocal, { rules: [denyOnDevice] })).not.toBeNull();
+    expect(localLockOf(locked, aliasPlacement(aliasOf(locked, 'opus'), 'workstation-b'), { rules: [denyOnDevice] })).toBeNull();
+
+    // 有远端节点承载：opus 仍可选但只列远端节点；fable 照常可在本机运行
+    expect(aliasChoices(locked, role, access).map((item) => [item.value, item.disabled])).toEqual([
+      ['opus', false],
+      ['fable', false],
+    ]);
+    expect(vendorNodes(locked, role, 'opus', access).map((node) => node.id)).toEqual([REMOTE_A]);
+    expect(vendorNodes(locked, role, 'fable', access).map((node) => node.id)).toEqual([REMOTE_A, LOCAL_NODE]);
+    expect(localLockNote(locked, role, 'opus', access)).toBe(
+      '策略锁定：安全策略禁止 Claude Code（opus） 在本机运行，本机节点不会出现在可选列表，只经远端节点运行。',
+    );
+    expect(localLockNote(locked, role, 'fable', access)).toBeNull();
+
+    // 角色只有本机节点：仅离线预估禁止时不置灰（防死锁：选中后以服务端预检为准），服务端判定禁止时才置灰并说明原因
+    const onlyLocal = placementSnapshot([denyOpus], [LOCAL_NODE]);
+    const localRole = roleOf(onlyLocal, 'claude');
+    const offlineOpus = aliasChoices(onlyLocal, localRole, access)[0];
+    expect(offlineOpus).toMatchObject({ value: 'opus', disabled: false, reason: null });
+    expect(offlineOpus.note).toBe('离线预估：策略锁定：安全策略禁止 Claude Code（opus） 在本机运行；选中后以服务端预检结论为准');
+    const backendDeny = { rules: [denyOpus], backend: { [placementKey(opusLocal)]: 'deny' as const } };
+    expect(aliasChoices(onlyLocal, localRole, backendDeny).map((item) => [item.value, item.disabled, item.reason])).toEqual([
+      ['opus', true, '策略锁定：安全策略禁止 Claude Code（opus） 在本机运行，且没有可承载它的远端节点'],
+      ['fable', false, null],
+    ]);
+
+    // 抽屉：保留所选 opus（不静默换别名），本机节点在服务端核对前暂不列出并说明；可随时改选同工具的 fable
+    seedPlacementSnapshot(onlyLocal);
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+    expect(choiceValues('alias').map((item) => [item.value, item.disabled])).toEqual([
+      ['opus', false],
+      ['fable', false],
+    ]);
+    expect(pressedValue('alias')).toBe('opus');
+    expect(choiceValues('node')).toEqual([]);
+    expect(drawer.querySelector('[data-field="local-lock"]')?.textContent).toContain(
+      '离线预估：策略锁定：安全策略禁止 Claude Code（opus） 在本机运行；正在以服务端预检核对',
+    );
+    fireEvent.click(choiceButton('alias', 'fable'));
+    expect(pressedValue('alias')).toBe('fable');
+    expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE]);
+    expect(drawer.querySelector('[data-field="local-lock"]')).toBeNull();
+    await waitFor(() =>
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'fable', effort: 'high', node: LOCAL_NODE }),
+    );
+    // 没有活动项目：不向后端预检核对，沿用离线预估
+    expect(fake.ipc.preflightCheck).not.toHaveBeenCalled();
+    expect(readPlacementOverrides().total).toBe(0);
+  });
+
+  it('离线预估允许、后端预检拒绝：以后端结论覆盖（本机节点移出、选择回落远端），显示覆盖提示并计数上报一次', async () => {
+    const snapshot = placementSnapshot([], [LOCAL_NODE, REMOTE_A]);
+    seedPlacementSnapshot(snapshot);
+    useWorkspaceStore.setState({ activeProjectId: 'p-1' });
+    const pending = holdPreflight();
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+
+    // 离线预估：没有规则命中 → 允许，本机节点可选且为默认
+    expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE, REMOTE_A]);
+    expect(pressedValue('node')).toBe(LOCAL_NODE);
+    await waitFor(() => expect(fake.ipc.preflightCheck).toHaveBeenCalledTimes(1));
+    expect(fake.ipc.preflightCheck).toHaveBeenCalledWith({
+      projectId: 'p-1',
+      targets: [{ driverId: 'claude', modelId: 'opus-cli', deviceId: null }],
+    } satisfies PreflightReq);
+    expect(drawer.querySelector('[data-field="placement-override"]')).toBeNull();
+    expect(readPlacementOverrides().total).toBe(0);
+
+    await act(async () => {
+      pending.resolve?.(preflightReport('p-1', [policyIssue('PLACEMENT_RULE_DENIED', 'The active policy denies this placement')]));
+    });
+
+    const role = roleOf(snapshot, 'claude');
+    const target = aliasPlacement(aliasOf(snapshot, 'opus'), LOCAL_NODE);
+    const expectedNote = placementOverrideNote(snapshot, role, 'opus', { rules: [], backend: { [placementKey(target)]: 'deny' } });
+    expect(expectedNote).toBe('以服务端预检为准：放置规则不允许 Claude Code（opus） 在本机运行，可选项已按服务端结论更新。');
+    await waitFor(() => expect(drawer.querySelector('[data-field="placement-override"]')?.textContent).toContain(expectedNote ?? '—'));
+    expect(drawer.querySelector('[data-field="local-lock"]')?.textContent).toContain(
+      '策略锁定：安全策略禁止 Claude Code（opus） 在本机运行',
+    );
+    expect(choiceValues('node').map((item) => item.value)).toEqual([REMOTE_A]);
+    expect(pressedValue('node')).toBe(REMOTE_A);
+    expect(pressedValue('alias')).toBe('opus');
+    expect(readPlacementOverrides()).toEqual({ total: 1, byTarget: { [placementKey(target)]: 1 } });
+    await waitFor(() =>
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'xhigh', node: REMOTE_A }),
+    );
+    // 同一作用域 + 目标只核对一次，计数不重复
+    expect(fake.ipc.preflightCheck).toHaveBeenCalledTimes(1);
+    expect(readPlacementOverrides().total).toBe(1);
+  });
+
+  it('离线预估禁止、后端预检降级为需确认：以后端为准恢复本机节点、撤下锁定说明，显示覆盖提示并计数上报', async () => {
+    const denyOpus = placementRule('deny-opus-local', 'deny', { executable: 'claude', model: 'opus-*' });
+    const snapshot = placementSnapshot([denyOpus], [REMOTE_A, LOCAL_NODE]);
+    seedPlacementSnapshot(snapshot);
+    useWorkspaceStore.setState({ activeProjectId: 'p-1' });
+    const pending = holdPreflight();
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+
+    expect(choiceValues('node').map((item) => item.value)).toEqual([REMOTE_A]);
+    expect(drawer.querySelector('[data-field="local-lock"]')).not.toBeNull();
+    await waitFor(() => expect(fake.ipc.preflightCheck).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      pending.resolve?.(preflightReport('p-1', [policyIssue('CONFIRMATION_REQUIRED', 'Placement rule requires confirmation')]));
+    });
+
+    await waitFor(() => expect(drawer.querySelector('[data-field="placement-override"]')).not.toBeNull());
+    expect(drawer.querySelector('[data-field="placement-override"]')?.textContent).toContain(
+      '以服务端预检为准：Claude Code（opus） 可以在本机运行',
+    );
+    expect(drawer.querySelector('[data-field="local-lock"]')).toBeNull();
+    expect(choiceValues('node').map((item) => item.value)).toEqual([REMOTE_A, LOCAL_NODE]);
+    // 当前选择仍可用：不擅自改动
+    expect(pressedValue('node')).toBe(REMOTE_A);
+    const target = aliasPlacement(aliasOf(snapshot, 'opus'), LOCAL_NODE);
+    expect(readPlacementOverrides()).toEqual({ total: 1, byTarget: { [placementKey(target)]: 1 } });
+
+    // judgePlacement：后端结论优先（source = backend）；需确认视为允许（运行时再确认），只有「是否禁止」不一致才算推翻
+    expect(judgePlacement(target, { rules: [denyOpus], backend: { [placementKey(target)]: 'confirm' } })).toEqual({
+      effect: 'confirm',
+      source: 'backend',
+      offline: 'deny',
+      overridden: true,
+    });
+    expect(judgePlacement(target, { rules: [], backend: { [placementKey(target)]: 'confirm' } })).toEqual({
+      effect: 'confirm',
+      source: 'backend',
+      offline: 'allow',
+      overridden: false,
+    });
+  });
+
+  it('仅 efforts[xhigh].cliModel 命中规则、离线误禁且无远端节点：别名保持可选，服务端判定允许后立即可用并可预览 / 保存', async () => {
+    const denyDeep = placementRule('deny-opus-deep', 'deny', { executable: 'claude', model: 'opus-deep-*' });
+    const snapshot = deepEffortSnapshot([denyDeep], [LOCAL_NODE]);
+    const role = roleOf(snapshot, 'claude');
+    const opus = aliasOf(snapshot, 'opus');
+    const access = { rules: [denyDeep] };
+
+    // 实际模型按档位求值：该档位的模型 → 别名默认模型
+    expect(aliasPlacement(opus, LOCAL_NODE).cliModel).toBe('opus-cli');
+    expect(aliasPlacement(opus, LOCAL_NODE, 'high').cliModel).toBe('opus-cli');
+    expect(aliasPlacement(opus, LOCAL_NODE, 'max').cliModel).toBe('opus-cli');
+    const deepLocal = aliasPlacement(opus, LOCAL_NODE, 'xhigh');
+    expect(deepLocal).toEqual({ provider: 'anthropic', executable: 'claude', cliModel: 'opus-deep-cli', deviceId: LOCAL_NODE });
+    expect(localPlacementOf(snapshot, role, 'opus', 'xhigh')).toEqual(deepLocal);
+    expect(localLockOf(snapshot, aliasPlacement(opus, LOCAL_NODE, 'high'), access)).toBeNull();
+    expect(localLockOf(snapshot, deepLocal, access)).toEqual({ policy: true, source: 'offline', overridden: false });
+    expect(aliasChoices(snapshot, role, access, 'high')[0]).toMatchObject({ value: 'opus', disabled: false, note: null });
+    const offline = aliasChoices(snapshot, role, access, 'xhigh')[0];
+    expect(offline).toMatchObject({ value: 'opus', disabled: false, reason: null });
+    expect(offline.note).toContain('离线预估');
+    expect(vendorNodes(snapshot, role, 'opus', access, 'high').map((node) => node.id)).toEqual([LOCAL_NODE]);
+    expect(vendorNodes(snapshot, role, 'opus', access, 'xhigh')).toEqual([]);
+    const allowed = { rules: [denyDeep], backend: { [placementKey(deepLocal)]: 'allow' as const } };
+    expect(vendorNodes(snapshot, role, 'opus', allowed, 'xhigh').map((node) => node.id)).toEqual([LOCAL_NODE]);
+
+    seedPlacementSnapshot(snapshot);
+    useWorkspaceStore.setState({ activeProjectId: 'p-1' });
+    const pending = holdPreflight();
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+
+    // 默认选择（opus · xhigh）保活：不置灰、不换别名；服务端核对前本机节点暂不列出
+    expect(choiceValues('alias').map((item) => [item.value, item.disabled])).toEqual([
+      ['opus', false],
+      ['fable', false],
+    ]);
+    expect(pressedValue('alias')).toBe('opus');
+    expect(pressedValue('effort')).toBe('xhigh');
+    expect(choiceValues('node')).toEqual([]);
+    expect(drawer.querySelector('[data-field="local-lock"]')?.textContent).toContain('离线预估');
+    // 以该档位的实际模型向服务端预检核对
+    await waitFor(() => expect(fake.ipc.preflightCheck).toHaveBeenCalledTimes(1));
+    expect(fake.ipc.preflightCheck).toHaveBeenCalledWith({
+      projectId: 'p-1',
+      targets: [{ driverId: 'claude', modelId: 'opus-deep-cli', deviceId: null }],
+    } satisfies PreflightReq);
+
+    await act(async () => {
+      pending.resolve?.(preflightReport('p-1', []));
+    });
+
+    await waitFor(() => expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE]));
+    expect(pressedValue('node')).toBe(LOCAL_NODE);
+    expect(pressedValue('alias')).toBe('opus');
+    expect(drawer.querySelector('[data-field="local-lock"]')).toBeNull();
+    expect(drawer.querySelector('[data-field="placement-override"]')?.textContent).toContain(
+      '以服务端预检为准：Claude Code（opus） 可以在本机运行',
+    );
+    expect(readPlacementOverrides()).toEqual({ total: 1, byTarget: { [placementKey(deepLocal)]: 1 } });
+    await waitFor(() =>
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'xhigh', node: LOCAL_NODE }),
+    );
+    expect(screen.getByRole('button', { name: '保存为手动锁定' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('切换思考强度：按该档位的实际模型重新判定放置（命中规则的档位移出本机节点，切回后恢复），不静默换别名', async () => {
+    const denyDeep = placementRule('deny-opus-deep', 'deny', { executable: 'claude', model: 'opus-deep-*' });
+    seedPlacementSnapshot(deepEffortSnapshot([denyDeep], [LOCAL_NODE]));
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+    expect(pressedValue('effort')).toBe('xhigh');
+    expect(choiceValues('node')).toEqual([]);
+
+    fireEvent.click(choiceButton('effort', 'high'));
+    expect(pressedValue('effort')).toBe('high');
+    expect(pressedValue('alias')).toBe('opus');
+    expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE]);
+    expect(pressedValue('node')).toBe(LOCAL_NODE);
+    expect(drawer.querySelector('[data-field="local-lock"]')).toBeNull();
+    await waitFor(() =>
+      expect(fake.ipc.aliasesPreview).toHaveBeenCalledWith({ role: 'claude', alias: 'opus', effort: 'high', node: LOCAL_NODE }),
+    );
+
+    fireEvent.click(choiceButton('effort', 'xhigh'));
+    expect(pressedValue('effort')).toBe('xhigh');
+    expect(pressedValue('alias')).toBe('opus');
+    expect(choiceValues('node')).toEqual([]);
+    expect(drawer.querySelector('[data-field="local-lock"]')?.textContent).toContain('离线预估');
+    expect(screen.getByRole('button', { name: '保存为手动锁定' }).hasAttribute('disabled')).toBe(true);
+    // 没有活动项目：不向后端预检核对，沿用离线预估
+    expect(fake.ipc.preflightCheck).not.toHaveBeenCalled();
+  });
+
+  it('R2 · NEW-m01：后端无法核对时撤销本次登记，切换后再次渲染即对同一目标重新核对；取得结论后不再重复核对', async () => {
+    const snapshot = placementSnapshot([], [LOCAL_NODE, REMOTE_A]);
+    seedPlacementSnapshot(snapshot);
+    useWorkspaceStore.setState({ activeProjectId: 'p-1' });
+    act(() => useCanvasStore.getState().selectRole('claude'));
+    const view = render(<NodeConfigDrawer close={vi.fn()} />);
+    const drawer = screen.getByTestId('node-config-drawer');
+    const pause = (): Promise<void> => act(async () => new Promise<void>((done) => setTimeout(done, 30)));
+
+    // 缺省：后端无法核对（NOT_IMPLEMENTED）→ 沿用离线预估，本机节点仍可选，不显示覆盖提示
+    await waitFor(() => expect(fake.ipc.preflightCheck).toHaveBeenCalled());
+    await pause();
+    expect(choiceValues('node').map((item) => item.value)).toEqual([LOCAL_NODE, REMOTE_A]);
+    expect(drawer.querySelector('[data-field="placement-override"]')).toBeNull();
+    const failed = fake.ipc.preflightCheck.mock.calls.length;
+
+    // 后端恢复后：切到远端节点（再次渲染）即对同一目标重新核对，不会永久停在待核对
+    fake.ipc.preflightCheck.mockImplementation(async () =>
+      preflightReport('p-1', [policyIssue('PLACEMENT_RULE_DENIED', 'The active policy denies this placement')]),
+    );
+    fireEvent.click(choiceButton('node', REMOTE_A));
+    await waitFor(() => expect(fake.ipc.preflightCheck.mock.calls.length).toBeGreaterThan(failed));
+    expect(fake.ipc.preflightCheck).toHaveBeenLastCalledWith({
+      projectId: 'p-1',
+      targets: [{ driverId: 'claude', modelId: 'opus-cli', deviceId: null }],
+    } satisfies PreflightReq);
+    await waitFor(() => expect(drawer.querySelector('[data-field="placement-override"]')).not.toBeNull());
+    expect(choiceValues('node').map((item) => item.value)).toEqual([REMOTE_A]);
+
+    // 已取得后端结论：之后的渲染不再重复核对
+    await pause();
+    const settled = fake.ipc.preflightCheck.mock.calls.length;
+    view.rerender(<NodeConfigDrawer close={vi.fn()} />);
+    await pause();
+    expect(fake.ipc.preflightCheck).toHaveBeenCalledTimes(settled);
   });
 });
 
@@ -1044,5 +1647,119 @@ describe('M2 画布 · 源码约束', () => {
     expect(reduced).toContain('.edge-path.active-flow');
     expect(reduced).toMatch(/animation:\s*none\s*!important/);
     expect(reduced).toMatch(/transition:\s*none\s*!important/);
+  });
+});
+
+/* ───────────────────────── M1-F05 · 席位定位（内置模板回退到节点配置抽屉） ───────────────────────── */
+
+describe('M1-F05 · 席位定位请求 → 内置模板回退到节点配置抽屉', () => {
+  const originalScroll = Element.prototype.scrollIntoView;
+  let scrolled: Element[] = [];
+  let builtinId = '';
+
+  beforeEach(async () => {
+    scrolled = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this);
+    };
+    builtinId = (await import('../../../ipc/types')).BUILTIN_WORKFLOW_ID;
+    seedSnapshot();
+    seedRun(makeRun());
+  });
+
+  afterEach(() => {
+    Element.prototype.scrollIntoView = originalScroll;
+  });
+
+  function renderCanvas() {
+    return render(
+      <>
+        <TopologyCanvas />
+        <DrawerSlot />
+      </>,
+    );
+  }
+
+  /** 节点配置抽屉按目标角色打开，席位选择组锚点滚动入视 + 获得焦点 + 带高亮标记；请求已被消费；编辑器未挂载。 */
+  async function expectSeatGroupLocated(role: string): Promise<HTMLElement> {
+    const drawer = await screen.findByTestId('node-config-drawer');
+    expect(drawer.getAttribute('data-role')).toBe(role);
+    const anchor = drawer.querySelector<HTMLElement>('[data-section="seat"]');
+    if (!anchor) throw new Error('席位选择组锚点未渲染');
+    await waitFor(() => expect(document.activeElement).toBe(anchor));
+    expect(anchor.getAttribute('data-canvas-locate')).toBe('seat');
+    expect(scrolled).toContain(anchor);
+    expect(useUiStore.getState().seatSectionRequest).toBeNull();
+    expect(screen.queryByRole('region', { name: '编辑流程' })).toBeNull();
+    expect(document.querySelector('.wfe-drawer')).toBeNull();
+    // 席位选择组的三组选项与抽屉既有保存入口保持不变
+    expect(Array.from(anchor.querySelectorAll('[data-choice]')).map((group) => group.getAttribute('data-choice'))).toEqual(['alias', 'effort', 'node']);
+    expect(choiceValues('alias').length).toBeGreaterThan(0);
+    expect(within(drawer).getByRole('button', { name: '保存为手动锁定' })).toBeTruthy();
+    return anchor;
+  }
+
+  it('(c) 内置模板目标：经 NODE_SPECS 映射角色 → 打开节点配置抽屉（不挂载编辑器）→ 定位席位选择组；请求只消费一次、重复渲染不重复跳转', async () => {
+    const view = renderCanvas();
+    expect(NODE_SPECS.gemini.role).toBe('gemini');
+    act(() => useUiStore.getState().openSeatSection({ templateId: builtinId, nodeId: 'gemini' }));
+    expect(useUiStore.getState().view).toBe('canvas');
+    expect(useUiStore.getState().drawer).toBe(NODE_DRAWER_PANEL);
+    const anchor = await expectSeatGroupLocated('gemini');
+    expect(useCanvasStore.getState().selectedRole).toBe('gemini');
+
+    anchor.blur();
+    view.rerender(
+      <>
+        <TopologyCanvas />
+        <DrawerSlot />
+      </>,
+    );
+    expect(document.activeElement).not.toBe(anchor);
+    expect(useUiStore.getState().seatSectionRequest).toBeNull();
+  });
+
+  it('抽屉已对同一角色打开：直接定位到席位选择组', async () => {
+    renderCanvas();
+    fireEvent.click(screen.getByRole('button', { name: '配置 审查 参数' }));
+    const drawer = screen.getByTestId('node-config-drawer');
+    expect(drawer.getAttribute('data-role')).toBe('gemini');
+    expect(document.activeElement).not.toBe(drawer.querySelector('[data-section="seat"]'));
+    act(() => useUiStore.getState().openSeatSection({ templateId: builtinId, nodeId: 'gemini' }));
+    await expectSeatGroupLocated('gemini');
+  });
+
+  it('目标节点映射为 null（无席位节点）：不打开抽屉，请求被消费', async () => {
+    renderCanvas();
+    expect(NODE_SPECS.assign.role).toBeNull();
+    act(() => useUiStore.getState().openSeatSection({ templateId: builtinId, nodeId: 'assign' }));
+    await waitFor(() => expect(useUiStore.getState().seatSectionRequest).toBeNull());
+    expect(useUiStore.getState().drawer).toBeNull();
+    expect(screen.queryByTestId('node-config-drawer')).toBeNull();
+  });
+
+  it('seatRoleOf / targetsEditableTemplate：按任务卡经运行中最近的评审步骤解析节点再映射角色；只有非内置模板才交给编辑器', async () => {
+    const { seatRoleOf, targetsEditableTemplate } = await import('../NodeConfigDrawer');
+    const run = {
+      taskCards: [{ id: 'c1', cardKey: 'TC-01' }],
+      steps: [
+        { taskCardId: 'c1', kind: 'r1_review', workflowNodeId: null, role: 'claude' },
+        { taskCardId: 'c1', kind: 'execute', workflowNodeId: null, role: 'codex' },
+        { taskCardId: 'c1', kind: 'r2_review', workflowNodeId: null, role: 'gemini' },
+      ],
+    } as unknown as Pick<OrchestrationRunView, 'taskCards' | 'steps'>;
+    expect(seatRoleOf({ cardKey: 'TC-01' }, run)).toBe('gemini');
+    expect(seatRoleOf({ nodeId: 'codex' }, null)).toBe('codex');
+    expect(seatRoleOf({ nodeId: 'guard' }, run)).toBeNull();
+    expect(seatRoleOf({ cardKey: 'TC-99' }, run)).toBeNull();
+    expect(seatRoleOf({}, run)).toBeNull();
+    const workflows = [
+      { id: builtinId, builtin: true },
+      { id: 'wf-mine', builtin: false },
+    ];
+    expect(targetsEditableTemplate({ templateId: 'wf-mine' }, workflows)).toBe(true);
+    expect(targetsEditableTemplate({ templateId: builtinId }, workflows)).toBe(false);
+    expect(targetsEditableTemplate({ templateId: 'wf-gone' }, workflows)).toBe(false);
+    expect(targetsEditableTemplate({ nodeId: 'gemini' }, workflows)).toBe(false);
   });
 });

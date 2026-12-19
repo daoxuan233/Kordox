@@ -1,0 +1,15 @@
+{"format":"kordox-rollout/v1","redaction":1,"kordox":"0.2.0-public","template":{"id":"synthetic-graph-v1","sha256":"2f936e34f6bc88dedd185a8a9d0824285acd8fc9c539d0d0b6a224487eaed6a8","builtin":false},"engine":"graph","drivers":[{"id":"fixture-driver","version":"0.1.0"}],"modelAliases":["fixture-model"],"createdAt":1100000,"synthetic":true}
+{"t":"event","seq":1,"kind":"run.started","schemaVersion":1,"payload":{"engine":"graph","host":"unified","state":"running"}}
+{"t":"event","seq":2,"kind":"step.queued","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"pending"}}
+{"t":"event","seq":3,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"running"}}
+{"t":"prompt","sha256":"76d3386a607b560076cfc2c1d390ea0e0701d214316d9bffb0ece443559b0bc2","text":"Summarize the release notes in two lines."}
+{"t":"event","seq":4,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":260,"outputTokens":103,"costMicros":64}}
+{"t":"event","seq":5,"kind":"step.completed","schemaVersion":1,"payload":{"step":"summary","attempt":1,"state":"completed"}}
+{"t":"review","conclusion":"needs_revision"}
+{"t":"event","seq":6,"kind":"step.queued","schemaVersion":1,"payload":{"step":"revise","attempt":1,"state":"pending"}}
+{"t":"event","seq":7,"kind":"step.dispatched","schemaVersion":1,"payload":{"step":"revise","attempt":1,"state":"running"}}
+{"t":"event","seq":8,"kind":"usage.recorded","schemaVersion":1,"payload":{"inputTokens":157,"outputTokens":51,"costMicros":35}}
+{"t":"event","seq":9,"kind":"step.completed","schemaVersion":1,"payload":{"step":"revise","attempt":1,"state":"completed"}}
+{"t":"review","conclusion":"passed"}
+{"t":"output","summary":"Two-line release summary after revision."}
+{"t":"event","seq":10,"kind":"run.finished","schemaVersion":1,"payload":{"state":"completed","elapsedMs":1840}}

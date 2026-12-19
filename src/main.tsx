@@ -4,11 +4,12 @@ import { createRoot } from 'react-dom/client';
 // → 项目侧栏（FE-03：会话树 / 筛选 / CLI 胶囊 / 项目菜单与浮层 / 文件抽屉面板）
 // → 对话工作台（FE-04：会话栏 / 轮次卡 / span 卡 / Markdown / 原始流虚拟列表 / 产物芯片 / 空态）
 // → Composer 输入区（FE-05：上下文芯片 / @文件 弹层 / D-07 目标指示与调试直连选择器 / 停止按钮 / 字节计量）
-// → 右侧产物与文件抽屉（FE-06：调宽分隔条 / 面板切换 / 校验徽章 / 行号文本 / 棋盘格图片衬底 / 文件行 @引用）
-// → NodesModal 算力池与模型映射（FE-07：双页签 / U-01 锁状态条 / 探测工具条与 live 二次确认 / 执行器与节点表 /
-//   mac-bridge 传输行 / 校验问题与 verified 矩阵 / 指令预览）
-// → 工作看板 M1 子集与编排拓扑画布 M2 空态（FE-08：CLI 读数卡 / U-01 锁定卡 / 节点与活跃 span 表格及窄容器堆叠 /
-//   图例 / 时间轴 M2 占位卡 / 蓝图网格画布与就绪通道模块卡）
+// → 右侧产物与文件抽屉（FE-06：调宽分隔条 / 面板切换 / 校验徽章 / 行号文本 / 棋盘格图片衬底 / 文件行 @引用；
+//   同时承载 .workbench 抽屉轨道等壳层布局规则，必须留在入口，关闭态无闪烁）
+// M1-F01（入口 CSS 预算）：以下两张样式表不再由入口静态引入，改随各自的懒加载 chunk 加载：
+//   - nodes.css（FE-07 · NodesModal 算力池与模型映射）→ components/nodes/NodesModal.tsx（另由懒加载的
+//     DeveloperPanel / OnboardingWizard 复用引入）；
+//   - board.css（FE-08 / M2-FE-04 · 工作看板）→ components/board/WorkBoard.tsx（MainStage 首屏后台预取该 chunk）。
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -18,11 +19,10 @@ import './styles/sidebar.css';
 import './styles/chat.css';
 import './styles/composer.css';
 import './styles/drawer.css';
-import './styles/nodes.css';
-import './styles/board.css';
 import App from './App';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { initTheme } from './lib/theme';
+import './modules';
 
 const container = document.getElementById('root');
 if (!container) {

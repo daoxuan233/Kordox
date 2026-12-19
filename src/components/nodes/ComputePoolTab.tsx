@@ -1,50 +1,59 @@
 /**
- * NodesModal ·「算力池」页（FE-07 · CP §8.3 FE-07 · 定稿 §9.1 FE-07）。
+ * NodesModal ·「设备状态」（算力池）页（FE-07 · CP §8.3 FE-07 · 定稿 §9.1 FE-07；V1.2 M0-F04 中立化）。
  *
- *   ┌ U-01 锁状态条：policies.allowLocalAnthropic（只读开关）+「本机 Claude 已禁用」说明
- *   ├ 探测工具条：一键复检（免费 · cli_probe{live:false}，免确认）｜ Live 真实探活：仅本机 / 含远端 mac-bridge
+ *   ┌ 安全策略状态条：当前预设 · 生效的放置规则条数 · 被规则禁止在本机运行的工具（调整入口在「安全策略」页）
+ *   ├ 探测工具条：免费体检（cli_probe{live:false}，免确认）｜ 实测连通：仅本机 / 含远端设备
  *   │   └ LiveProbeConfirm（显式二次确认后才调用 cli_probe{live:true, executables}）
  *   ├ 最近一次探测：每条 CliProbeResult 的成功 / 失败、errorCode、detail、durationMs
  *   ├ 本机 CLI 执行器表（cli_status × executables）：路径 / 形态 / 版本 / 代理环境 / 已屏蔽 Key 变量名 / 运行中 / 最近探活
- *   │   本机 claude 行：锁标 +「已禁用 · U-01」，不提供任何启用或本机 live 探针入口
- *   └ mac-bridge 传输行 + 算力节点表（node_status：enabled / online（null →「未记录」）/ agents / providers / 运行中 / 明细）
+ *   │   被放置规则禁止或后端禁用的工具：锁标 +「已禁用」，不提供本机启用或 live 探针入口
+ *   ├ 远端通道表（describeRemoteTransports）：只呈现中立的传输方式（SSH / 局域网 / 扩展通道）与节点在线数；
+ *   │   没有任何远端通道时显示与节点列表一致的空态（F02 R2 N2）
+ *   ├ 算力节点表（node_status：enabled / online（null →「未记录」）/ agents / providers / 运行中 / 明细）
+ *   └ 远端路由预览（RemoteRoutePanel，只读）
  *
- * 数据只来自 state（cliStatus / aliases / nodes store），组件不直接访问后端以外的任何来源（G0）。
+ * 数据只来自 state（cliStatus / aliases / policy / nodes store），组件不直接访问后端以外的任何来源（G0）。
  * 已屏蔽的 Key 变量只显示变量名，绝不显示值（后端也不会下发值）。
  *
- * M2-FE-06 · IMG-01：mac-bridge 不可用（runner 未启用 / cli_status 未报告 / state = missing · error · unknown /
- * 远端节点 0 在线）时，在传输行上方显示 `bridge-offline` 插画（宽 ≤ 240px）与文字说明；数据读取中不显示。
+ * IMG-01：已配置的远端通道全部不可用（未启用 / 未报告 / state = missing · error · unknown / 远端节点 0 在线）时，
+ * 在通道表上方显示离线插画（宽 ≤ 240px）与文字说明；数据读取中不显示。
  */
 
 import { Suspense, lazy, useId, useMemo, useRef, useState } from 'react';
 import { Lock, RefreshCw, Server, ShieldCheck, Sparkles, Terminal, Zap } from 'lucide-react';
 import { Icon } from '../Icon';
-import { BRIDGE_AUTH_RECOVERY, type AppError } from '../../ipc/errors';
+import { REMOTE_AUTH_RECOVERY, type AppError } from '../../ipc/errors';
 import type { CliStatus, NodeStatus, PolicyPresetId } from '../../ipc/types';
 import { useAliasesStore } from '../../state/aliases';
 import { useCliStatusStore } from '../../state/cliStatus';
 import { useOnboardingStore } from '../../state/onboarding';
-import { effectiveAllowLocalAnthropic, isPolicyLockReason, usePolicyStore } from '../../state/policy';
+import { enabledMigratedRules, isPolicyLockReason, useLocalPlacementResolver, usePolicyStore } from '../../state/policy';
 import { useUiStore } from '../../state/ui';
 import {
+  buildLocalExecutorRows,
+  describeRemoteTransports,
+  transportKindLabel,
+  type ExecutorRow,
+  type ExecutorTone,
+  type RemoteTransportRow,
+} from '../../state/nodes';
+import {
   PROBE_MODE_LABEL,
-  buildExecutorRows,
-  describeBridge,
   liveProbeTargets,
   lockedExecutables,
   useProbeStore,
-  type BridgeTransport,
-  type ExecutorRow,
-  type ExecutorTone,
   type LiveProbeScope,
+  type ProbeMode,
   type ProbeRun,
-} from '../../state/nodes';
+} from '../../state/probe';
+import { isPlacementOpen } from '../../state/preflight';
 import { readSearchParam } from '../../state/url';
 import { ErrorCard } from '../common/ErrorCard';
+import { PlacementConfirmPanel } from '../composer/placementConfirmLazy';
 import { Illustration } from '../common/Illustration';
-import { BridgeRoutePanel } from './BridgeRoutePanel';
 import { LiveProbeConfirm } from './LiveProbeConfirm';
-import { DevSub, NameChips, Unrecorded, formatClock, formatDurationMs, formatProbeTime } from './format';
+import { RemoteRoutePanel } from './RemoteRoutePanel';
+import { DevSub, NameChips, Unrecorded, formatClock, formatDurationMs, formatProbeTime, useDeveloperMode } from './format';
 
 /** 截图 / 走查用：`?nodesConfirm=local|remote` 打开模态时直接展开对应的二次确认面板（不会发起任何探测）。 */
 export const NODES_CONFIRM_PARAM = 'nodesConfirm';
@@ -52,7 +61,7 @@ export const NODES_CONFIRM_PARAM = 'nodesConfirm';
 export function parseConfirmParam(raw: string | null | undefined): LiveProbeScope | null {
   const value = raw?.trim().toLowerCase();
   if (value === 'local') return 'local';
-  if (value === 'remote' || value === 'mac-bridge') return 'remote';
+  if (value === 'remote') return 'remote';
   return null;
 }
 
@@ -65,7 +74,7 @@ const BADGE_CLASS: Readonly<Record<ExecutorTone, string>> = {
   lock: 'sig',
 };
 
-/* ───────────────────────── 安全策略状态条（V1.1：替代 V1.0 的只读锁定条） ───────────────────────── */
+/* ───────────────────────── 安全策略状态条 ───────────────────────── */
 
 const PRESET_SHORT: Readonly<Record<PolicyPresetId, string>> = {
   standard: '标准模式',
@@ -74,63 +83,57 @@ const PRESET_SHORT: Readonly<Record<PolicyPresetId, string>> = {
 };
 
 /**
- * 本机 Claude 是否可用由安全策略决定：策略未就绪或不允许时显示禁用态与说明；允许时显示已开放。
- * 开关只展示当前状态，调整入口在「安全策略」页（onOpenPolicy）。
+ * 当前安全策略的摘要（只读）：预设、生效的放置规则条数、被规则禁止在本机运行的工具。
+ * 调整入口在「安全策略」页（onOpenPolicy）。
  */
-function PolicyStrip({ onOpenPolicy }: { onOpenPolicy?: () => void }) {
-  const snapshot = useAliasesStore((state) => state.snapshot);
-  const aliasesStatus = useAliasesStore((state) => state.status);
+function PolicyStrip({ rows, onOpenPolicy }: { rows: readonly ExecutorRow[]; onOpenPolicy?: () => void }) {
   const profile = usePolicyStore((state) => state.profile);
   const policyStatus = usePolicyStore((state) => state.status);
+  const snapshot = useAliasesStore((state) => state.snapshot);
   const titleId = useId();
-  const allow = effectiveAllowLocalAnthropic(profile, snapshot);
-  const failed = aliasesStatus === 'error' && policyStatus === 'error';
-  const valueText = allow === null ? (failed ? '未读取' : '读取中…') : String(allow);
+  const rules = profile?.rules.placementRules ?? snapshot?.policies.placementRules ?? null;
+  const active = rules?.filter((rule) => rule.enabled) ?? [];
+  const migrated = rules ? enabledMigratedRules(rules).length : 0;
+  const denied = rows.filter((row) => row.enabled && row.policyLocked).map((row) => row.id);
+  const open = rules !== null && denied.length === 0;
   const preset = profile ? PRESET_SHORT[profile.id] : null;
 
   return (
     <section
-      className={`np-lock${allow === true ? ' is-open' : ''}`}
+      className={`np-lock np-policy-strip${open ? ' is-open' : ''}`}
       aria-labelledby={titleId}
-      data-allow-local-anthropic={allow === null ? 'unknown' : String(allow)}
       data-policy-preset={profile?.id ?? 'unknown'}
+      data-policy-rules={rules === null ? 'unknown' : String(active.length)}
+      data-local-denied={denied.length > 0 ? denied.join(' ') : undefined}
     >
       <span className="np-lock-ico" aria-hidden="true">
-        <Icon icon={allow === true ? ShieldCheck : Lock} size="sm" />
+        <Icon icon={open ? ShieldCheck : Lock} size="sm" />
       </span>
       <div className="np-lock-body">
         <div className="np-lock-row">
-          <strong id={titleId}>本机 Claude：{allow === null ? valueText : allow ? '允许' : '已禁用'}</strong>
-          <span className={`pill-badge ${allow === true ? 'ok' : 'sig'}`}>
-            {allow === true ? `已开放 · ${preset ?? '安全策略'}` : preset ? `策略锁定 · ${preset}` : '策略锁定'}
+          <strong id={titleId}>安全策略：{preset ?? (policyStatus === 'error' ? '未读取' : '读取中…')}</strong>
+          <span className={`pill-badge ${rules === null ? '' : active.length === 0 ? 'ok' : denied.length > 0 ? 'sig' : 'run'}`.trim()}>
+            {rules === null ? '规则未就绪' : active.length === 0 ? '全部开放' : `${active.length} 条放置规则生效`}
           </span>
+          {migrated > 0 && <span className="pill-badge warn np-policy-migrated">含 {migrated} 条迁移规则</span>}
         </div>
         <p className="np-lock-text">
-          {allow === true
-            ? '当前安全策略允许本机已登录的 Claude Code 参与体检、实测连通、调试直连与编排。'
-            : '当前策略已禁用本机 Claude（不探测、不调用）；Claude 只经远端 Mac 节点运行。'}
+          {rules === null
+            ? '安全策略尚未就绪：本机工具暂以后端报告的状态为准。'
+            : denied.length > 0
+              ? `放置规则禁止在本机运行：${denied.join('、')}（不探测、不调用）。其余工具按规则顺序判定。`
+              : active.length === 0
+                ? '当前没有放置规则：已配置的工具都可以在本机与远端设备上运行。'
+                : '当前放置规则没有禁止任何本机工具；规则按顺序匹配，第一条命中的规则生效。'}
         </p>
-        {allow === null && <p className="np-lock-note">安全策略尚未就绪：暂按禁止本机 Claude 处理。</p>}
       </div>
-      <div className="np-lock-side">
-        <label className="np-switch-wrap">
-          <input
-            type="checkbox"
-            role="switch"
-            className="np-switch"
-            checked={allow === true}
-            readOnly
-            disabled
-            aria-label={allow === true ? '本机运行 Claude 开关（在安全策略页调整）' : '本机运行 Claude 开关（策略只读锁定）'}
-          />
-          <span aria-hidden="true">{allow === null ? '—' : allow ? '开' : '关'}</span>
-        </label>
-        {onOpenPolicy && (
+      {onOpenPolicy && (
+        <div className="np-lock-side">
           <button type="button" className="btn-subtle btn-sm" onClick={onOpenPolicy}>
-            {allow === true ? '查看安全策略' : '调整安全策略'}
+            {active.length === 0 ? '添加放置规则' : '调整放置规则'}
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -247,6 +250,15 @@ interface ProbeSectionProps {
   excluded: string[];
 }
 
+/** 放置确认挂起时探测按钮的说明（M02：重新探测不得覆盖待确认的挑战）。 */
+export const PROBE_PLACEMENT_LOCK = '请先在确认区中确认或放弃';
+
+/** 放置确认面板中的操作对象：探测范围 + 工具名（只列工具 ID，不含路径、参数或任何凭据）。 */
+export function probePlacementTarget(mode: ProbeMode, executables: readonly string[]): string {
+  const where = mode === 'live-remote' ? '本机与远端设备' : '本机';
+  return executables.length > 0 ? `${where} · ${executables.join('、')}` : `${where}工具`;
+}
+
 function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionProps) {
   const running = useProbeStore((state) => state.running);
   const last = useProbeStore((state) => state.last);
@@ -254,11 +266,16 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
   const errorMode = useProbeStore((state) => state.errorMode);
   const probePassive = useProbeStore((state) => state.probePassive);
   const probeLive = useProbeStore((state) => state.probeLive);
+  // M02：放置规则要求确认（挑战 / 已失效 / 携票在途）期间探测按钮一律占用，确认、放弃或作用域切换失效后自然解除
+  const placement = useProbeStore((state) => state.placement);
+  const placementOpen = isPlacementOpen(placement);
+  const lockTitle = placementOpen ? PROBE_PLACEMENT_LOCK : undefined;
   const [confirm, setConfirm] = useState<LiveProbeScope | null>(() =>
     parseConfirmParam(readSearchParam(NODES_CONFIRM_PARAM)),
   );
   const triggers = useRef<Record<LiveProbeScope, HTMLButtonElement | null>>({ local: null, remote: null });
-  const busy = running !== null;
+  const busy = running !== null || placementOpen;
+  const remoteOnly = remoteTargets.filter((id) => !localTargets.includes(id));
 
   const runPassive = (): void => {
     if (busy) return;
@@ -277,7 +294,7 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
     if (scope) triggers.current[scope]?.focus();
   };
 
-  /** 唯一的 live 调用入口：只在用户点击确认面板的「确认 Live 探活」后执行。 */
+  /** 唯一的 live 调用入口：只在用户点击确认面板的「确认实测连通」后执行。 */
   const confirmLive = (): void => {
     if (confirm === null || busy) return;
     const scope = confirm;
@@ -289,10 +306,14 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
 
   const statusText =
     running !== null
-    ? `正在执行${PROBE_MODE_LABEL[running]}…`
-    : last
-      ? summarizeRun(last)
-      : '本次还没有体检：建议先用「免费体检」确认本机工具与远端 Mac 的连接状态。';
+      ? `正在执行${PROBE_MODE_LABEL[running]}…`
+      : placementOpen
+        ? placement?.busy
+          ? '已确认，正在按发起时的请求继续…'
+          : '需要你确认后才能继续：请在下方确认区中确认或放弃。'
+        : last
+          ? summarizeRun(last)
+          : '本次还没有体检：建议先用「免费体检」确认本机工具与远端设备的连接状态。';
 
   return (
     <>
@@ -303,6 +324,8 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
             className="btn-subtle btn-sm"
             onClick={runPassive}
             aria-disabled={busy || undefined}
+            disabled={placementOpen}
+            title={lockTitle}
           >
             <Icon icon={RefreshCw} size="xs" />
             免费体检
@@ -323,7 +346,8 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
             aria-haspopup="dialog"
             aria-expanded={confirm === 'local'}
             aria-disabled={busy || undefined}
-            disabled={localTargets.length === 0}
+            disabled={localTargets.length === 0 || placementOpen}
+            title={lockTitle}
             onClick={() => openConfirm('local')}
           >
             仅本机（{localTargets.length > 0 ? localTargets.join(' / ') : '无可用 CLI'}）
@@ -337,10 +361,11 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
             aria-haspopup="dialog"
             aria-expanded={confirm === 'remote'}
             aria-disabled={busy || undefined}
-            disabled={!remoteTargets.includes('mac-bridge')}
+            disabled={remoteOnly.length === 0 || placementOpen}
+            title={lockTitle}
             onClick={() => openConfirm('remote')}
           >
-            含远端 Mac（消耗 Mac 额度）
+            含远端设备（消耗远端额度）
           </button>
         </div>
       </div>
@@ -354,6 +379,18 @@ function ProbeSection({ localTargets, remoteTargets, excluded }: ProbeSectionPro
           onConfirm={confirmLive}
           onCancel={cancelConfirm}
         />
+      )}
+
+      {/* 放置规则确认（统一 ConfirmGate，懒加载）：确认后只用冻结的探测请求附服务端 confirm 重发 */}
+      {placement && (
+        <Suspense fallback={null}>
+          <PlacementConfirmPanel
+            state={placement}
+            action={PROBE_MODE_LABEL[placement.mode]}
+            target={probePlacementTarget(placement.mode, placement.executables)}
+            liveBatch={placement.mode !== 'passive'}
+          />
+        </Suspense>
       )}
 
       <p className="np-status" role="status" aria-live="polite">
@@ -388,14 +425,18 @@ function ProxyCell({ status, locked }: { status: CliStatus | null; locked: boole
 
 function ExecutorRowView({ row }: { row: ExecutorRow }) {
   const status = row.status;
-  const developerMode = useUiStore((state) => state.developerMode);
+  const developerMode = useDeveloperMode();
   const className = row.locked ? 'np-row-locked' : row.enabled ? undefined : 'np-row-muted';
-  // 非开发者模式：策略锁定原因显示为「安全策略」（内部代号只在开发者模式中显示原文）
+  // 非开发者模式：策略锁定原因显示为「安全策略」（后端原文只在开发者模式中显示）
   const lockReason = !developerMode && isPolicyLockReason(row.lockReason) ? '安全策略' : row.lockReason;
-  const stateLabel =
-    row.locked && lockReason !== row.lockReason ? `已禁用${lockReason ? ` · ${lockReason}` : ''}` : row.stateLabel;
+  const stateLabel = row.locked && developerMode && row.lockReason ? `已禁用 · ${row.lockReason}` : row.stateLabel;
   return (
-    <tr data-executable={row.id} data-locked={row.locked ? 'true' : undefined} className={className}>
+    <tr
+      data-executable={row.id}
+      data-locked={row.locked ? 'true' : undefined}
+      data-policy-locked={row.policyLocked ? 'true' : undefined}
+      className={className}
+    >
       <th scope="row">
         <span className="np-exe">
           {row.locked ? (
@@ -419,9 +460,11 @@ function ExecutorRowView({ row }: { row: ExecutorRow }) {
         ) : (
           <span className={`pill-badge ${BADGE_CLASS[row.tone]}`}>{row.stateLabel}</span>
         )}
-        {row.locked && row.bridgeAgent && (
+        {row.locked && (
           <span className="np-detail">
-            本机不提供启用入口，可在「安全策略」中调整；可经远端桥接在远端设备上以 {row.bridgeAgent} 运行
+            {row.policyLocked
+              ? '放置规则禁止在本机运行：可在「安全策略」中调整，或在规则允许的远端设备上运行。'
+              : '本机已禁用：不探测、不调用，也不提供本机启用入口。'}
           </span>
         )}
         {!row.locked && status?.detail && <span className="np-detail">{status.detail}</span>}
@@ -505,7 +548,85 @@ function ExecutorSection({ rows, loaded, error, onRetry }: ExecutorSectionProps)
   );
 }
 
-/* ───────────────────────── mac-bridge 传输行 + 节点表 ───────────────────────── */
+/* ───────────────────────── 远端通道可用性（IMG-01） ───────────────────────── */
+
+export type TransportAvailabilityKind =
+  | 'loading'
+  | 'available'
+  | 'disabled'
+  | 'unreported'
+  | 'missing'
+  | 'error'
+  | 'unknown'
+  | 'remote-offline';
+
+export interface TransportAvailability {
+  kind: TransportAvailabilityKind;
+  /** 不可用时为 true。 */
+  offline: boolean;
+  /** 不可用原因（HTML 文案；插画本身不含文字）。 */
+  reason: string | null;
+}
+
+/**
+ * 单个远端通道是否可用（纯函数）。cli_status 与 node_status 都未读取时为 loading（不把「读取中」误报为离线）；
+ * 未启用 / 通道状态 ∈ {missing, error, unknown} / 已启用的远端节点 0 在线 / 既无通道状态也无节点 均视为不可用。
+ */
+export function transportAvailability(
+  row: RemoteTransportRow,
+  cliLoaded: boolean,
+  nodesLoaded: boolean,
+): TransportAvailability {
+  if (row.enabled === false) return { kind: 'disabled', offline: true, reason: '该远端通道未启用' };
+  if (!cliLoaded && !nodesLoaded) return { kind: 'loading', offline: false, reason: null };
+  const status = row.status;
+  if (status !== null) {
+    if (status.state === 'missing') {
+      return { kind: 'missing', offline: true, reason: '未找到该通道的运行程序（state = missing）' };
+    }
+    if (status.state === 'error') return { kind: 'error', offline: true, reason: '通道自检未通过（state = error）' };
+    if (status.state !== 'ready') {
+      return { kind: 'unknown', offline: true, reason: '尚未检测（state = unknown）：可先点击「免费体检」' };
+    }
+  }
+  if (nodesLoaded && row.nodesEnabled > 0 && row.nodesOnline === 0) {
+    return { kind: 'remote-offline', offline: true, reason: `远端节点 0/${row.nodesEnabled} 在线` };
+  }
+  if (status === null && row.nodesEnabled === 0) {
+    if (!cliLoaded || !nodesLoaded) return { kind: 'loading', offline: false, reason: null };
+    return { kind: 'unreported', offline: true, reason: '尚未报告该通道的状态，也没有已启用的远端节点' };
+  }
+  return { kind: 'available', offline: false, reason: null };
+}
+
+function TransportsOffline({ reasons }: { reasons: readonly string[] }) {
+  return (
+    <div className="np-remote-offline np-transport-offline" data-transport-offline="true">
+      <span className="np-remote-illus" data-illustration="remote-offline">
+        <Illustration scene="remote-offline" />
+      </span>
+      <div className="np-remote-offline-text">
+        <strong>远端通道暂不可用</strong>
+        {reasons.map((reason) => (
+          <p key={reason}>{reason}</p>
+        ))}
+        <p className="np-note">
+          需要远端设备的步骤暂时无法派发；已登记的隔离引用会保留、不会被误删，可在开发者模式的「隔离引用」中盘点。
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ───────────────────────── 远端通道 + 节点表 ───────────────────────── */
+
+const TRANSPORT_BADGE: Readonly<Record<RemoteTransportRow['tone'], string>> = {
+  ok: 'ok',
+  run: 'run',
+  warn: 'warn',
+  err: 'err',
+  idle: '',
+};
 
 function onlineState(node: NodeStatus): { tone: string; label: string } {
   if (node.online === true) return { tone: 'ok', label: '在线' };
@@ -513,14 +634,83 @@ function onlineState(node: NodeStatus): { tone: string; label: string } {
   return { tone: 'idle', label: '未记录' };
 }
 
+function TransportTable({ rows, cliLoaded, nodesLoaded }: { rows: RemoteTransportRow[]; cliLoaded: boolean; nodesLoaded: boolean }) {
+  const developerMode = useDeveloperMode();
+  return (
+    <div className="table-wrap">
+      <table className="clean-table np-table np-transports" aria-label="远端通道">
+        <thead>
+          <tr>
+            <th scope="col">传输方式</th>
+            <th scope="col">状态</th>
+            <th scope="col">远端节点</th>
+            <th scope="col">运行中</th>
+            <th scope="col">版本</th>
+            <th scope="col">最近探活</th>
+            <th scope="col">明细</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const availability = transportAvailability(row, cliLoaded, nodesLoaded);
+            return (
+              <tr
+                key={row.id}
+                data-transport={row.id}
+                data-transport-kind={row.kind}
+                data-availability={availability.kind}
+                className={row.enabled === false ? 'np-row-muted' : undefined}
+              >
+                <th scope="row">
+                  <span className="np-exe">
+                    <Icon icon={Server} size="xs" />
+                    <span>
+                      <span className="node-name">{row.kind}</span>
+                      {row.display !== row.id && <span className="node-id">{row.display}</span>}
+                      {developerMode && <span className="node-id mono">{row.id}</span>}
+                    </span>
+                  </span>
+                </th>
+                <td className="np-state-cell">
+                  <span className={`pill-badge ${TRANSPORT_BADGE[row.tone]}`.trim()}>{row.stateLabel}</span>
+                  {availability.offline && availability.reason && <span className="np-detail">{availability.reason}</span>}
+                </td>
+                <td>
+                  {row.nodesEnabled === 0 && row.nodes.length === 0
+                    ? <span className="np-muted">无</span>
+                    : `${row.nodesOnline}/${row.nodesEnabled} 在线`}
+                </td>
+                <td className="mono">{row.runningSpans}</td>
+                <td className="mono">
+                  <Unrecorded value={row.version} />
+                </td>
+                <td className="mono">{formatProbeTime(row.lastProbeAt)}</td>
+                <td className="np-detail-cell">
+                  {row.detail ?? '—'}
+                  {developerMode && row.resolvedPath && (
+                    <span className="np-path np-sub" title={row.resolvedPath}>
+                      {row.resolvedPath}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function NodeTable({ nodes }: { nodes: NodeStatus[] }) {
+  const developerMode = useDeveloperMode();
   return (
     <div className="table-wrap">
       <table className="clean-table np-table" aria-label="算力节点列表">
         <thead>
           <tr>
             <th scope="col">节点</th>
-            <th scope="col">Runner</th>
+            <th scope="col">传输方式</th>
             <th scope="col">启用</th>
             <th scope="col">在线</th>
             <th scope="col">Agents</th>
@@ -535,12 +725,15 @@ function NodeTable({ nodes }: { nodes: NodeStatus[] }) {
           {nodes.map((node) => {
             const online = onlineState(node);
             return (
-              <tr key={node.id} data-node={node.id}>
+              <tr key={node.id} data-node={node.id} data-runner={node.runner}>
                 <th scope="row">
                   <span className="node-name">{node.display}</span>
                   <span className="node-id">{node.id}</span>
                 </th>
-                <td className="mono">{node.runner}</td>
+                <td>
+                  {transportKindLabel(node.runner)}
+                  {developerMode && node.runner !== 'local' && <span className="node-id mono">{node.runner}</span>}
+                </td>
                 <td>
                   <span className={`pill-badge ${node.enabled ? 'ok' : ''}`}>{node.enabled ? '已启用' : '未启用'}</span>
                 </td>
@@ -557,7 +750,9 @@ function NodeTable({ nodes }: { nodes: NodeStatus[] }) {
                   <NameChips names={node.providers} tone="plain" label={`${node.id} providers`} />
                 </td>
                 <td className="mono">{Math.max(0, node.runningSpans)}</td>
-                <td className="mono"><Unrecorded value={node.maxConcurrent} /></td>
+                <td className="mono">
+                  <Unrecorded value={node.maxConcurrent} />
+                </td>
                 <td className="mono">{formatProbeTime(node.lastProbeAt)}</td>
                 <td className="np-detail-cell">{node.detail ?? '—'}</td>
               </tr>
@@ -569,136 +764,44 @@ function NodeTable({ nodes }: { nodes: NodeStatus[] }) {
   );
 }
 
-/* ───────────────────────── mac-bridge 可用性（IMG-01 bridge-offline） ───────────────────────── */
-
-export type BridgeAvailabilityKind = 'loading' | 'available' | 'disabled' | 'unreported' | 'missing' | 'error' | 'unknown' | 'remote-offline';
-
-export interface BridgeAvailability {
-  kind: BridgeAvailabilityKind;
-  /** 不可用时为 true（显示 bridge-offline 插画）。 */
-  offline: boolean;
-  /** 不可用原因（HTML 文案；插画本身不含文字）。 */
-  reason: string | null;
-}
-
-/**
- * mac-bridge 是否可用（纯函数）。cli_status 尚未读取时为 loading（不显示插画，避免把「读取中」误报为离线）；
- * runner 未启用 / cli_status 未报告 mac-bridge / state ∈ {missing, error, unknown} / 已启用的远端节点 0 在线
- * 均视为不可用。
- */
-export function bridgeAvailability(bridge: BridgeTransport, cliLoaded: boolean, nodesLoaded: boolean): BridgeAvailability {
-  if (bridge.runnerEnabled === false) {
-    return { kind: 'disabled', offline: true, reason: '远端桥接通道未启用' };
-  }
-  if (!cliLoaded) return { kind: 'loading', offline: false, reason: null };
-  const status = bridge.status;
-  if (status === null) {
-    return { kind: 'unreported', offline: true, reason: '未检测到远端桥接程序（node / bridge.mjs 未登记）' };
-  }
-  if (status.state === 'missing') {
-    return { kind: 'missing', offline: true, reason: '未找到 node 或 bridge.mjs（state = missing）' };
-  }
-  if (status.state === 'error') {
-    return { kind: 'error', offline: true, reason: 'doctor 未通过（state = error）' };
-  }
-  if (status.state !== 'ready') {
-    return { kind: 'unknown', offline: true, reason: '尚未检测（state = unknown）：可先点击「免费体检」' };
-  }
-  if (nodesLoaded && bridge.remoteEnabled > 0 && bridge.remoteOnline === 0) {
-    return {
-      kind: 'remote-offline',
-      offline: true,
-      reason: `远端节点 0/${bridge.remoteEnabled} 在线`,
-    };
-  }
-  return { kind: 'available', offline: false, reason: null };
-}
-
-function BridgeOffline({ availability }: { availability: BridgeAvailability }) {
-  return (
-    <div className="np-bridge-offline" data-bridge-offline={availability.kind}>
-      <span className="np-bridge-illus" data-illustration="bridge-offline">
-        <Illustration scene="bridge-offline" />
-      </span>
-      <div className="np-bridge-offline-text">
-        <strong>远端桥接暂不可用</strong>
-        <p>{availability.reason}</p>
-        <p className="np-note">
-          Claude 角色的远端步骤暂时无法派发；已登记的隔离引用会保留、不会被误删，可在开发者模式的「隔离引用」中盘点。
-        </p>
-      </div>
-    </div>
-  );
-}
-
-interface BridgeSectionProps {
-  bridge: BridgeTransport;
-  availability: BridgeAvailability;
+interface TransportSectionProps {
+  transports: RemoteTransportRow[];
+  /** 配置（别名快照）与节点状态是否都还没读到：显示读取中而不是空态。 */
+  pending: boolean;
+  cliLoaded: boolean;
   nodes: NodeStatus[] | null;
   nodesError: AppError | null;
   onRetry: () => void;
 }
 
-function BridgeSection({ bridge, availability, nodes, nodesError, onRetry }: BridgeSectionProps) {
+function TransportSection({ transports, pending, cliLoaded, nodes, nodesError, onRetry }: TransportSectionProps) {
   const titleId = useId();
   const nodesTitleId = useId();
-  const runnerText =
-    bridge.runnerEnabled === null ? '未读取' : bridge.runnerEnabled ? '已启用' : '未启用';
+  const nodesLoaded = nodes !== null;
+  const states = transports.map((row) => transportAvailability(row, cliLoaded, nodesLoaded));
+  const allOffline = states.length > 0 && states.every((state) => state.offline);
+  const reasons = [...new Set(states.flatMap((state) => (state.reason ? [state.reason] : [])))];
+
   return (
     <>
-      <section className="np-section" aria-labelledby={titleId}>
+      <section className="np-section" aria-labelledby={titleId} data-transports={transports.length}>
         <div className="np-section-head">
           <h3 id={titleId}>
             <Icon icon={Server} size="xs" />
-            远端桥接传输
-            <DevSub>可选扩展插件 · 远端执行通道</DevSub>
+            远端通道
+            <DevSub>本机 / SSH / 局域网 / 扩展通道 · 传输状态</DevSub>
           </h3>
-          <span className={`pill-badge ${BADGE_CLASS[bridge.tone]}`}>{bridge.stateLabel}</span>
         </div>
-        {availability.offline && <BridgeOffline availability={availability} />}
-        <dl className="np-kv-grid" aria-label="远端桥接传输行" data-bridge-state={bridge.status?.state ?? 'none'}>
-          <div className="np-kv">
-            <dt>远端通道配置</dt>
-            <dd>
-              {runnerText}
-              {bridge.runner && <span className="np-sub-inline"> · {bridge.runner.display}</span>}
-            </dd>
-          </div>
-          <div className="np-kv">
-            <dt>node 版本</dt>
-            <dd className="mono">
-              <Unrecorded value={bridge.nodeVersion} />
-            </dd>
-          </div>
-          <div className="np-kv">
-            <dt>最近探活</dt>
-            <dd className="mono">{formatProbeTime(bridge.lastProbeAt)}</dd>
-          </div>
-          <div className="np-kv">
-            <dt>远端节点 · 运行中</dt>
-            <dd>
-              {bridge.remoteOnline}/{bridge.remoteEnabled} 在线 · 运行 {bridge.runningSpans}
-            </dd>
-          </div>
-          <div className="np-kv wide">
-            <dt>node 解析路径</dt>
-            <dd className="mono">
-              <Unrecorded value={bridge.nodePath} />
-            </dd>
-          </div>
-          <div className="np-kv wide">
-            <dt>scriptPath</dt>
-            <dd className="mono">
-              <Unrecorded value={bridge.scriptPath} />
-            </dd>
-          </div>
-          <div className="np-kv wide">
-            <dt>doctor</dt>
-            <dd>
-              <Unrecorded value={bridge.doctor} />
-            </dd>
-          </div>
-        </dl>
+        {transports.length === 0 ? (
+          <p className="np-empty" data-empty="transports">
+            {pending ? '正在读取远端通道…' : '未配置任何远端通道'}
+          </p>
+        ) : (
+          <>
+            {allOffline && <TransportsOffline reasons={reasons} />}
+            <TransportTable rows={transports} cliLoaded={cliLoaded} nodesLoaded={nodesLoaded} />
+          </>
+        )}
       </section>
 
       <section className="np-section" aria-labelledby={nodesTitleId}>
@@ -714,7 +817,7 @@ function BridgeSection({ bridge, availability, nodes, nodesError, onRetry }: Bri
         {nodes === null ? (
           !nodesError && <p className="np-empty">正在读取设备状态…</p>
         ) : nodes.length === 0 ? (
-          <p className="np-empty">未配置任何算力节点</p>
+          <p className="np-empty" data-empty="nodes">未配置任何算力节点</p>
         ) : (
           <NodeTable nodes={nodes} />
         )}
@@ -739,42 +842,48 @@ export function ComputePoolTab({ onOpenPolicy }: ComputePoolTabProps = {}) {
   const snapshot = useAliasesStore((state) => state.snapshot);
   const lastProbe = useProbeStore((state) => state.last);
   const probeError = useProbeStore((state) => state.error);
-  const authFailed = probeError?.is('BRIDGE_AUTH_FAILED') || nodesError?.is('BRIDGE_AUTH_FAILED')
-    || nodes?.some((node) => node.detail === 'BRIDGE_AUTH_FAILED')
-    || lastProbe?.results.some((result) => result.errorCode === 'BRIDGE_AUTH_FAILED');
+  const authFailed = probeError?.is('REMOTE_AUTH_FAILED') || nodesError?.is('REMOTE_AUTH_FAILED')
+    || nodes?.some((node) => node.detail === 'REMOTE_AUTH_FAILED')
+    || lastProbe?.results.some((result) => result.errorCode === 'REMOTE_AUTH_FAILED');
   const executables = snapshot?.executables ?? null;
   const runners = snapshot?.runners ?? null;
-  // V1.1：本机仅支持 Anthropic 的工具是否锁定由安全策略决定（策略未就绪时回落到别名快照，仍不可用则按禁止处理）
-  const profile = usePolicyStore((state) => state.profile);
-  const allow = effectiveAllowLocalAnthropic(profile, snapshot);
+  // 本机工具是否可用由安全策略的放置规则逐个判定（策略未就绪时只看后端报告的状态）
+  const access = useLocalPlacementResolver();
 
-  const rows = useMemo(() => buildExecutorRows(cli, executables, allow), [cli, executables, allow]);
-  const bridge = useMemo(() => describeBridge(cli, runners, nodes), [cli, runners, nodes]);
-  const availability = useMemo(() => bridgeAvailability(bridge, cli !== null, nodes !== null), [bridge, cli, nodes]);
+  // M1-F01 R1 m3：节点上报的 runner 同样视为远端通道（与设备列表 / 远端通道行同一口径），不进入本机执行器与本机实测
+  const rows = useMemo(
+    () => buildLocalExecutorRows(cli, executables, access, runners, nodes),
+    [cli, executables, access, runners, nodes],
+  );
+  const transports = useMemo(() => describeRemoteTransports(cli, runners, nodes), [cli, runners, nodes]);
+  const remoteNodes = useMemo(() => (nodes ?? []).filter((node) => node.runner !== 'local'), [nodes]);
   const localTargets = useMemo(
-    () => liveProbeTargets('local', cli, executables, runners, allow),
-    [cli, executables, runners, allow],
+    () => liveProbeTargets('local', cli, executables, runners, access, nodes),
+    [cli, executables, runners, access, nodes],
   );
   const remoteTargets = useMemo(
-    () => liveProbeTargets('remote', cli, executables, runners, allow),
-    [cli, executables, runners, allow],
+    () => liveProbeTargets('remote', cli, executables, runners, access, nodes),
+    [cli, executables, runners, access, nodes],
   );
-  const excluded = useMemo(() => lockedExecutables(cli, executables, allow), [cli, executables, allow]);
+  const excluded = useMemo(
+    () => lockedExecutables(cli, executables, access, runners, nodes),
+    [cli, executables, access, runners, nodes],
+  );
   const retry = (): void => {
     void loadCli({ force: true });
   };
 
   return (
     <div className="np-pool">
-      <PolicyStrip onOpenPolicy={onOpenPolicy} />
+      <PolicyStrip rows={rows} onOpenPolicy={onOpenPolicy} />
       <SetupRow />
       <p className="np-note">
-        同厂商自动回落（routing.fallback.auto）：<Unrecorded value={snapshot?.bridgeFallbackAuto} />。
-        {allow === true ? 'Claude 不跨厂商回落；本机 Claude 需在调试直连中显式选择。' : 'Claude 不跨厂商或改走本机。'}
+        同厂商自动回落（routing.fallback.auto）：<Unrecorded value={snapshot?.remoteFallbackAuto} />。
+        自动回落只在同厂商的模型之间进行，不会跨厂商，也不会改走被放置规则禁止的设备。
       </p>
       {authFailed && (
         <p className="remedy-note is-boxed" role="alert">
-          <strong>BRIDGE_AUTH_FAILED · 远端桥接鉴权失败（401 / 403）</strong>：{BRIDGE_AUTH_RECOVERY}
+          <strong>REMOTE_AUTH_FAILED · 远端通道鉴权失败（401 / 403）</strong>：{REMOTE_AUTH_RECOVERY}
         </p>
       )}
       <ProbeSection localTargets={localTargets} remoteTargets={remoteTargets} excluded={excluded} />
@@ -794,14 +903,15 @@ export function ComputePoolTab({ onOpenPolicy }: ComputePoolTabProps = {}) {
       <Suspense fallback={null}>
         <PluginsStatusPanel />
       </Suspense>
-      <BridgeSection
-        bridge={bridge}
-        availability={availability}
+      <TransportSection
+        transports={transports}
+        pending={runners === null && nodes === null}
+        cliLoaded={cli !== null}
         nodes={nodes}
         nodesError={nodes === null ? nodesError : null}
         onRetry={retry}
       />
-      <BridgeRoutePanel nodes={bridge.remoteNodes} />
+      <RemoteRoutePanel nodes={remoteNodes} />
     </div>
   );
 }

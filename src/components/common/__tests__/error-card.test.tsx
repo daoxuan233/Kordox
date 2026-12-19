@@ -1,6 +1,6 @@
 /**
  * FE-02 ErrorCard 单测：统一消费 AppError（实例 / 后端负载 / 任意异常）、错误码徽章与友好文案、
- * LOCAL_ANTHROPIC_FORBIDDEN / BRIDGE_* / FAILED_PRECONDITION 指引、重试门控（C-14）、脱敏诊断复制。
+ * PLACEMENT_RULE_DENIED / REMOTE_* / FAILED_PRECONDITION 指引、重试门控（C-14）、脱敏诊断复制。
  */
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -26,19 +26,19 @@ afterEach(() => {
 });
 
 describe('ErrorCard · 文案与徽章', () => {
-  it('LOCAL_ANTHROPIC_FORBIDDEN：U-01 锁语气、错误码徽章、mac-1 指引，且永不提供重试', () => {
+  it('PLACEMENT_RULE_DENIED：锁语气、规则提示，且不提供重试', () => {
     const onRetry = vi.fn();
-    const error = new AppError('LOCAL_ANTHROPIC_FORBIDDEN', 'U-01：Claude（anthropic）模型禁止在本机运行', {
-      detail: { alias: 'opus', node: 'local-win', lock: 'L5' },
+    const error = new AppError('PLACEMENT_RULE_DENIED', 'The active policy denies this placement', {
+      detail: { ruleId: 'fixture-deny' }, retryable: true,
     });
     render(<ErrorCard error={error} onRetry={onRetry} />);
-    const card = screen.getByRole('alert', { name: '本机已禁止运行 Claude' });
+    const card = screen.getByRole('alert', { name: '放置规则拒绝执行' });
     expect(card.className).toContain('tone-lock');
-    expect(card.getAttribute('data-error-code')).toBe('LOCAL_ANTHROPIC_FORBIDDEN');
-    expect(within(card).getByText('LOCAL_ANTHROPIC_FORBIDDEN').tagName).toBe('CODE');
+    expect(card.getAttribute('data-error-code')).toBe('PLACEMENT_RULE_DENIED');
+    expect(within(card).getByText('PLACEMENT_RULE_DENIED').tagName).toBe('CODE');
     expect(within(card).getByText('后端')).toBeTruthy();
-    expect(card.textContent).toContain('远端 Claude 节点');
-    expect(card.textContent).toContain('U-01：Claude（anthropic）模型禁止在本机运行');
+    expect(card.textContent).toContain('改选符合规则的设备');
+    expect(card.textContent).toContain('The active policy denies this placement');
     expect(within(card).queryByRole('button', { name: /重试/ })).toBeNull();
   });
 
@@ -46,12 +46,12 @@ describe('ErrorCard · 文案与徽章', () => {
     const onRetry = vi.fn();
     const onOpenNodes = vi.fn();
     const payload: AppErrorPayload = {
-      code: 'BRIDGE_UNAVAILABLE',
-      message: 'mac-bridge 传输未启用',
+      code: 'REMOTE_UNAVAILABLE',
+      message: '远端传输未启用',
       retryable: true,
     };
     render(<ErrorCard error={payload} onRetry={onRetry} onOpenNodes={onOpenNodes} />);
-    const card = screen.getByRole('alert', { name: 'mac-bridge 传输不可用' });
+    const card = screen.getByRole('alert', { name: '远端传输不可用' });
     expect(card.className).toContain('tone-warn');
     fireEvent.click(within(card).getByRole('button', { name: /重试/ }));
     fireEvent.click(within(card).getByRole('button', { name: /打开算力池/ }));
@@ -59,11 +59,11 @@ describe('ErrorCard · 文案与徽章', () => {
     expect(onOpenNodes).toHaveBeenCalledTimes(1);
   });
 
-  it('BRIDGE_RESULT_UNKNOWN / BRIDGE_CONFIRM_REQUIRED：即使 retryable 且 retryMode=always 也不提供重试（C-14）', () => {
+  it('REMOTE_RESULT_UNKNOWN / 远端外部审批（CONFIRMATION_REQUIRED + remote_redispatch）：即使 retryable 且 retryMode=always 也不提供重试（C-14）', () => {
     const onRetry = vi.fn();
     const { rerender } = render(
       <ErrorCard
-        error={new AppError('BRIDGE_RESULT_UNKNOWN', '写请求超时', { retryable: true })}
+        error={new AppError('REMOTE_RESULT_UNKNOWN', '写请求超时', { retryable: true })}
         onRetry={onRetry}
         retryMode="always"
       />,
@@ -74,15 +74,35 @@ describe('ErrorCard · 文案与徽章', () => {
 
     rerender(
       <ErrorCard
-        error={new AppError('BRIDGE_CONFIRM_REQUIRED', '退出码 3', { retryable: true })}
+        error={new AppError('CONFIRMATION_REQUIRED', '退出码 3', {
+          detail: { reason: 'remote_redispatch', digest: null }, retryable: true,
+        })}
         onRetry={onRetry}
         retryMode="always"
       />,
     );
-    card = screen.getByRole('alert');
+    card = screen.getByRole('alert', { name: '远端任务需要人工确认' });
+    expect(card.getAttribute('data-error-code')).toBe('CONFIRMATION_REQUIRED');
     expect(within(card).queryByRole('button', { name: /重试/ })).toBeNull();
     expect(card.textContent).toContain('不会代替你确认');
     expect(card.textContent).not.toContain('--confirm');
+  });
+
+  it('CONFIRMATION_REQUIRED：带本机可签名 digest 或其他 reason 时不是外部审批，走通用确认文案', () => {
+    for (const detail of [
+      { reason: 'remote_redispatch', digest: 'a'.repeat(64) },
+      { reason: 'placement_confirm', digest: null },
+      { confirm: { reason: 'legacy_ref_cleanup', digest: 'b'.repeat(64) } },
+    ]) {
+      const copy = describeError(new AppError('CONFIRMATION_REQUIRED', 'confirm', { detail }));
+      expect(copy.title).toBe('需要确认');
+      expect(copy.body).not.toContain('不会代替你确认');
+    }
+    // 包裹形状 { confirm: { reason: remote_redispatch } } 同样识别为外部审批
+    const wrapped = describeError(new AppError('CONFIRMATION_REQUIRED', 'confirm', {
+      detail: { confirm: { reason: 'remote_redispatch' } },
+    }));
+    expect(wrapped.title).toBe('远端任务需要人工确认');
   });
 
   it('不可重试的错误：缺省不显示重试；retryMode=always（只读操作）时显示', () => {
@@ -98,6 +118,7 @@ describe('ErrorCard · 文案与徽章', () => {
     const agy = describeError(new AppError('AGY_PROXY_PRECONDITION', 'agy 返回 FAILED_PRECONDITION (400)'));
     expect(agy.title).toContain('FAILED_PRECONDITION');
     expect(agy.hint).toContain('HTTPS_PROXY');
+    expect(agy.hint).toContain('重启 Kordox');
     expect(agy.action).toBe('openNodes');
 
     const generic = describeError(
@@ -111,35 +132,46 @@ describe('ErrorCard · 文案与徽章', () => {
     expect(screen.getByRole('alert').textContent).toContain('HTTPS_PROXY');
   });
 
-  it('全部 BRIDGE_* 都有专门文案；未知异常归一化为 CLIENT_UNKNOWN', () => {
+  it('全部 REMOTE_* 都有专门文案；未知异常归一化为 CLIENT_UNKNOWN', () => {
     for (const code of [
-      'BRIDGE_UNAVAILABLE',
-      'BRIDGE_AUTH_FAILED',
-      'BRIDGE_PROJECT_UNMAPPED',
-      'BRIDGE_CONFIRM_REQUIRED',
-      'BRIDGE_RESULT_UNKNOWN',
-      'BRIDGE_TASK_FAILED',
+      'REMOTE_UNAVAILABLE',
+      'REMOTE_AUTH_FAILED',
+      'REMOTE_RESULT_UNKNOWN',
       'REMOTE_NODE_OFFLINE',
     ] as const) {
       const copy = describeError(new AppError(code, code));
       expect(copy.title).not.toBe('远端链路错误');
       expect(copy.hint).toBeTruthy();
     }
+    expect(describeError(new AppError('LEGACY', 'original failure')).title).toBe('历史错误');
     render(<ErrorCard error={new TypeError('boom')} live={false} />);
     const card = screen.getByRole('group');
     expect(card.getAttribute('data-error-code')).toBe('CLIENT_UNKNOWN');
     expect(card.textContent).toContain('boom');
   });
+
+  it('LEGACY：显示「历史错误」与原始消息，只读，不提供重试', () => {
+    const onRetry = vi.fn();
+    const payload: AppErrorPayload = { code: 'LEGACY', message: 'original failure from a retired code', retryable: true };
+    render(<ErrorCard error={payload} onRetry={onRetry} />);
+    const card = screen.getByRole('alert', { name: '历史错误' });
+    expect(card.getAttribute('data-error-code')).toBe('LEGACY');
+    expect(card.className).toContain('tone-info');
+    expect(card.textContent).toContain('original failure from a retired code');
+    expect(card.textContent).toContain('已退役的错误码');
+    expect(within(card).queryByRole('button', { name: /重试/ })).toBeNull();
+  });
 });
 
 describe('ErrorCard · 脱敏诊断复制', () => {
   it('复制脱敏 JSON：凭据键、Bearer / sk- 形态、用户目录全部掩码，并播报结果', async () => {
-    const error = new AppError('BRIDGE_AUTH_FAILED', '鉴权失败：Authorization: Bearer abcdefghijklmnop', {
+    // 令牌取脱敏规则的最短长度（8 位），同时覆盖边界
+    const error = new AppError('REMOTE_AUTH_FAILED', '鉴权失败：Authorization: Bearer fixture8', {
       detail: {
         apiKey: 'sk-1234567890abcdefgh',
         nested: { password: 'p@ss', path: 'C:\\Users\\alice\\proj\\bridge.mjs' },
         env: 'OPENAI_API_KEY=sk-zzzzzzzzzzzzzzzzzzzz',
-        home: '/Users/bob/sync-console',
+        home: ['', 'Users', 'bob', 'kordox-workspace'].join('/'),
       },
     });
     render(<ErrorCard error={error} where="测试 · 复制诊断" />);
@@ -149,12 +181,12 @@ describe('ErrorCard · 脱敏诊断复制', () => {
     const parsed = JSON.parse(text) as Record<string, unknown>;
     expect(parsed).toMatchObject({
       kind: 'arrangement-studio/app-error',
-      code: 'BRIDGE_AUTH_FAILED',
+      code: 'REMOTE_AUTH_FAILED',
       origin: 'backend',
       retryable: false,
       where: '测试 · 复制诊断',
     });
-    expect(text).not.toContain('abcdefghijklmnop');
+    expect(text).not.toContain('fixture8');
     expect(text).not.toContain('sk-1234567890');
     expect(text).not.toContain('p@ss');
     expect(text).not.toContain('alice');

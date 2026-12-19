@@ -1,0 +1,23 @@
+// companion-shell/android —— 版本常量（M4-M02）。
+// SDK 与工具链：S01-D2 / S01-D3（compileSdk = targetSdk = 36，minSdk 29，无 NDK；buildToolsVersion 36.0.0 写在 app/build.gradle）。
+// AndroidX 基线取 Capacitor 8.7.1 模板原值；新增项只有 S01-D4 / S01-D5 / w2 §9 规格 2 列出的三项运行期依赖
+// （credentials、UnifiedPush connector；webkit 沿用模板基线 1.14.0 ≥ 1.12.1）与一项测试期依赖（tink，见 app/build.gradle）。
+ext {
+    minSdkVersion = 29
+    compileSdkVersion = 36
+    targetSdkVersion = 36
+    androidxActivityVersion = '1.11.0'
+    androidxAppCompatVersion = '1.7.1'
+    androidxCoordinatorLayoutVersion = '1.3.0'
+    androidxCoreVersion = '1.17.0'
+    androidxFragmentVersion = '1.8.9'
+    coreSplashScreenVersion = '1.2.0'
+    androidxWebkitVersion = '1.14.0'
+    androidxCredentialsVersion = '1.6.0'
+    unifiedPushConnectorVersion = '3.3.6'
+    tinkVersion = '1.24.0'
+    junitVersion = '4.13.2'
+    androidxJunitVersion = '1.3.0'
+    androidxEspressoCoreVersion = '3.7.0'
+    cordovaAndroidVersion = '14.0.1'
+}

@@ -1,5 +1,9 @@
+#![cfg(feature = "mod-drivers")]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "support/exec.rs"]
+mod exec;
 
 use std::{
     collections::BTreeMap,
@@ -13,7 +17,8 @@ use arrangement_studio::{
     error::{AppError, ErrorCode},
     ids::new_id,
     ipc::dto::{
-        ArtifactKind, ReviewConfig, SandboxArtifactReadReq, SandboxChangeKind, SandboxMergeReq,
+        ArtifactKind, ReviewConfig, SandboxArtifactReadReq, SandboxChangeKind,
+        SandboxMergePreviewReq, SandboxMergeReq,
     },
     paths::AppPaths,
     projects::write_lock::ProjectWriteLock,
@@ -73,6 +78,7 @@ impl Fixture {
 
     fn seed(&self, attempt: u32, scope: &[&str]) -> SandboxSeed {
         SandboxSeed {
+            base_head: None,
             project_root: self.project.clone(),
             run_id: self.run.clone(),
             card_key: "TC-01".into(),
@@ -151,6 +157,7 @@ fn sandbox_seed_rejects_both_temporary_roots() -> TestResult {
     fixture.paths.sandbox_work_dir = dunce::canonicalize(os_temp.path())?.join("sandbox-work");
     let in_os_temp = fixture.work()?;
     let seed = SandboxSeed {
+        base_head: None,
         project_root: fixture.project.clone(),
         run_id: new_id(),
         card_key: "TC-01".into(),
@@ -163,7 +170,7 @@ fn sandbox_seed_rejects_both_temporary_roots() -> TestResult {
             .nth(2)
             .ok_or_else(|| io::Error::other("missing sandbox base"))?
             .to_owned();
-        let store = FilesystemSandboxStore::new(&fixture.paths);
+        let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
         assert!(matches!(
             store.seed(&seed, &work),
             Err(error) if error.code == ErrorCode::SandboxViolation
@@ -183,7 +190,7 @@ fn error_code<T>(result: Result<T, AppError>) -> Option<ErrorCode> {
 #[test]
 fn m1_path_traversal_matrix_is_rejected_by_seed_and_read() -> TestResult {
     let fixture = Fixture::new()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     let work = fixture.work()?;
     for entry in [
         "../x",
@@ -257,7 +264,7 @@ fn link_to_directory(link: &Path, target: &Path) -> io::Result<()> {
 #[test]
 fn project_and_work_junctions_are_rejected_even_if_leaf_does_not_exist() -> TestResult {
     let fixture = Fixture::new()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     let outside = fixture.paths.data_dir.join("outside");
     fs::create_dir(&outside)?;
     fs::write(outside.join("sentinel.txt"), b"unmodified")?;
@@ -300,7 +307,7 @@ async fn merge_refuses_a_new_link_in_the_target_path() -> TestResult {
     )?;
     let step_id = fixture.step(&db, 1)?;
     let work = fixture.work()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     let seed = store.seed(&fixture.seed(1, &["link/file.txt"]), &work)?;
     fs::create_dir(work.join("link"))?;
     fs::write(work.join("link/file.txt"), b"reviewed content")?;
@@ -316,6 +323,19 @@ async fn merge_refuses_a_new_link_in_the_target_path() -> TestResult {
     let outside = fixture.paths.data_dir.join("outside");
     fs::create_dir(&outside)?;
     link_to_directory(&fixture.project.join("link"), &outside)?;
+    let preview = FilesystemSandboxStore::new(&fixture.paths)
+        .with_exec(exec::services())
+        .merge_preview(
+            &storage,
+            SandboxMergePreviewReq {
+                run_id: fixture.run.clone(),
+                task_card_id: fixture.card.clone(),
+                attempt: Some(1),
+                target_worktree_id: None,
+            },
+        )
+        .await?;
+    assert_eq!(preview.non_overridable_paths, ["link/file.txt"]);
     let error = store
         .merge_outputs(
             &storage,
@@ -325,7 +345,13 @@ async fn merge_refuses_a_new_link_in_the_target_path() -> TestResult {
                 task_card_id: fixture.card.clone(),
                 attempt: Some(1),
                 target_worktree_id: None,
-                confirmed: true,
+                expected_outputs_digest: preview.outputs_digest,
+                expected_target_state: preview.target_state,
+                expected_target_head: preview.target_head,
+                confirm: preview.confirm,
+                idempotency_key: new_id(),
+                approved_out_of_scope_paths: vec![],
+                allow_remerge: false,
             },
         )
         .await
@@ -344,7 +370,7 @@ async fn merge_refuses_a_new_link_in_the_target_path() -> TestResult {
 fn seed_budgets_apply_before_any_copies_and_accept_exact_limits() -> TestResult {
     const MIB: usize = 1024 * 1024;
     let fixture = Fixture::new()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     let mut names = Vec::new();
     for i in 0..17 {
         let name = format!("seed-{i}.txt");
@@ -377,7 +403,7 @@ fn seed_budgets_apply_before_any_copies_and_accept_exact_limits() -> TestResult 
 #[tokio::test]
 async fn harvest_stores_and_previews_artifacts_and_retries_without_project_changes() -> TestResult {
     let fixture = Fixture::new()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     for (rel, bytes) in [
         ("edit.txt", b"before\n".as_slice()),
         ("delete.txt", b"delete\n"),
@@ -440,6 +466,7 @@ async fn harvest_stores_and_previews_artifacts_and_retries_without_project_chang
             && row.in_scope == in_scope));
     }
     let preview = FilesystemSandboxStore::new(&fixture.paths)
+        .with_exec(exec::services())
         .read_with_storage(&storage, fixture.request("edit.txt", None))
         .await?;
     assert_eq!(preview.project_id, "project");
@@ -518,7 +545,7 @@ async fn harvest_stores_and_previews_artifacts_and_retries_without_project_chang
 #[tokio::test]
 async fn cleanup_expires_only_terminal_runs_and_keeps_rows() -> TestResult {
     let fixture = Fixture::new()?;
-    let store = FilesystemSandboxStore::new(&fixture.paths);
+    let store = FilesystemSandboxStore::new(&fixture.paths).with_exec(exec::services());
     let storage = Storage::init(&fixture.paths)?;
     let db = fixture.db()?;
     fixture.register(&db)?;

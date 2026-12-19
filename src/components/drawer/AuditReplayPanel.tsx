@@ -1,15 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { ipc } from '../../ipc/client';
 import { toAppError, type AppError } from '../../ipc/errors';
 import type { AuditLogQueryRes, AuditLogView } from '../../ipc/types';
+import { readSearchParam, syncPresentSearchParam } from '../../state/url';
 import { Icon } from '../Icon';
 import { formatTurnTime } from '../chat/spanMeta';
 import { confirmationCopy } from '../common/confirmationCopy';
 import { ErrorCard } from '../common/ErrorCard';
 import { sanitizeValue } from '../common/diagnostics';
+import { ApprovalAuditSection } from './ApprovalAuditSection';
 import { ProjectWorktreeList } from './ProjectWorktreeList';
 import { ReplayExport } from './ReplayExport';
+
+/**
+ * 审计复盘的二级视图：
+ * - general（缺省）：编排复盘导出、项目工作树、通用审计日志查询；
+ * - approvals：只读的审批审计与哈希链校验（ApprovalAuditSection），首次切换时才挂载并发起查询。
+ * 两个视图挂载后都保持存活（切换只隐藏），导出路径、工作树确认流程、筛选与分页状态不会因切换丢失。
+ */
+export type AuditReplayTab = 'general' | 'approvals';
+export const AUDIT_TABS = ['general', 'approvals'] as const satisfies readonly AuditReplayTab[];
+export const AUDIT_TAB_LABEL: Readonly<Record<AuditReplayTab, string>> = {
+  general: '通用审计与复盘',
+  approvals: '审批与哈希链审计',
+};
+/** 直达链接：`?auditTab=approvals`（亦接受 approval / chain）；`general` / `replay` = 通用视图。 */
+export const AUDIT_TAB_PARAM = 'auditTab';
+
+export function parseAuditTabParam(raw: string | null | undefined): AuditReplayTab | null {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'general' || value === 'replay') return 'general';
+  if (value === 'approvals' || value === 'approval' || value === 'chain') return 'approvals';
+  return null;
+}
 
 const PAGE_SIZE = 20;
 const ACTION_LABELS: Record<string, string> = {
@@ -17,8 +41,9 @@ const ACTION_LABELS: Record<string, string> = {
   interrupt_subordinates: '仅停下属',
   interrupt_whole_run: '中控全停',
   sandbox_merge_outputs: '合入沙箱产出',
-  bridge_task_merge: '合入远端成果',
+  remote_job_merge: '合入远端成果',
   orch_export_bundle: '导出复盘包',
+  'merge.rollback': '回滚合入',
 };
 const EMPTY_FILTERS = { onlyProject: true, runId: '', action: '', actor: '' };
 
@@ -49,13 +74,7 @@ function AuditRow({ entry }: { entry: AuditLogView }) {
   );
 }
 
-export function AuditReplayPanel({
-  projectId,
-  runId,
-}: {
-  projectId: string | null;
-  runId: string | null;
-}) {
+function GeneralAuditView({ projectId, runId }: { projectId: string | null; runId: string | null }) {
   const [draft, setDraft] = useState(EMPTY_FILTERS);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [offset, setOffset] = useState(0);
@@ -101,7 +120,7 @@ export function AuditReplayPanel({
   }
 
   return (
-    <div className="audit-panel">
+    <>
       <section className="audit-section" aria-label="编排复盘导出">
         <header className="audit-section-head">
           <h4>编排复盘</h4>
@@ -173,7 +192,7 @@ export function AuditReplayPanel({
             </button>
           </div>
         </div>
-        {filters.action === 'bridge_task_merge' &&
+        {filters.action === 'remote_job_merge' &&
           ((filters.onlyProject && projectId) || filters.runId) && (
             <p className="audit-muted">远端合入按远端任务记录，不包含在项目或 Run 范围内。</p>
           )}
@@ -231,6 +250,96 @@ export function AuditReplayPanel({
           </nav>
         )}
       </section>
+    </>
+  );
+}
+
+export function AuditReplayPanel({
+  projectId,
+  runId,
+  initialTab,
+}: {
+  projectId: string | null;
+  runId: string | null;
+  /** 初始视图；缺省读取 URL `?auditTab=`，再缺省为通用视图。 */
+  initialTab?: AuditReplayTab;
+}) {
+  const [tab, setTab] = useState<AuditReplayTab>(
+    () => initialTab ?? parseAuditTabParam(readSearchParam(AUDIT_TAB_PARAM)) ?? 'general',
+  );
+  // 审批视图首次激活后才挂载（才调用审批审计命令），之后与通用视图一样保持存活
+  const [approvalsMounted, setApprovalsMounted] = useState(tab === 'approvals');
+  const baseId = useId();
+  const tabRefs = useRef<Partial<Record<AuditReplayTab, HTMLButtonElement | null>>>({});
+  const tabId = (item: AuditReplayTab) => `${baseId}-tab-${item}`;
+  const panelId = (item: AuditReplayTab) => `${baseId}-panel-${item}`;
+
+  function select(next: AuditReplayTab, focus = false): void {
+    setTab(next);
+    if (next === 'approvals') setApprovalsMounted(true);
+    // 与 `?drawer=` 相同：只在 URL 已带该参数时同步（生产窗口 URL 保持干净）
+    syncPresentSearchParam(AUDIT_TAB_PARAM, next);
+    if (focus) tabRefs.current[next]?.focus();
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const index = AUDIT_TABS.indexOf(tab);
+    let next: number | null = null;
+    if (event.key === 'ArrowRight') next = (index + 1) % AUDIT_TABS.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + AUDIT_TABS.length) % AUDIT_TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = AUDIT_TABS.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    select(AUDIT_TABS[next], true);
+  };
+
+  return (
+    <div className="audit-panel">
+      <div className="audit-subtabs" role="tablist" aria-label="审计视图" onKeyDown={onKeyDown}>
+        {AUDIT_TABS.map((item) => {
+          const selected = item === tab;
+          return (
+            <button
+              key={item}
+              ref={(node) => {
+                tabRefs.current[item] = node;
+              }}
+              id={tabId(item)}
+              type="button"
+              role="tab"
+              className="audit-subtab"
+              aria-selected={selected}
+              aria-controls={panelId(item)}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => select(item)}
+            >
+              {AUDIT_TAB_LABEL[item]}
+            </button>
+          );
+        })}
+      </div>
+      {/* 子视图是上方「审计视图」tablist 各 tab 所控制的 tabpanel（F06 R1 m1）；抽屉外层 #drawer-body 也是 tabpanel
+          （对应抽屉面板 tablist），两者各自由 aria-labelledby 关联到自己的 tab，嵌套是合法的 ARIA 结构 */}
+      <div
+        id={panelId('general')}
+        className="audit-subpanel"
+        role="tabpanel"
+        aria-labelledby={tabId('general')}
+        hidden={tab !== 'general'}
+      >
+        <GeneralAuditView projectId={projectId} runId={runId} />
+      </div>
+      <div
+        id={panelId('approvals')}
+        className="audit-subpanel"
+        role="tabpanel"
+        aria-labelledby={tabId('approvals')}
+        hidden={tab !== 'approvals'}
+      >
+        {approvalsMounted && <ApprovalAuditSection />}
+      </div>
     </div>
   );
 }

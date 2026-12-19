@@ -1,0 +1,37 @@
+/* evidence · 证据报告（颜色一律取设计令牌） */
+
+.ev-panel,
+.ev-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-markdown {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ev-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ev-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}

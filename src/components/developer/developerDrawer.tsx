@@ -11,9 +11,11 @@ import { DEVELOPER_DRAWER_PANEL } from '../../state/ui';
 
 const DeveloperPanel = lazy(() => import('./DeveloperPanel').then((mod) => ({ default: mod.DeveloperPanel })));
 
+// M1-F01：nodes.css 已移出入口（随 NodesModal / DeveloperPanel 等 chunk 加载），本回退态在 chunk 就绪前渲染——
+// 叠加入口 drawer.css 的 .audit-muted（同为弱化色 11.5px 小字），nodes.css 未加载时也不会闪出无样式文本。
 function DeveloperPanelLoading() {
   return (
-    <p className="np-status" role="status" aria-busy="true" data-developer-loading="true">
+    <p className="np-status audit-muted" role="status" aria-busy="true" data-developer-loading="true">
       正在加载开发者面板…
     </p>
   );

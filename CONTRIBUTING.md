@@ -15,7 +15,7 @@ npm run typecheck
 npm run lint
 ```
 
-In the internal workspace that includes Sync Console, also run `cargo test --locked --manifest-path sidecars/sync-console/Cargo.toml`.
+The generic transport contract is covered by `cargo test --locked -p arr-kernel --test v12_m3_transport_sidecar`.
 
 ## Sharing diagnostics
 

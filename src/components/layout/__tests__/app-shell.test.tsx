@@ -24,8 +24,8 @@ import { resetStageChunks } from '../MainStage';
 const ipcMock = vi.hoisted(() => {
   const nodes = [
     {
-      id: 'local-win',
-      display: 'Local Win',
+      id: 'local',
+      display: 'Local',
       runner: 'local',
       enabled: true,
       online: true,
@@ -36,9 +36,9 @@ const ipcMock = vi.hoisted(() => {
       detail: null,
     },
     {
-      id: 'mac-1',
-      display: 'mac-1',
-      runner: 'mac-bridge',
+      id: 'remote-mac-a',
+      display: 'remote-mac-a',
+      runner: 'ssh',
       enabled: true,
       online: true,
       agents: ['claude'],
@@ -48,9 +48,9 @@ const ipcMock = vi.hoisted(() => {
       detail: null,
     },
     {
-      id: 'mac-2',
-      display: 'mac-2',
-      runner: 'mac-bridge',
+      id: 'remote-mac-b',
+      display: 'remote-mac-b',
+      runner: 'ssh',
       enabled: false,
       online: null,
       agents: [],
@@ -68,7 +68,7 @@ const ipcMock = vi.hoisted(() => {
       uiCollapsed: false,
       sortOrder: 0,
       createdAt: 0,
-      bridgeProjectId: 'arr-m1',
+      remoteProjectId: 'arr-m1',
     },
   ];
   return {
@@ -181,8 +181,9 @@ describe('AppShell · TopBar 与诊断属性', () => {
     // V1.1 M0：只读盾牌徽标（文字只给读屏）+ 人话悬停提示；版本号不再常驻顶栏，只在悬停提示 / 开发者模式中
     expect(within(left as HTMLElement).getByText('直答只读')).toBeTruthy();
     const mode = (left as HTMLElement).querySelector('.tb-mode') as HTMLElement;
-    expect(mode.getAttribute('title')).toContain('不会修改你的项目文件');
-    expect(mode.getAttribute('title')).not.toMatch(/D-04|U-01|mac-bridge/);
+    expect(mode.getAttribute('title')).toBe('快速直答只读：直答只回答问题，不会修改你的项目文件。');
+    // 旧代号 / 旧设备名由 scripts/check-oss-hygiene.mjs 在全部源码中拦截（生产代码命中为 0），这里只防内部决策编号外露
+    expect(mode.getAttribute('title')).not.toMatch(/D-04|FE-0\d/);
     expect(within(left as HTMLElement).queryByText('V1.0.0')).toBeNull();
     expect((left as HTMLElement).querySelector('.app-mark')?.getAttribute('title')).toContain('1.0.0');
     expect(within(center as HTMLElement).getAllByRole('tab')).toHaveLength(3);
@@ -198,7 +199,8 @@ describe('AppShell · TopBar 与诊断属性', () => {
     expect(within(right as HTMLElement).getByText('2/2')).toBeTruthy();
     const nodesButton = within(right as HTMLElement).getByRole('button', { name: /设备与模型：节点 2\/2 在线/ });
     expect(nodesButton.getAttribute('title')).not.toContain('FE-07');
-    expect(nodesButton.getAttribute('title')).toContain('Local Win');
+    expect(nodesButton.getAttribute('title')).toContain('Local（本机）：在线');
+    expect(nodesButton.getAttribute('title')).toContain('remote-mac-b（ssh）：未启用');
     await waitFor(() => expect(screen.getByText('arrangement-studio')).toBeTruthy());
     expect(ipcMock.nodeStatus).toHaveBeenCalled();
     expect(ipcMock.projectList).toHaveBeenCalledTimes(1);
@@ -210,7 +212,8 @@ describe('AppShell · TopBar 与诊断属性', () => {
     fireEvent.click(audit);
     expect(appRoot().getAttribute('data-drawer')).toBe('audit');
     expect(audit.getAttribute('aria-expanded')).toBe('true');
-    await screen.findByText('没有符合条件的审计记录。');
+    // 审计复盘面板是 RightDrawer 的 React.lazy chunk：与本文件其他 chunk 等待同口径
+    await screen.findByText('没有符合条件的审计记录。', undefined, CHUNK_WAIT);
     fireEvent.keyDown(screen.getByRole('tab', { name: '审计复盘' }), { key: 'Escape' });
     expect(appRoot().getAttribute('data-drawer')).toBe('closed');
     expect(audit.getAttribute('aria-expanded')).toBe('false');
@@ -420,10 +423,11 @@ describe('AppShell · NodesModal 状态位、抽屉与 Esc', () => {
 
     const nodesButton = await screen.findByRole('button', { name: /设备与模型：节点 2\/2 在线/ });
     fireEvent.click(nodesButton);
-    const dialog = screen.getByRole('dialog', { name: '设备与模型' });
+    // M1-F01：NodesModal 拆为 React.lazy 独立 chunk，首次打开需等 chunk 就绪
+    const dialog = await screen.findByRole('dialog', { name: '设备与模型' }, CHUNK_WAIT);
     expect(nodesButton.getAttribute('aria-expanded')).toBe('true');
-    await waitFor(() => expect(within(dialog).getByText('Local Win')).toBeTruthy());
-    expect(within(dialog).getByText(/当前策略已禁用本机 Claude/)).toBeTruthy();
+    await waitFor(() => expect(within(dialog).getByText('Local')).toBeTruthy());
+    expect(within(dialog).getByRole('button', { name: '添加放置规则' })).toBeTruthy();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -464,7 +468,7 @@ describe('AppShell · NodesModal 状态位、抽屉与 Esc', () => {
     expect(live.getAttribute('aria-live')).toBe('polite');
     expect(within(live).getByText('Toast 示例 · 提示')).toBeTruthy();
     expect(within(live).getByText('设置已保存')).toBeTruthy();
-    expect(within(live).getByRole('alert').textContent).toContain('LOCAL_ANTHROPIC_FORBIDDEN');
+    expect(within(live).getByRole('alert').textContent).toContain('放置规则拒绝执行');
   });
 });
 
@@ -477,7 +481,8 @@ describe('AppShell · V1.1 M0 开发者模式与降噪', () => {
     expect(panel.querySelector('.guide-eyebrow, .guide-step-tag, .diag-card')).toBeNull();
     const guide = panel.querySelector('.chat-guide');
     expect(guide).not.toBeNull();
-    expect(guide?.textContent ?? '').not.toMatch(/FE-0\d|U-01|mac-bridge|24 KiB/);
+    // 旧代号由全仓 hygiene 扫描拦截，这里只防内部编号与底层字节阈值外露
+    expect(guide?.textContent ?? '').not.toMatch(/FE-0\d|24 KiB/);
     expect(screen.queryByRole('button', { name: '开发者面板' })).toBeNull();
     expect(window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY)).toBeNull();
 

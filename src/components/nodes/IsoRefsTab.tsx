@@ -2,16 +2,18 @@
  * NodesModal ·「隔离引用」页（M2-FE-06 · m2-plan §4.3 N4 · §5.4 M2-FE-06 · Q-M2-01 = A）。
  *
  * 由 NodesModal 以 React.lazy 按需加载（独立 chunk，不计入入口 JS，FA-13）。只经 src/ipc/client.ts 访问后端：
- *   - bridge_iso_gc{ dryRun: true }：打开本页即盘点一次 `refs/heads/bridge-iso/*`（只读，不触碰工作区与 index）；
- *   - bridge_iso_gc{ dryRun: false, confirmLegacy? }：用户勾选「我已核对」并在二次确认面板中点击确认后才执行。
+ *   - remote_iso_gc{ dryRun: true }：打开本页即盘点一次隔离分支引用（只读，不触碰工作区与 index）；
+ *   - remote_iso_gc{ dryRun: false, confirmLegacy? }：用户勾选「我已核对」并在二次确认面板中点击确认后才执行。
  *     后端只对「可安全回收」集合（recorded + span 终态 + 远端终态 + sha 未移动 + 未被 worktree 检出）做 CAS 删除，
  *     该集合不支持逐条挑选（契约没有 recorded 引用的选择参数），因此 UI 用显式确认代替「勾选」，并在确认面板列出全部条目；
  *   - **N4 安全规则**：M1 遗留（origin = legacy_inventory）引用默认一律保留。只有用户逐条勾选、且盘点时读到了当前 sha 的
  *     条目，才会以 `{ projectId, refName, observedSha }` 写入 confirmLegacy（observedSha = 盘点时的 currentSha，作为 CAS
  *     旧值；sha 已变化则后端保留）。未勾选的遗留引用绝不提交；重新盘点会清空全部勾选；
- *   - bridge_task_discard{ confirmed: true, targets }：只对「隔离引用已释放 / 回收、远端任务已终态」的条目开放勾选，
+ *   - remote_job_discard{ confirmed: true, targets }：只对「隔离引用已释放 / 回收、远端任务已终态」的条目开放勾选，
  *     二次确认后提交（Q-M2-01 = A，唯一带确认的远端写操作；后端再次校验并给出 skipped 原因）；
- *   - bridge_task_cancel{ spanId }：kept_uncertain（远端结果不确定）且远端状态可取消的条目，二次确认后提交。
+ *   - remote_job_cancel{ spanId }：kept_uncertain（远端结果不确定）且远端状态可取消的条目，二次确认后提交；
+ *   - UD-10（M1-B05）：页尾的 LegacyRefsCleanup 按项目两步清理旧版本隔离命名空间下的历史遗留引用——先
+ *     legacy_refs_preview 只读预览，再逐条勾选并经 ConfirmGate 携带 legacy_ref_cleanup 确认门票调用 legacy_refs_cleanup。
  * 所有确认面板：role="alertdialog"，打开时焦点落在「取消」（安全缺省），Esc 只收起面板（preventDefault）。
  * 缺失字段显示「未记录 / 未读取」，不伪造 0（C-04）。颜色只来自 token（nodes.css，FA-01）。
  */
@@ -24,12 +26,12 @@ import { toAppError, type AppError } from '../../ipc/errors';
 import {
   REMOTE_CANCELLABLE_STATES,
   type AppErrorPayload,
-  type RemoteDiscardTarget as BridgeDiscardTarget,
-  type RemoteIsoGcConfirmation as BridgeIsoGcConfirmation,
-  type RemoteIsoGcReport as BridgeIsoGcReport,
-  type RemoteIsoGcReq as BridgeIsoGcReq,
-  type RemoteTaskDiscardReport as BridgeTaskDiscardReport,
-  type RemoteTaskDiscardSkip as BridgeTaskDiscardSkip,
+  type RemoteDiscardTarget,
+  type RemoteIsoGcConfirmation,
+  type RemoteIsoGcReport,
+  type RemoteIsoGcReq,
+  type RemoteJobDiscardReport,
+  type RemoteJobDiscardSkip,
   type IsoRefOrigin,
   type IsoRefState,
   type IsoRefView,
@@ -38,6 +40,7 @@ import { useAliasesStore } from '../../state/aliases';
 import { activeRemoteTransport } from '../../state/remoteTransport';
 import { ErrorCard } from '../common/ErrorCard';
 import { formatClock } from './format';
+import { LegacyRefsCleanup } from './LegacyRefsCleanup';
 
 /* ───────────────────────── 文案与纯函数（单测直接使用） ───────────────────────── */
 
@@ -75,7 +78,7 @@ function listOf<T>(value: unknown): T[] {
 }
 
 /** 防御：后端负载缺字段时按空数组处理（数量显示仍取真实长度，不伪造计数）。 */
-export function normalizeIsoReport(raw: BridgeIsoGcReport | null | undefined): BridgeIsoGcReport {
+export function normalizeIsoReport(raw: RemoteIsoGcReport | null | undefined): RemoteIsoGcReport {
   return {
     scannedProjects: raw?.scannedProjects ?? Number.NaN,
     deleted: listOf<IsoRefView>(raw?.deleted),
@@ -103,8 +106,8 @@ export function canConfirmLegacy(ref: IsoRefView): boolean {
 export function buildLegacyConfirmations(
   legacy: readonly IsoRefView[],
   confirmed: ReadonlySet<string>,
-): BridgeIsoGcConfirmation[] {
-  const out: BridgeIsoGcConfirmation[] = [];
+): RemoteIsoGcConfirmation[] {
+  const out: RemoteIsoGcConfirmation[] = [];
   for (const ref of legacy) {
     if (!canConfirmLegacy(ref) || !confirmed.has(legacyConfirmKey(ref))) continue;
     out.push({ projectId: ref.projectId, refName: ref.refName, observedSha: ref.currentSha as string });
@@ -112,9 +115,9 @@ export function buildLegacyConfirmations(
   return out;
 }
 
-/** 远端任务是否可清理（bridge_task_discard）：隔离引用已释放 / 回收，且远端任务已到终态。 */
+/** 远端任务是否可清理（remote_job_discard）：隔离引用已释放 / 回收，且远端任务已到终态。 */
 export function discardEligibility(ref: IsoRefView): { eligible: boolean; reason: string | null } {
-  if (ref.remoteTaskId === null || ref.remoteTaskId.trim() === '') return { eligible: false, reason: '没有远端任务' };
+  if (ref.remoteJobId === null || ref.remoteJobId.trim() === '') return { eligible: false, reason: '没有远端任务' };
   if (ref.state !== 'released' && ref.state !== 'gc_deleted') {
     return { eligible: false, reason: '隔离引用尚未释放 / 回收' };
   }
@@ -125,16 +128,16 @@ export function discardEligibility(ref: IsoRefView): { eligible: boolean; reason
   return { eligible: true, reason: null };
 }
 
-export function discardKey(ref: Pick<IsoRefView, 'projectId' | 'refName' | 'remoteTaskId'>): string {
-  return JSON.stringify([ref.projectId, ref.refName, ref.remoteTaskId]);
+export function discardKey(ref: Pick<IsoRefView, 'projectId' | 'refName' | 'remoteJobId'>): string {
+  return JSON.stringify([ref.projectId, ref.refName, ref.remoteJobId]);
 }
 
 /** 报告中带远端任务的全部引用（去重，按 deleted → kept → legacy 顺序）。 */
-export function discardCandidates(report: BridgeIsoGcReport): IsoRefView[] {
+export function discardCandidates(report: RemoteIsoGcReport): IsoRefView[] {
   const seen = new Set<string>();
   const out: IsoRefView[] = [];
   for (const ref of [...report.deleted, ...report.kept, ...report.legacy]) {
-    if (ref.remoteTaskId === null || ref.remoteTaskId.trim() === '') continue;
+    if (ref.remoteJobId === null || ref.remoteJobId.trim() === '') continue;
     const key = discardKey(ref);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -143,19 +146,19 @@ export function discardCandidates(report: BridgeIsoGcReport): IsoRefView[] {
   return out;
 }
 
-export function buildDiscardTargets(candidates: readonly IsoRefView[], selected: ReadonlySet<string>): BridgeDiscardTarget[] {
+export function buildDiscardTargets(candidates: readonly IsoRefView[], selected: ReadonlySet<string>): RemoteDiscardTarget[] {
   return candidates
     .filter((ref) => discardEligibility(ref).eligible && selected.has(discardKey(ref)))
-    .map((ref) => ({ projectId: ref.projectId, refName: ref.refName, remoteTaskId: ref.remoteTaskId as string }));
+    .map((ref) => ({ projectId: ref.projectId, refName: ref.refName, remoteJobId: ref.remoteJobId as string }));
 }
 
-/** kept_uncertain 且远端状态可取消（bridge_task_cancel 只接受 unknown / created / running）。 */
+/** kept_uncertain 且远端状态可取消（remote_job_cancel 只接受 unknown / created / running）。 */
 export function canCancelUncertain(ref: IsoRefView): boolean {
   return (
     ref.state === 'kept_uncertain' &&
     typeof ref.spanId === 'string' &&
     ref.spanId !== '' &&
-    ref.remoteTaskId !== null &&
+    ref.remoteJobId !== null &&
     ref.remoteState !== null &&
     REMOTE_CANCELLABLE_STATES.has(ref.remoteState)
   );
@@ -321,8 +324,8 @@ function RefTable({ group, title, sub, refs, empty, select, renderAction }: RefT
                         {ref.spanId ?? <span className="unrecorded np-unrec">未登记 span</span>}
                       </span>
                       <span className="np-path np-sub">
-                        {ref.remoteTaskId
-                          ? `${ref.remoteTaskId} · ${ref.remoteState ?? '未记录'}`
+                        {ref.remoteJobId
+                          ? `${ref.remoteJobId} · ${ref.remoteState ?? '未记录'}`
                           : '无远端任务'}
                       </span>
                     </td>
@@ -368,13 +371,13 @@ function ReportErrors({ errors }: { errors: readonly AppErrorPayload[] }) {
   );
 }
 
-/* ───────────────────────── 远端任务清理（bridge_task_discard） ───────────────────────── */
+/* ───────────────────────── 远端任务清理（remote_job_discard） ───────────────────────── */
 
 interface DiscardSectionProps {
   candidates: readonly IsoRefView[];
   selected: ReadonlySet<string>;
   busy: boolean;
-  result: BridgeTaskDiscardReport | null;
+  result: RemoteJobDiscardReport | null;
   error: AppError | null;
   onToggle: (ref: IsoRefView) => void;
   onRequest: () => void;
@@ -413,18 +416,18 @@ function DiscardSection({ candidates, selected, busy, result, error, onToggle, o
                 const eligibility = discardEligibility(ref);
                 const key = discardKey(ref);
                 return (
-                  <tr key={key} data-remote-task={ref.remoteTaskId ?? undefined} data-eligible={String(eligibility.eligible)}>
+                  <tr key={key} data-remote-job={ref.remoteJobId ?? undefined} data-eligible={String(eligibility.eligible)}>
                     <td className="np-iso-check">
                       <input
                         type="checkbox"
-                        aria-label={`清理远端任务 ${ref.remoteTaskId ?? ''}`}
+                        aria-label={`清理远端任务 ${ref.remoteJobId ?? ''}`}
                         checked={eligibility.eligible && selected.has(key)}
                         disabled={!eligibility.eligible || busy}
                         onChange={() => onToggle(ref)}
                       />
                     </td>
                     <th scope="row">
-                      <code className="np-chip">{ref.remoteTaskId}</code>
+                      <code className="np-chip">{ref.remoteJobId}</code>
                       <span className="node-id">{ref.remoteState ?? '未记录'}</span>
                     </th>
                     <td>
@@ -452,8 +455,8 @@ function DiscardSection({ candidates, selected, busy, result, error, onToggle, o
           {result.skipped.length > 0 && (
             <ul className="np-iso-skipped">
               {result.skipped.map((skip) => (
-                <li key={skip.remoteTaskId}>
-                  <code>{skip.remoteTaskId}</code>
+                <li key={skip.remoteJobId}>
+                  <code>{skip.remoteJobId}</code>
                   <span>{skip.reason}</span>
                 </li>
               ))}
@@ -470,13 +473,13 @@ function DiscardSection({ candidates, selected, busy, result, error, onToggle, o
 
 interface ReportView {
   mode: IsoReportMode;
-  report: BridgeIsoGcReport;
+  report: RemoteIsoGcReport;
   at: number;
 }
 
 type ConfirmIntent =
-  | { kind: 'execute'; deletable: IsoRefView[]; legacy: BridgeIsoGcConfirmation[] }
-  | { kind: 'discard'; targets: BridgeDiscardTarget[] }
+  | { kind: 'execute'; deletable: IsoRefView[]; legacy: RemoteIsoGcConfirmation[] }
+  | { kind: 'discard'; targets: RemoteDiscardTarget[] }
   | { kind: 'cancel'; ref: IsoRefView };
 
 type BusyOp = IsoReportMode | 'discard' | 'cancel';
@@ -497,7 +500,7 @@ export function IsoRefsTab() {
   const [ack, setAck] = useState(false);
   const [legacyConfirmed, setLegacyConfirmed] = useState<ReadonlySet<string>>(NO_KEYS);
   const [discardSelected, setDiscardSelected] = useState<ReadonlySet<string>>(NO_KEYS);
-  const [discardResult, setDiscardResult] = useState<BridgeTaskDiscardReport | null>(null);
+  const [discardResult, setDiscardResult] = useState<RemoteJobDiscardReport | null>(null);
   const [discardError, setDiscardError] = useState<AppError | null>(null);
   const [cancelError, setCancelError] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -558,7 +561,7 @@ export function IsoRefsTab() {
   /** 唯一的删除入口：只在用户点击二次确认面板的「确认执行清理」后调用。 */
   const confirmExecute = (intent: Extract<ConfirmIntent, { kind: 'execute' }>): void => {
     const id = ++seq.current;
-    const req: BridgeIsoGcReq =
+    const req: RemoteIsoGcReq =
       intent.legacy.length > 0 ? { dryRun: false, confirmLegacy: intent.legacy } : { dryRun: false };
     setConfirm(null);
     setBusy('execute');
@@ -590,12 +593,12 @@ export function IsoRefsTab() {
     setBusy('discard');
     setDiscardError(null);
     attempt(() =>
-      ipc.remoteTaskDiscard({ transportId: isoTransportId(), req: { confirmed: true, targets: intent.targets } }),
+      ipc.remoteJobDiscard({ transportId: isoTransportId(), req: { confirmed: true, targets: intent.targets } }),
     ).then(
       (result) => {
         setDiscardResult({
           discarded: listOf<string>(result?.discarded),
-          skipped: listOf<BridgeTaskDiscardSkip>(result?.skipped),
+          skipped: listOf<RemoteJobDiscardSkip>(result?.skipped),
           errors: listOf<AppErrorPayload>(result?.errors),
         });
         setDiscardSelected(NO_KEYS);
@@ -614,9 +617,9 @@ export function IsoRefsTab() {
     if (spanId === null) return;
     setBusy('cancel');
     setCancelError(null);
-    attempt(() => ipc.remoteTaskCancel({ transportId: isoTransportId(), req: { spanId } })).then(
+    attempt(() => ipc.remoteJobCancel({ transportId: isoTransportId(), req: { spanId } })).then(
       () => {
-        setNotice(`已请求取消远端任务 ${intent.ref.remoteTaskId ?? ''}：远端回执后请重新盘点。`);
+        setNotice(`已请求取消远端任务 ${intent.ref.remoteJobId ?? ''}：远端回执后请重新盘点。`);
         setBusy(null);
       },
       (reason: unknown) => {
@@ -766,8 +769,8 @@ export function IsoRefsTab() {
               <p className="np-confirm-warn">{ISO_DISCARD_WARNING}</p>
               <ul className="np-chips" aria-label="将清理的远端任务">
                 {confirm.targets.map((target) => (
-                  <li key={target.remoteTaskId}>
-                    <code className="np-chip">{target.remoteTaskId}</code>
+                  <li key={target.remoteJobId}>
+                    <code className="np-chip">{target.remoteJobId}</code>
                   </li>
                 ))}
               </ul>
@@ -775,7 +778,7 @@ export function IsoRefsTab() {
           )}
           {confirm.kind === 'cancel' && (
             <p className="np-confirm-detail">
-              将请求取消任务 {confirm.ref.spanId} 的远端任务 {confirm.ref.remoteTaskId}；
+              将请求取消任务 {confirm.ref.spanId} 的远端任务 {confirm.ref.remoteJobId}；
               不会删除隔离引用，远端回执后请重新盘点。
             </p>
           )}
@@ -847,6 +850,8 @@ export function IsoRefsTab() {
           />
         </>
       )}
+
+      <LegacyRefsCleanup />
     </div>
   );
 }

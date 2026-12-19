@@ -6,7 +6,7 @@
  *   2. 壳层调试：Toast 示例（含本机 Claude 禁用示例）· 壳层组件样例抽屉；
  *   3. 模型映射底层字段：sourcePath / sourceSha256 / envStrip / limits（含 maxPromptBytes）· 原始快照 JSON；
  *   4. 底层派发指令预览（aliases_preview）；
- *   5. 隔离引用运维（IsoRefsTab · bridge_iso_gc / bridge_task_discard），按需展开后才加载并盘点。
+ *   5. 隔离引用运维（IsoRefsTab · remote_iso_gc / remote_job_discard），按需展开后才加载并盘点。
  *
  * 数据只经 state 层访问后端（G0）；颜色只来自 token（FA-01）；不引用 board / canvas 代码（FA-13）。
  */
@@ -24,6 +24,8 @@ import { toast } from '../../state/toast';
 import { useUiStore } from '../../state/ui';
 import { AliasesPreviewSection } from '../nodes/AliasesTab';
 import { NameChips } from '../nodes/format';
+// M1-F01：nodes.css 已移出入口；本面板复用 .np-section / .np-kv / .np-status 等规则，随本 chunk 一并加载
+import '../../styles/nodes.css';
 
 const IsoRefsTab = lazy(() => import('../nodes/IsoRefsTab').then((mod) => ({ default: mod.IsoRefsTab })));
 
@@ -35,7 +37,7 @@ const FONT_LABEL: Readonly<Record<FontSummary, string>> = {
   unsupported: '环境不支持探测',
 };
 
-/** Toast 四种语气示例（含 U-01 本机 Claude 禁用示例）。 */
+/** Toast 四种语气示例（含放置规则拒绝示例）。 */
 export function demoToasts(): void {
   toast.info('Toast 示例 · 提示', { message: '四种语气：info / success / warn / error，悬停时暂停计时。' });
   toast.success('设置已保存', { message: '主题与侧栏状态已同步到本地镜像与数据库。' });
@@ -43,9 +45,9 @@ export function demoToasts(): void {
     message: '子进程未拿到 HTTPS_PROXY（示例）。',
     code: 'AGY_PROXY_PRECONDITION',
   });
-  toast.error('本机禁止运行 Claude', {
-    message: 'U-01：Claude 只经 mac-bridge 在 mac-1 / mac-2 远端运行（示例）。',
-    code: 'LOCAL_ANTHROPIC_FORBIDDEN',
+  toast.error('放置规则拒绝执行', {
+    message: '当前安全策略不允许在本机运行该模型（示例）。',
+    code: 'PLACEMENT_RULE_DENIED',
   });
 }
 
@@ -190,7 +192,7 @@ function IsoRefsBlock() {
   return (
     <>
       <p className="np-note">
-        盘点并清理远端隔离引用（refs/heads/bridge-iso/*）。展开后会先做一次只读盘点；任何删除都需要逐条核对并二次确认。
+        盘点并清理远端隔离引用（含旧版本遗留命名空间下的历史引用）。展开后会先做一次只读盘点；任何删除都需要逐条核对并二次确认。
       </p>
       <button
         type="button"

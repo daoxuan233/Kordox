@@ -4,8 +4,8 @@
  *   ┌ side-top：PROJECTS + 项目数 · 筛选开关 · 「+ 登记项目」（系统目录对话框；dev:mock / 浏览器降级为内联浮层）
  *   ├ SidebarFilter：关键字搜索（一键清空）· 「仅在跑 / 待处理」开关（计数提示）· 匹配计数
  *   ├ projects-scroll：骨架 / 读取失败 / 无项目 / 无匹配 / ProjectTree（ARIA tree）
- *   └ side-foot：AGENTRUNNER 运行条 · CliStatusBar（agy · codex · Claude@mac-1 → NodesModal）
- *   + ProjectMenu（`⋯`）与安全浮层（登记 / 关联 sync-console 项目 ID / 移除确认），portal 到 body。
+ *   └ side-foot：AGENTRUNNER 运行条 · CliStatusBar（agy · codex · 远端算力池胶囊 → NodesModal）
+ *   + ProjectMenu（`⋯`）与安全浮层（登记 / 关联远端项目 ID / 移除确认），portal 到 body。
  *
  * 数据与持久化：state/projects.ts（project_list + session_list、`session:changed` 增量、project_update 防抖、
  * URL `?session=`）；state/cliStatus.ts（cli_status + node_status、`cli:status` / `node:status`）。
@@ -29,7 +29,7 @@ import {
 import { Icon } from '../Icon';
 import { toAppError, type AppError } from '../../ipc/errors';
 import type { Project } from '../../ipc/types';
-import { useCliStatusStore } from '../../state/cliStatus';
+import { isRemoteNode, useCliStatusStore } from '../../state/cliStatus';
 import { isKeyVisible, useWorkspaceStore } from '../../state/projects';
 import { useBootReady, useShell } from '../../state/shell';
 import { buildTree, projectKey } from '../../state/sidebarTree';
@@ -38,7 +38,7 @@ import { useUiStore } from '../../state/ui';
 import { ErrorCard } from '../common/ErrorCard';
 import { copyText } from '../common/diagnostics';
 import { CliStatusBar } from './CliStatusBar';
-import { BridgeLinkDialog, RegisterProjectDialog, RemoveProjectDialog } from './ProjectDialogs';
+import { RemoteLinkDialog, RegisterProjectDialog, RemoveProjectDialog } from './ProjectDialogs';
 import { ProjectMenu, type ProjectMenuItem } from './ProjectMenu';
 import { ProjectTree, firstTreeKey } from './ProjectTree';
 import { FILTER_BOX_ID, SidebarFilter } from './SidebarFilter';
@@ -92,8 +92,8 @@ export function ProjectSidebar() {
   const filterOverrides = useWorkspaceStore((s) => s.filterOverrides);
   const creating = useWorkspaceStore((s) => s.creating);
   const actions = useWorkspaceStore.getState();
-  const bridgeNodeEnabled = useCliStatusStore(
-    (s) => s.nodes?.some((node) => node.runner === 'mac-bridge' && node.enabled) ?? false,
+  const remoteNodeEnabled = useCliStatusStore(
+    (s) => s.nodes?.some((node) => isRemoteNode(node) && node.enabled) ?? false,
   );
   const drawerProjectId = useUiStore((s) => s.drawerProjectId);
 
@@ -225,13 +225,13 @@ export function ProjectSidebar() {
         },
       },
     ];
-    // 条件项（定稿 §9.1 FE-03 / P-17）：存在启用的 mac-bridge 远端节点、或该项目已有关联时才出现
-    if (bridgeNodeEnabled || project.bridgeProjectId) {
+    // 条件项：存在任一启用的远端节点（任意非本机传输）、或该项目已有远端项目关联时才出现
+    if (remoteNodeEnabled || project.remoteProjectId) {
       items.push({
         id: 'bridge-link',
-        label: project.bridgeProjectId ? '修改 sync-console 关联' : '关联 sync-console 项目 ID',
+        label: project.remoteProjectId ? '修改远端项目关联' : '关联远端项目 ID',
         icon: Link2,
-        hint: project.bridgeProjectId ? `当前：${project.bridgeProjectId}` : '远端 Claude（mac-1 / mac-2）运行时使用',
+        hint: project.remoteProjectId ? `当前：${project.remoteProjectId}` : '远端设备运行时使用',
         onSelect: () => {
           setMenu(null);
           setDialog({ kind: 'bridge', projectId: project.id, returnFocus });
@@ -251,7 +251,7 @@ export function ProjectSidebar() {
       },
     });
     return items;
-  }, [menu, menuProject, creating, bridgeNodeEnabled, closeMenu]);
+  }, [menu, menuProject, creating, remoteNodeEnabled, closeMenu]);
 
   // 菜单所属项目被移除（或列表刷新后不存在）时关闭菜单
   useEffect(() => {
@@ -438,7 +438,7 @@ export function ProjectSidebar() {
       )}
 
       {dialog?.kind === 'bridge' && dialogProject && (
-        <BridgeLinkDialog project={dialogProject} returnFocus={dialog.returnFocus} onClose={() => setDialog(null)} />
+        <RemoteLinkDialog project={dialogProject} returnFocus={dialog.returnFocus} onClose={() => setDialog(null)} />
       )}
 
       {dialog?.kind === 'remove' && dialogProject && (

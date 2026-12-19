@@ -1,0 +1,100 @@
+/* merge-queue · 合入队列小节（颜色一律取设计令牌） */
+
+.mq-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-entries li,
+.mq-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.mq-seq,
+.mq-change {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.mq-state {
+  color: var(--text-primary);
+}
+
+.mq-mine {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--signal-border);
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-size: 11px;
+}
+
+.mq-order {
+  margin: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.mq-bisection {
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--bg-inset);
+}
+
+.mq-bisection p {
+  margin: 0;
+}
+
+.mq-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.mq-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--st-warn);
+  border-radius: 6px;
+  background: var(--st-warn-soft);
+}
+
+.mq-scope legend {
+  padding: 0 4px;
+  color: var(--text-primary);
+}
+
+.mq-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mq-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mq-receipt {
+  padding: 8px 10px;
+  border: 1px solid var(--st-ok);
+  border-radius: 6px;
+  background: var(--st-ok-soft);
+}
+
+.mq-receipt p {
+  margin: 0 0 6px;
+}

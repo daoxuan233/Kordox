@@ -1,10 +1,16 @@
 /**
- * 侧栏底部 CLI 状态胶囊：agy、codex、远端 Claude 算力池。
+ * 侧栏底部 CLI 状态胶囊：本机 agy、codex，以及按工具汇总的远端算力池。
  *
  * - 数据：boot 就绪后读取一次 cli_status 与 node_status（并行、各自容错），之后由 `cli:status` / `node:status`
  *   事件整表替换（FE-09：事件由壳层全局事件桥 state/eventBridge.ts 只订阅一次；TopBar 节点入口、侧栏胶囊、
  *   看板与算力池共用本 store）。
- * - U-01：本机 `claude` 永远不作为本机可执行入口；Claude 只经 mac-bridge。
+ * - 本机胶囊（localPill）：按 executable 读取 cli_status；本机能否运行由安全策略的放置规则决定，后端以
+ *   localEnabled / disabledReason 报告，这里只如实呈现。
+ * - 远端胶囊（remotePill / remotePills）：中立的远端节点抽象——按工具匹配 node_status 中任意非本机传输的节点
+ *   （remoteNodesFor），不限定传输插件或节点 ID；传输通道状态取 cli_status 中与节点 runner 同名的通道行。
+ *   胶囊 ID 为 `<工具>@remote`（remotePillId）。远端节点尚未上报任何工具时（M1-F05 · M0·F07 R1 m3）不再以固定厂商名
+ *   占位：改按调用方传入的配置推导结果（configuredRemoteAgents：别名配置中默认落在远端设备上的角色所用工具）保留胶囊位；
+ *   没有上报、也没有可推导的配置时不显示远端胶囊位。
  * - 语气：run（有运行中的 span，带脉冲）/ ok / warn / err / idle（未记录、未启用、读取中）。
  * - 点击任意胶囊打开 NodesModal（ui.modal = 'nodes'，完整算力池页由 FE-07 接入）。
  */
@@ -12,12 +18,15 @@
 import { create } from 'zustand';
 import { ipc } from '../ipc/client';
 import { toAppError, type AppError } from '../ipc/errors';
-import type { CliStatus, NodeStatus } from '../ipc/types';
+import type { AliasSnapshot, CliStatus, NodeStatus } from '../ipc/types';
 import type { LoadStatus } from './projects';
 import { formatAbsoluteTime } from './sidebarTree';
 
 export type CliPillTone = 'ok' | 'run' | 'warn' | 'err' | 'idle';
-export type CliPillId = 'agy' | 'codex' | 'claude@mac-1';
+/** 远端算力池胶囊 ID：`<工具>@remote`（不绑定任何传输或节点）。 */
+export type RemotePillId = `${string}@remote`;
+/** 胶囊 ID：本机胶囊即工具的 executable（如 agy / codex），远端胶囊见 RemotePillId。 */
+export type CliPillId = string;
 
 export interface CliPill {
   id: CliPillId;
@@ -55,19 +64,94 @@ const INITIAL: CliStatusSnapshot = {
   nodesError: null,
 };
 
-/** 固定远端节点白名单（U-01）与默认优先顺序。 */
-export const CLAUDE_REMOTE_NODE = 'mac-1';
-export const CLAUDE_REMOTE_NODES = [CLAUDE_REMOTE_NODE, 'mac-2'] as const;
-export type ClaudeRemoteNode = (typeof CLAUDE_REMOTE_NODES)[number];
-export const CLAUDE_REMOTE_LABEL = 'Claude@mac-1 / mac-2';
+/* ───────────────────────── 远端节点抽象（中立） ───────────────────────── */
 
-export function claudeRemoteNodes(nodes: readonly NodeStatus[] | null) {
-  return CLAUDE_REMOTE_NODES.flatMap((id) => {
-    const node = nodes?.find((item) => item.id === id && item.runner === 'mac-bridge'
-      && item.agents.includes('claude') && item.providers.includes('anthropic'));
-    return node ? [{ ...node, id }] : [];
-  });
+/** 侧栏固定展示的本机工具胶囊（顺序即展示顺序）。 */
+export const LOCAL_PILL_EXECUTABLES: readonly string[] = ['agy', 'codex'];
+
+/** 远端节点探活鉴权失败时后端写入 node_status.detail 的错误码（bindings/ErrorCode.ts 的枚举值）。 */
+export const REMOTE_AUTH_FAILED_DETAIL = 'REMOTE_AUTH_FAILED';
+
+const REMOTE_PILL_SUFFIX = '@remote';
+
+/** 工具 → 远端算力池胶囊 ID。 */
+export function remotePillId(agent: string): RemotePillId {
+  return `${agent}${REMOTE_PILL_SUFFIX}`;
 }
+
+export function isRemotePillId(id: string): id is RemotePillId {
+  return id.length > REMOTE_PILL_SUFFIX.length && id.endsWith(REMOTE_PILL_SUFFIX);
+}
+
+/** 远端胶囊 ID → 工具；不是远端胶囊时返回 null。 */
+export function remotePillAgent(id: string): string | null {
+  return isRemotePillId(id) ? id.slice(0, -REMOTE_PILL_SUFFIX.length) : null;
+}
+
+/** 节点是否在远端（任意非本机传输）。 */
+export function isRemoteNode(node: Pick<NodeStatus, 'runner'>): boolean {
+  return node.runner !== 'local';
+}
+
+/** 可承载某工具（executable，如 claude）的远端节点：任意非本机传输，保持 node_status 顺序。 */
+export function remoteNodesFor(nodes: readonly NodeStatus[] | null | undefined, agent: string): NodeStatus[] {
+  return (nodes ?? []).filter((node) => isRemoteNode(node) && node.agents.includes(agent));
+}
+
+/**
+ * 首选远端节点：preferred（如角色默认节点）可承载该工具时取之（不论启用与否，是否回落由调用方判定），
+ * 否则取第一个已启用的可承载节点；都没有 → null。
+ */
+export function preferredRemoteNode(
+  nodes: readonly NodeStatus[] | null | undefined,
+  agent: string,
+  preferred: string | null = null,
+): NodeStatus | null {
+  const pool = remoteNodesFor(nodes, agent);
+  return pool.find((node) => node.id === preferred) ?? pool.find((node) => node.enabled) ?? null;
+}
+
+/**
+ * 从别名配置推导「应在远端运行」的工具（M1-F05 · M0·F07 R1 m3）：默认设备（RoleDefault.node）是非本机传输节点的
+ * 角色，取其默认别名的可执行程序；按角色顺序去重。快照缺失或没有落在远端的角色时为空数组（不臆造任何厂商）。
+ */
+export function configuredRemoteAgents(
+  snapshot: Pick<AliasSnapshot, 'roles' | 'aliases' | 'nodes'> | null | undefined,
+): string[] {
+  const agents: string[] = [];
+  for (const role of snapshot?.roles ?? []) {
+    const node = snapshot?.nodes.find((item) => item.id === role.default.node);
+    if (!node || !isRemoteNode(node)) continue;
+    const executable = snapshot?.aliases.find((alias) => alias.id === role.default.alias)?.executable;
+    if (executable && !agents.includes(executable)) agents.push(executable);
+  }
+  return agents;
+}
+
+/**
+ * 远端胶囊位对应的工具：远端节点上报的全部工具（按首次出现顺序）；没有任何上报时取 `configured`（调用方从角色 /
+ * 项目配置推导，见 configuredRemoteAgents）；两者都为空时返回空数组——不显示远端胶囊位，不以固定厂商名占位。
+ */
+export function remoteAgents(
+  nodes: readonly NodeStatus[] | null | undefined,
+  configured: readonly string[] = [],
+): string[] {
+  const agents: string[] = [];
+  for (const node of nodes ?? []) {
+    if (!isRemoteNode(node)) continue;
+    for (const agent of node.agents) if (!agents.includes(agent)) agents.push(agent);
+  }
+  if (agents.length > 0) return agents;
+  for (const agent of configured) if (agent !== '' && !agents.includes(agent)) agents.push(agent);
+  return agents;
+}
+
+/** 工具的展示名：首字母大写（claude → Claude）。 */
+export function agentLabel(agent: string): string {
+  return agent === '' ? agent : `${agent[0].toUpperCase()}${agent.slice(1)}`;
+}
+
+/* ───────────────────────── 胶囊（纯函数） ───────────────────────── */
 
 function attempt<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -81,21 +165,36 @@ function probeLine(at: number | null): string {
   return `最近探活：${at === null ? '未记录' : formatAbsoluteTime(at)}`;
 }
 
-function localPill(
-  id: 'agy' | 'codex',
+function nodeStateLabel(node: NodeStatus): string {
+  if (!node.enabled) return '未启用';
+  return node.online === true ? '在线' : node.online === false ? '离线' : '未记录';
+}
+
+/** 本机工具胶囊：cli_status 中该 executable 的行（读取失败 / 读取中 / 未记录均有对应状态）。 */
+export function localPill(
+  executable: string,
   cli: readonly CliStatus[] | null,
-  error: AppError | null,
+  error: AppError | null = null,
 ): CliPill {
-  const base = { id, label: id, running: 0 };
+  const base = { id: executable, label: executable, running: 0 };
   if (error) {
-    return { ...base, tone: 'warn', stateLabel: '状态未知', detail: `${id}：cli_status 读取失败（${error.code}）` };
+    return {
+      ...base,
+      tone: 'warn',
+      stateLabel: '状态未知',
+      detail: `${executable}：cli_status 读取失败（${error.code}）`,
+    };
   }
-  if (cli === null) return { ...base, tone: 'idle', stateLabel: '读取中…', detail: `${id}：正在读取 CLI 状态…` };
-  const entry = cli.find((c) => c.executable === id);
-  if (!entry) return { ...base, tone: 'idle', stateLabel: '未记录', detail: `${id}：cli_status 中没有该 CLI` };
+  if (cli === null) {
+    return { ...base, tone: 'idle', stateLabel: '读取中…', detail: `${executable}：正在读取 CLI 状态…` };
+  }
+  const entry = cli.find((c) => c.executable === executable);
+  if (!entry) {
+    return { ...base, tone: 'idle', stateLabel: '未记录', detail: `${executable}：cli_status 中没有该 CLI` };
+  }
 
   const lines = [
-    `${entry.display}（${id}）`,
+    `${entry.display}（${executable}）`,
     `路径：${entry.resolvedPath ?? '未记录'}${entry.programKind ? ` · ${entry.programKind}` : ''}`,
     `版本：${entry.version ?? '未记录'}`,
   ];
@@ -122,44 +221,55 @@ function localPill(
   }
 }
 
-function claudePill(
+/**
+ * 某工具的远端算力池胶囊：可承载该工具的远端节点（remoteNodesFor）汇总在线 / 运行情况，
+ * 并带上这些节点所用传输在 cli_status 中的通道行状态。
+ */
+export function remotePill(
+  agent: string,
   cli: readonly CliStatus[] | null,
   nodes: readonly NodeStatus[] | null,
-  nodesError: AppError | null,
+  nodesError: AppError | null = null,
 ): CliPill {
-  const pool = claudeRemoteNodes(nodes);
-  // Keep the legacy key for selectors and the single-node label for older snapshots.
-  const label = pool.length > 1 ? CLAUDE_REMOTE_LABEL : `Claude@${pool[0]?.id ?? CLAUDE_REMOTE_NODE}`;
-  const base = { id: 'claude@mac-1' as const, label, running: 0 };
-  const u01 = 'U-01：本机 claude 已禁用（不探测、不调用），Claude 只经 mac-bridge 在 mac-1 / mac-2 远端运行。';
+  const name = agentLabel(agent);
+  const pool = remoteNodesFor(nodes, agent);
+  const label = pool.length === 1 ? `${name}@${pool[0].id}` : `${name} · 远端`;
+  const base = { id: remotePillId(agent), label, running: 0 };
   if (nodesError) {
-    return { ...base, tone: 'warn', stateLabel: '状态未知', detail: `node_status 读取失败（${nodesError.code}）\n${u01}` };
+    return { ...base, tone: 'warn', stateLabel: '状态未知', detail: `远端设备状态读取失败（${nodesError.code}）` };
   }
-  if (nodes === null) return { ...base, tone: 'idle', stateLabel: '读取中…', detail: `正在读取节点状态…\n${u01}` };
-  if (pool.length === 0) return { ...base, tone: 'idle', stateLabel: '未配置', detail: `没有可承载 Claude 的远端 Mac 节点\n${u01}` };
+  if (nodes === null) return { ...base, tone: 'idle', stateLabel: '读取中…', detail: '正在读取远端设备状态…' };
+  if (pool.length === 0) {
+    return { ...base, tone: 'idle', stateLabel: '未配置', detail: `没有可承载 ${name} 的远端设备` };
+  }
 
-  const bridge = cli?.find((c) => c.executable === 'mac-bridge') ?? null;
+  const channels = [...new Set(pool.map((node) => node.runner))].flatMap((transport) => {
+    const row = cli?.find((c) => c.executable === transport);
+    return row ? [row] : [];
+  });
   const lines = pool.flatMap((node) => [
-    `${node.id}：${!node.enabled ? '未启用' : node.online === true ? '在线' : node.online === false ? '离线' : '未记录'} · 运行 ${node.runningSpans}`,
+    `${node.id}：${nodeStateLabel(node)} · 运行 ${node.runningSpans}`,
     ...(node.detail ? [node.detail] : []),
     probeLine(node.lastProbeAt),
   ]);
-  if (bridge) lines.push(`mac-bridge：${bridge.state}${bridge.detail ? ` · ${bridge.detail}` : ''}`);
-  lines.push(u01);
+  for (const channel of channels) {
+    lines.push(`远端传输 ${channel.display}：${channel.state}${channel.detail ? ` · ${channel.detail}` : ''}`);
+  }
   const detail = lines.join('\n');
   const running = pool.reduce((sum, node) => sum + Math.max(0, node.runningSpans), 0);
   const enabled = pool.filter((node) => node.enabled);
   const online = enabled.filter((node) => node.online === true);
 
-  if (nodes.some((node) => node.runner === 'mac-bridge' && node.detail === 'BRIDGE_AUTH_FAILED')) {
+  if (pool.some((node) => node.detail === REMOTE_AUTH_FAILED_DETAIL)) {
     return { ...base, running, tone: 'warn', stateLabel: '鉴权失败', detail };
   }
   if (enabled.length === 0) return { ...base, tone: 'idle', stateLabel: '未启用', detail };
-  if (bridge && (bridge.state === 'missing' || bridge.state === 'error')) {
-    return { ...base, running, tone: 'warn', stateLabel: 'bridge 异常', detail };
+  if (channels.some((channel) => channel.state === 'missing' || channel.state === 'error')) {
+    return { ...base, running, tone: 'warn', stateLabel: '传输异常', detail };
   }
   if (online.length === 0) {
-    return enabled.some((node) => node.online === null) ? { ...base, running, tone: 'idle', stateLabel: '未记录', detail }
+    return enabled.some((node) => node.online === null)
+      ? { ...base, running, tone: 'idle', stateLabel: '未记录', detail }
       : { ...base, running, tone: 'err', stateLabel: '离线', detail };
   }
   if (online.length < pool.length) {
@@ -170,18 +280,36 @@ function claudePill(
     : { ...base, tone: 'ok', stateLabel: '在线', detail };
 }
 
-/** cli_status + node_status → 三个胶囊（纯函数）。 */
+/**
+ * 远端算力池胶囊：远端节点上报的每个工具一枚（remoteAgents 顺序）；尚无上报时按 `configured`（配置推导）保留胶囊位，
+ * 都没有时不出现。
+ */
+export function remotePills(
+  cli: readonly CliStatus[] | null,
+  nodes: readonly NodeStatus[] | null,
+  nodesError: AppError | null = null,
+  configured: readonly string[] = [],
+): CliPill[] {
+  return remoteAgents(nodes, configured).map((agent) => remotePill(agent, cli, nodes, nodesError));
+}
+
+/**
+ * cli_status + node_status → 本机胶囊（LOCAL_PILL_EXECUTABLES）+ 远端算力池胶囊（纯函数）。
+ * `configured`：远端节点尚未上报工具时用于保留远端胶囊位的配置推导结果（见 configuredRemoteAgents）。
+ */
 export function summarizeCliPills(
   cli: readonly CliStatus[] | null,
   nodes: readonly NodeStatus[] | null,
   errors: { cli?: AppError | null; nodes?: AppError | null } = {},
+  configured: readonly string[] = [],
 ): CliPill[] {
   return [
-    localPill('agy', cli, errors.cli ?? null),
-    localPill('codex', cli, errors.cli ?? null),
-    claudePill(cli, nodes, errors.nodes ?? null),
+    ...LOCAL_PILL_EXECUTABLES.map((executable) => localPill(executable, cli, errors.cli ?? null)),
+    ...remotePills(cli, nodes, errors.nodes ?? null, configured),
   ];
 }
+
+/* ───────────────────────── store ───────────────────────── */
 
 export const useCliStatusStore = create<CliStatusStore>()((set, get) => ({
   ...INITIAL,

@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/kordox-ctx-mcp", "binaries/ast-grep"],
+    "resources": ["sidecars/ast-grep.LICENSE.txt"]
+  }
+}

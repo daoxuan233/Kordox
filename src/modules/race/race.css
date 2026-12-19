@@ -1,0 +1,183 @@
+/* race · 竞速 / 定时竞速 / 战绩 / 路由学习与路由建议（颜色一律取设计令牌） */
+
+.rc-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rc-spec,
+.rc-editor,
+.rc-report-body,
+.rc-fires {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rc-spec textarea,
+.rc-field input,
+.rc-report-query input {
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.rc-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.rc-fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+}
+
+.rc-fieldset legend {
+  padding: 0 4px;
+  color: var(--text-primary);
+}
+
+.rc-seat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rc-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rc-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.rc-schedule-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rc-schedule-title {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-state {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.rc-meta {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.rc-digest {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.rc-fires-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+}
+
+.rc-report-query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rc-table-wrap {
+  overflow-x: auto;
+}
+
+.rc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.rc-table th,
+.rc-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rc-table th {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.rc-table tr[data-won='true'] td {
+  background: var(--st-ok-soft);
+}
+
+.rc-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+
+.rc-switch input:disabled + span {
+  color: var(--text-muted);
+}
+
+.rc-suggest-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rc-applied {
+  padding: 0 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}

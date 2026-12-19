@@ -3,11 +3,11 @@ name: Desktop and asnode builds
 on:
   push:
     branches: ['main']
-    tags: ['v*']
+    tags: ['v0.2.1-public']
   workflow_dispatch:
     inputs:
       frontend_gates:
-        description: Run copy lint and bundle budget checks
+        description: Run frontend lint and bundle budget checks
         type: boolean
         default: true
 
@@ -15,7 +15,19 @@ permissions:
   contents: write
 
 jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - run: npm run lint:oss
+      - if: ${{ !cancelled() }}
+        run: npm run lint:secrets
+
   build:
+    needs: hygiene
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +58,7 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - run: node scripts/version-consistency.mjs --check
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -54,9 +67,28 @@ jobs:
         shell: bash
         run: |
           "target/release/${{ matrix.executable }}" --version
+      - name: Build and stage the context MCP sidecar
+        shell: bash
+        run: |
+          TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+          test -n "$TRIPLE"
+          cargo build --release --locked -p kordox-ctx-mcp --target "$TRIPLE"
+          suffix=""
+          if [ "${{ runner.os }}" = "Windows" ]; then suffix=".exe"; fi
+          mkdir -p src-tauri/binaries
+          staged="src-tauri/binaries/kordox-ctx-mcp-${TRIPLE}${suffix}"
+          cp "target/$TRIPLE/release/kordox-ctx-mcp${suffix}" "$staged"
+          if [ "${{ runner.os }}" != "Windows" ]; then chmod +x "$staged"; fi
+      # 联网于发布产线: never regenerate the reviewed lock during a release.
+      - name: Verify and stage ast-grep
+        shell: bash
+        run: |
+          TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+          test -n "$TRIPLE"
+          node scripts/fetch-ast-grep.mjs --triple "$TRIPLE" --out src-tauri/binaries
       - uses: tauri-apps/tauri-action@v0
         with:
-          args: --bundles ${{ matrix.bundles }}
+          args: --config src-tauri/tauri.release.conf.json --bundles ${{ matrix.bundles }}
       - name: Verify and stage installers
         shell: bash
         run: |
@@ -72,10 +104,14 @@ jobs:
           find target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} release-files/ \;
           cp "target/release/${{ matrix.executable }}" "release-files/${{ matrix.node_asset }}"
           ls -la release-files
-      - name: Check frontend copy and bundle budget
+      - name: Check production bundle for mocks
+        run: npm run assert:no-mock
+      - name: Check frontend lint and bundle budget
         if: github.event_name == 'push' || inputs.frontend_gates
         run: |
           node scripts/fe-lint-copy.mjs
+          node scripts/fe-lint-tokens.mjs
+          node scripts/fe-svg-lint.mjs
           node scripts/fe-bundle-budget.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -83,13 +119,90 @@ jobs:
           if-no-files-found: error
           path: release-files/
 
+  android:
+    needs: hygiene
+    if: github.ref == 'refs/tags/v0.2.1-public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      KORDOX_COMPANION_BASE: /
+      VITE_COMPANION_RP_ID: ${{ vars.KORDOX_COMPANION_RP_ID }}
+      KORDOX_COMPANION_RP_ID: ${{ vars.KORDOX_COMPANION_RP_ID }}
+      KORDOX_ANDROID_APP_ID: ${{ vars.KORDOX_ANDROID_APP_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: |
+            companion/package-lock.json
+            companion-shell/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Install pinned Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdkmanager" --licenses > /dev/null)
+          "$sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - run: node scripts/companion-apk.mjs --check-deps
+      - run: node --test scripts/secret-scan.test.mjs
+      - run: node scripts/secret-scan.mjs
+      - name: Assemble and verify signed release APK
+        env:
+          KORDOX_ANDROID_KEYSTORE_B64: ${{ secrets.KORDOX_ANDROID_KEYSTORE_B64 }}
+          KORDOX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KORDOX_ANDROID_KEYSTORE_PASSWORD }}
+          KORDOX_ANDROID_KEY_ALIAS: ${{ secrets.KORDOX_ANDROID_KEY_ALIAS }}
+          KORDOX_ANDROID_KEY_PASSWORD: ${{ secrets.KORDOX_ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KORDOX_ANDROID_KEYSTORE_B64"
+          test -n "$KORDOX_ANDROID_KEYSTORE_PASSWORD"
+          test -n "$KORDOX_ANDROID_KEY_ALIAS"
+          test -n "$KORDOX_ANDROID_KEY_PASSWORD"
+          umask 077
+          KORDOX_ANDROID_KEYSTORE_FILE=$(mktemp "$RUNNER_TEMP/kordox-android.XXXXXXXX")
+          export KORDOX_ANDROID_KEYSTORE_FILE
+          trap 'rm -f -- "$KORDOX_ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$KORDOX_ANDROID_KEYSTORE_B64" | base64 --decode > "$KORDOX_ANDROID_KEYSTORE_FILE"
+          unset KORDOX_ANDROID_KEYSTORE_B64
+          node scripts/companion-apk.mjs build --release
+      - name: Stage only the signed APK and its checksum
+        run: |
+          cd target/companion-apk
+          sha256sum --check SHA256SUMS
+          sha256sum kordox-companion-*-release.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files-android
+          path: |
+            target/companion-apk/kordox-companion-*-release.apk
+            target/companion-apk/SHA256SUMS
+          if-no-files-found: error
+
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, android]
+    if: github.ref == 'refs/tags/v0.2.1-public'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          pattern: release-files-*
           path: release-assets
           merge-multiple: true
       - name: Generate checksums
@@ -101,7 +214,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: Kordox ${{ github.ref_name }}
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: .github/release-notes/v0.2.1-public.md
           draft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-assets/*

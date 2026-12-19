@@ -3,7 +3,9 @@ use tauri::State;
 
 use crate::{
     error::{AppError, ErrorCode},
-    ipc::dto::{Settings, SettingsUpdateReq},
+    ipc::dto::{FeatureSettings, Settings, SettingsUpdateReq},
+    storage::{repo::settings::FEATURE_SETTING_KEYS, Storage},
+    trace_recorder::TraceRecorder,
     AppState,
 };
 
@@ -13,11 +15,81 @@ pub async fn settings_get(state: State<'_, AppState>) -> Result<Settings, AppErr
 }
 
 #[tauri::command]
+pub async fn feature_setting_set(
+    key: String,
+    value: Value,
+    state: State<'_, AppState>,
+) -> Result<FeatureSettings, AppError> {
+    apply_feature_setting(&state.storage, key, value).await
+}
+
+#[doc(hidden)]
+pub async fn apply_feature_setting(
+    storage: &Storage,
+    key: String,
+    value: Value,
+) -> Result<FeatureSettings, AppError> {
+    storage.feature_setting_set(&key, value).await
+}
+
+#[tauri::command]
+pub async fn trace_record_enabled_get(
+    project_id: String,
+    recorder: State<'_, TraceRecorder>,
+) -> Result<bool, AppError> {
+    recorder.enabled(&project_id).await
+}
+
+#[tauri::command]
+pub async fn trace_record_enabled_set(
+    project_id: String,
+    enabled: bool,
+    recorder: State<'_, TraceRecorder>,
+) -> Result<bool, AppError> {
+    recorder.set_enabled(&project_id, enabled).await
+}
+
+#[tauri::command]
+pub async fn trace_inspect(
+    project_id: String,
+    run_id: String,
+    recorder: State<'_, TraceRecorder>,
+) -> Result<String, AppError> {
+    recorder.inspect(&project_id, &run_id).await
+}
+
+#[tauri::command]
 pub async fn settings_update(req: Value, state: State<'_, AppState>) -> Result<Settings, AppError> {
-    state.storage.settings_update(decode_patch(req)?).await
+    apply_settings_patch(&state.storage, req).await
+}
+
+#[doc(hidden)]
+pub async fn apply_settings_patch(storage: &Storage, req: Value) -> Result<Settings, AppError> {
+    let patch = decode_patch(req)?;
+    if let Some(seat) = patch.revoke_seat {
+        storage.revoke_seat(seat).await?;
+        return storage.settings_get().await;
+    }
+    storage.settings_update(patch).await
 }
 
 fn decode_patch(req: Value) -> Result<SettingsUpdateReq, AppError> {
+    for key in FEATURE_SETTING_KEYS {
+        if req.get(key).is_some() {
+            return Err(AppError::new(
+                ErrorCode::InvalidArgument,
+                format!("{key}: use feature_setting_set instead of settings_update"),
+            ));
+        }
+    }
+    if req.get("revokeSeat").is_some_and(|value| !value.is_null())
+        && req.as_object().is_some_and(|patch| patch.len() != 1)
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidArgument,
+            "Revoke a seat separately from other settings",
+        ));
+    }
     // Decode inside the command so R3Limit rejection has the structured IPC error code.
     if req
         .pointer("/review/r3Limit")

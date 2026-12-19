@@ -1,0 +1,22 @@
+{
+  "candidates": [
+    {
+      "kind": "soft_rule",
+      "title": "Review retry behavior",
+      "rationale": "Intent requires review.",
+      "pathPrefix": "src/",
+      "payload": { "markdown": "Check that retries do not duplicate entries." }
+    },
+    {
+      "kind": "regression_test",
+      "title": "Test retry count",
+      "rationale": "The counter must be stable.",
+      "pathPrefix": "src/",
+      "payload": {
+        "path": "tests/retry.rs",
+        "language": "rust",
+        "content": "#[test]\nfn retry() { assert_eq!(1, 1); }\n"
+      }
+    }
+  ]
+}

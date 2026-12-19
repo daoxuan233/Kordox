@@ -25,12 +25,14 @@ import { FILES_PAGE_LIMIT } from '../../sidebar/ProjectFilesPanel';
 import { DRAWER_RESIZE_LABEL, keyboardDrawerWidth } from '../DrawerResizeHandle';
 import { AuditReplayPanel } from '../AuditReplayPanel';
 import { pickExportPath } from '../pickExportPath';
-import { RightDrawer } from '../RightDrawer';
+import { DRAWER_BODY_ID, RightDrawer } from '../RightDrawer';
 
 const fake = vi.hoisted(() => ({
   ipc: {
     artifactRead: vi.fn(), projectFiles: vi.fn(), auditLogsQuery: vi.fn(), orchExportBundle: vi.fn(),
     projectWorktreeList: vi.fn(), projectWorktreeDiscard: vi.fn(),
+    // 审计复盘的「审批与哈希链审计」子页签（只读）；缺省停在通用视图，这两个桩只兜底
+    approvalAuditList: vi.fn(), approvalAuditVerify: vi.fn(),
   },
   mode: vi.fn(),
   save: vi.fn(),
@@ -50,7 +52,7 @@ const PROJECT: Project = {
   uiCollapsed: false,
   sortOrder: 0,
   createdAt: 0,
-  bridgeProjectId: 'arr-m1',
+  remoteProjectId: 'arr-m1',
 };
 
 const SESSION: SessionSummary = {
@@ -99,6 +101,16 @@ function separator(): HTMLElement {
   return screen.getByRole('separator', { name: DRAWER_RESIZE_LABEL });
 }
 
+/**
+ * 抽屉外层 tabpanel（#drawer-body，对应「抽屉面板」tablist）。审计面板内部的子视图也是 tabpanel（F06 R1 m1），
+ * 所以不能再用单一 getByRole('tabpanel')：仍按 tabpanel 角色查询（可访问树中可见），再按 DRAWER_BODY_ID 精确取外层。
+ */
+function drawerTabpanel(): HTMLElement {
+  const panel = screen.getAllByRole('tabpanel').find((item) => item.id === DRAWER_BODY_ID);
+  if (!panel) throw new Error(`缺少抽屉外层 tabpanel #${DRAWER_BODY_ID}`);
+  return panel;
+}
+
 beforeAll(() => {
   // jsdom 未必提供 PointerEvent：以 MouseEvent 补齐（React 的 onPointerDown 只依赖事件名与 clientX / button）
   if (typeof window.PointerEvent === 'undefined') {
@@ -127,6 +139,8 @@ beforeEach(() => {
   fake.mode.mockReturnValue('mock');
   fake.ipc.auditLogsQuery.mockResolvedValue({ items: [], total: 0 });
   fake.ipc.projectWorktreeList.mockResolvedValue([]);
+  fake.ipc.approvalAuditList.mockResolvedValue([]);
+  fake.ipc.approvalAuditVerify.mockResolvedValue({ checked: 1, head_seq: 1, head_hash: '0'.repeat(64), first_broken_seq: null });
   fake.ipc.projectFiles.mockImplementation(async () => ({ items: FILES, nextCursor: null, truncated: false }));
   fake.ipc.artifactRead.mockImplementation(async (req: { projectId: string; relPath: string }) => ({
     projectId: req.projectId,
@@ -271,7 +285,9 @@ describe('RightDrawer · 关闭与面板切换', () => {
     const tabs = within(tablist).getAllByRole('tab');
     expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['产物预览', '项目文件', '审计复盘', '壳层组件样例']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[0].id);
+    expect(tabs.map((tab) => tab.getAttribute('aria-controls'))).toEqual(tabs.map(() => DRAWER_BODY_ID));
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1); // 产物面板内没有嵌套 tabpanel
+    expect(drawerTabpanel().getAttribute('aria-labelledby')).toBe(tabs[0].id);
 
     fireEvent.click(within(tablist).getByRole('tab', { name: '项目文件' }));
     expect(useUiStore.getState().drawer).toBe('files');
@@ -284,12 +300,20 @@ describe('RightDrawer · 关闭与面板切换', () => {
     fireEvent.keyDown(tabs[1], { key: 'ArrowRight' });
     expect(useUiStore.getState().drawer).toBe('audit');
     expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0, -1]);
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[2].id);
+    expect(drawerTabpanel().getAttribute('aria-labelledby')).toBe(tabs[2].id);
     await waitFor(() => expect(document.activeElement).toBe(tabs[2]));
     await screen.findByText('没有符合条件的审计记录。');
+    // 审计面板的子视图也是 tabpanel（由面板内「审计视图」tablist 控制），嵌套在外层抽屉 tabpanel 之内、各自关联自己的 tab
+    const outer = drawerTabpanel();
+    expect(outer.getAttribute('aria-labelledby')).toBe(tabs[2].id);
+    const inner = within(outer).getByRole('tabpanel', { name: '通用审计与复盘' });
+    expect(inner).not.toBe(outer);
+    expect(inner.getAttribute('aria-labelledby')).toBe(within(outer).getByRole('tab', { name: '通用审计与复盘' }).id);
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(2); // 外层抽屉 + 当前审计子视图（隐藏的审批子视图不计入）
     fireEvent.keyDown(tabs[2], { key: 'End' });
     expect(useUiStore.getState().drawer).toBe('showcase');
-    expect(screen.getByRole('heading', { name: 'Toast · 四种语气' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Toast · 四种语气' })).toBeTruthy();
+    expect(drawerTabpanel().getAttribute('aria-labelledby')).toBe(tabs[3].id);
     fireEvent.keyDown(tabs[3], { key: 'ArrowLeft' });
     expect(useUiStore.getState().drawer).toBe('audit');
     fireEvent.keyDown(tabs[2], { key: 'Home' });
@@ -348,7 +372,7 @@ describe('AuditReplayPanel', () => {
       outputPath: 'D:\\replays\\m4.zip', filesCount: 6, bytes: 4096, manifestSha256: 'f'.repeat(64),
     });
     render(<RightDrawer />);
-    fireEvent.click(screen.getByRole('button', { name: '导出当前编排复盘包 (.zip)' }));
+    fireEvent.click(await screen.findByRole('button', { name: '导出当前编排复盘包 (.zip)' }));
     const input = await screen.findByRole('textbox', { name: '保存路径' }) as HTMLInputElement;
     expect(input.value).toBe('replay-active-or-latest.zip');
     expect(document.activeElement).toBe(input);
@@ -391,7 +415,9 @@ describe('AuditReplayPanel', () => {
       ...finished, id: 'wt-active', runId: 'run-active', branch: 'arrangement/active', runState: 'execution',
     };
     fake.ipc.projectWorktreeList.mockResolvedValueOnce([finished, active]).mockResolvedValueOnce([{ ...finished, discardedAt: 2 }, active]);
-    fake.ipc.projectWorktreeDiscard.mockResolvedValue(undefined);
+    const confirm = { reason: 'discard_worktree', digest: 'a'.repeat(64) };
+    const challenge = { code: 'CONFIRMATION_REQUIRED', message: '确认丢弃', detail: confirm, retryable: false };
+    fake.ipc.projectWorktreeDiscard.mockRejectedValueOnce(challenge).mockRejectedValueOnce(challenge).mockResolvedValueOnce(undefined);
     const { container } = render(<AuditReplayPanel projectId={PROJECT.id} runId={null} />);
     const list = await screen.findByRole('list', { name: '工作树列表' });
     expect(list.textContent).toContain('abcdef12');
@@ -402,14 +428,16 @@ describe('AuditReplayPanel', () => {
     fireEvent.click(trigger);
     let dialog = screen.getByRole('alertdialog', { name: /丢弃工作树.*arrangement\/finished/ });
     expect(dialog.textContent).toContain('未提交的文件');
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: '确认丢弃工作树' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
-    expect(fake.ipc.projectWorktreeDiscard).not.toHaveBeenCalled();
+    expect(fake.ipc.projectWorktreeDiscard).toHaveBeenCalledExactlyOnceWith({ worktreeId: finished.id });
     fireEvent.click(trigger);
     dialog = screen.getByRole('alertdialog');
     expect(container.innerHTML).not.toMatch(/--confirm/i);
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: '确认丢弃工作树' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByRole('button', { name: '确认丢弃工作树' }));
     await screen.findByText('已丢弃', { exact: true });
-    expect(fake.ipc.projectWorktreeDiscard).toHaveBeenCalledExactlyOnceWith({ worktreeId: finished.id, confirmed: true });
+    expect(fake.ipc.projectWorktreeDiscard).toHaveBeenLastCalledWith({ worktreeId: finished.id, confirm });
     expect(fake.ipc.projectWorktreeList.mock.calls).toEqual([[{ projectId: PROJECT.id }], [{ projectId: PROJECT.id }]]);
     expect(within(list).queryByRole('button')).toBeNull();
   });

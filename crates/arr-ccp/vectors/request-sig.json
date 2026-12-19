@@ -1,0 +1,130 @@
+[
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "valid",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": true
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746570222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.step",
+    "name": "m",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d32227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "p",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-2"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d32222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "rid",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-2",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226161616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "sid",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "aaababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-2",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d32222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "did",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030317d",
+    "method": "run.stop",
+    "name": "ts",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufAhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000001,
+    "valid": false
+  },
+  {
+    "device_id": "demo-phone-1",
+    "message_hex": "6b6f72646f782e6363702e7265712e76311f7b22646964223a2264656d6f2d70686f6e652d31222c226d223a2272756e2e73746f70222c2270223a7b2265787065637465645374617465223a2272756e6e696e67222c2272756e4964223a2272756e2d31227d2c22726964223a2264656d6f2d726571756573742d31222c22736964223a226162616261626162616261626162616261626162616261626162616261626162222c227473223a313736353235303030303030307d",
+    "method": "run.stop",
+    "name": "sig",
+    "params": {
+      "expectedState": "running",
+      "runId": "run-1"
+    },
+    "request_id": "demo-request-1",
+    "session_id_hex": "abababababababababababababababab",
+    "sig_b64url": "9kufBufBhKaU6Bbf8TVGS2s75WlkzdECOSt9MKQxNUZM3u1rsOLf2jj6HWYx9XbhtX-Iik7ZcfGeEeqFtjmFVg",
+    "spki_b64url": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETz7UY8HsrrAJSK9HNLVWRrJCDLVrVit3j5V6cISpnMG8MAZz8rj8-7L8nIyUcR-3_RdV9O9UW6saGaNoY-_1Hg",
+    "ts": 1765250000000,
+    "valid": false
+  }
+]

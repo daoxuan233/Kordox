@@ -33,7 +33,7 @@ describe('Toast', () => {
       toast.info('提示一条');
       toast.success('保存成功');
       toast.warn('代理未配置', { code: 'AGY_PROXY_PRECONDITION', message: '请配置 HTTPS_PROXY' });
-      toast.error('鉴权失败', { code: 'BRIDGE_AUTH_FAILED' });
+      toast.error('鉴权失败', { code: 'REMOTE_AUTH_FAILED' });
     });
     const items = Array.from(live.querySelectorAll<HTMLElement>('.toast'));
     expect(items.map((item) => item.className)).toEqual([
@@ -44,7 +44,7 @@ describe('Toast', () => {
     ]);
     const alert = within(live).getByRole('alert');
     expect(alert.textContent).toContain('鉴权失败');
-    expect(within(alert).getByText('BRIDGE_AUTH_FAILED').tagName).toBe('CODE');
+    expect(within(alert).getByText('REMOTE_AUTH_FAILED').tagName).toBe('CODE');
     expect(within(live).getByText('请配置 HTTPS_PROXY')).toBeTruthy();
   });
 

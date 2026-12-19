@@ -1,0 +1,40 @@
+[package]
+name = "arr-mod-companion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+test-hooks = []
+
+[dependencies]
+arr-kernel-api = { path = "../../arr-kernel-api" }
+async-trait = "0.1"
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-util = { version = "0.7", default-features = false }
+tracing = "0.1"
+url = "2"
+webpki-roots = "1"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+keepawake = "0.6.1"
+
+[dev-dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "tracing-log"] }

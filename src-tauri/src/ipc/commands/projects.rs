@@ -36,7 +36,10 @@ pub async fn project_worktree_discard(
     req: ProjectWorktreeDiscardReq,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
-    state.worktrees.discard(&state.storage, req).await
+    state
+        .worktrees
+        .discard_as(&state.storage, super::desktop_owner(), req)
+        .await
 }
 
 #[tauri::command]

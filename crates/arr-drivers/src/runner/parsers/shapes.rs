@@ -1,24 +1,7 @@
 use serde_json::Value;
 
-use crate::runner::contract::{ParserCapabilities as SpanCapabilities, ShapeType};
-
-/// Parser support, independent of which fields were present in an individual run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ParserCapabilities {
-    /// The frozen capability flags persisted with the span and exposed via IPC.
-    pub span: SpanCapabilities,
-    pub has_tool_events: bool,
-    pub has_remote_task: bool,
-}
-
-impl ParserCapabilities {
-    pub const fn has_structured_usage(&self) -> bool {
-        self.span.usage
-    }
-}
-
-/// Emitted agy write tools verified in stream-json captures, not init.tools.
-pub const AGY_WRITE_TOOL_NAMES: &[&str] = &["write_file", "edit_file"];
+use crate::runner::contract::ShapeType;
+pub use arr_kernel_api::exec::{ParserCapabilities, AGY_WRITE_TOOL_NAMES};
 
 pub(super) fn agy_tool(name: &str, parameters: &Value) -> (ShapeType, Option<String>) {
     // Both observed write tools report their target as Path.

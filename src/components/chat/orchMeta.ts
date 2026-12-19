@@ -8,13 +8,19 @@
  * - D4：`effective(Rk) = master ∧ rk`（§1.4）；R1 / R2 各最多 2 轮；R3 上限 = r3Limit + r3ExtraRounds（§1.5）。
  * - 提案结构：从 span 原话中取**最后一个**信息串为 `json arrangement-plan/v1` 的围栏块（§1.9）；解析失败返回 null，
  *   调用方回落到 `StepView.outputSummary`，不猜测、不改写。
+ * - 风险标记（M0-F03 · `TaskCardView.riskFlags` = `risk_flags_json`）：非空即「带风险通过」；已知标记映射为自然中文
+ *   标题与说明，未收录的标记合并为「其他风险标记」，界面不暴露内部编码。
+ * - 决策选项文案：后端 label 为中文时原样使用；评审门禁耗尽（DAG 运行时）下发的英文 label 按选项类型换成
+ *   自然中文（不改变选项集合、顺序与禁用状态）。
+ *
+ * M1-F01（入口 JS 预算）：本模块在入口包内；只被懒加载卡片使用的规则已原样迁出，随卡片 chunk 按需加载——
+ *   决策卡（选项 / 禁用原因文案、熔断轮次、远端确认、处理方回显、批注计数）→ decisionMeta.ts；
+ *   双提案对比卡（arrangement-plan/v1 解析、要点来源标注、严重度计数）→ proposalMeta.ts。
  */
 
 import { isTerminalOrchestrationState } from '../../ipc/types';
 import type {
   CardExecState,
-  DecisionChoiceKind,
-  DecisionKind,
   DecisionView,
   OrchestrationRunView,
   OrchestrationState,
@@ -32,6 +38,7 @@ import type {
   TaskCardStage,
   TaskCardView,
 } from '../../ipc/types';
+import { RISK_PASS_LABEL, hasRiskPass, riskFlagItems, riskFlagsOf } from './riskFlags';
 import { aliasLabel, roleLabel, type BadgeTone } from './spanMeta';
 
 /** R1 / R2 每道门最多 2 轮（§1.4；`revise_once` 可让 R2 追加 1 轮，显示时取 max）。 */
@@ -115,7 +122,10 @@ export function r2Tone(result: R2Result | null): BadgeTone {
 export const EXEC_STATE_LABEL: Readonly<Record<CardExecState, string>> = {
   pending: '待执行',
   running: '执行中',
-  reviewing: 'R3 审查中',
+  // 执行完成后运行项目验证命令（B09：running → verifying → reviewing / passed；验证失败回到 running 自动修复）
+  verifying: '验证中',
+  // 内置流水线为 R3 交付审查；自定义流程中被审阅门禁管控的节点完成后同样进入此态（B04 finish → reviewing）
+  reviewing: '评审中',
   passed: '已通过',
   fused: '已熔断',
   accepted: '带分歧采纳',
@@ -130,6 +140,7 @@ export const EXEC_STATE_ORDER: readonly CardExecState[] = [
   'accepted',
   'fused',
   'reviewing',
+  'verifying',
   'running',
   'pending',
   'failed',
@@ -137,12 +148,18 @@ export const EXEC_STATE_ORDER: readonly CardExecState[] = [
   'not_run',
 ];
 
+/** 任务卡仍在流转（未到结论）：待执行 / 执行中 / 验证中 / 评审中。 */
+export function isActiveExecState(state: CardExecState): boolean {
+  return state === 'pending' || state === 'running' || state === 'verifying' || state === 'reviewing';
+}
+
 export function execStateTone(state: CardExecState): BadgeTone {
   switch (state) {
     case 'passed':
     case 'accepted':
       return 'ok';
     case 'running':
+    case 'verifying':
     case 'reviewing':
       return 'run';
     case 'fused':
@@ -158,30 +175,6 @@ export const CHANGE_KIND_LABEL: Readonly<Record<SandboxChangeKind, string>> = {
   added: '新增',
   modified: '修改',
   deleted: '删除',
-};
-
-export const DECISION_KIND_LABEL: Readonly<Record<DecisionKind, string>> = {
-  d4_plan_dispute: 'D4 方案分歧',
-  d4_taskcard_dispute: 'D4 任务卡分歧',
-  r3_fuse: 'R3 熔断',
-  step_failure: '步骤失败',
-  plan_invalid: '输出契约无效',
-  app_restarted: '应用重启',
-};
-
-/** 回执兜底文案（options 中找不到所选项时使用；渲染选项本身一律用后端 label，不自造）。 */
-export const CHOICE_LABEL: Readonly<Record<DecisionChoiceKind, string>> = {
-  synthesize_with_dispute: '综合并逐条标注分歧',
-  adopt_claude: '采纳 Claude 提案',
-  adopt_gemini: '采纳 Gemini 提案',
-  force_dispatch: '按当前卡强制派发',
-  revise_once: '追加 1 轮 R2 修订',
-  authorize_extra_round: '授权追加 1 轮 R3',
-  accept_current: '采纳当前产出（保留在沙箱）',
-  replan: '重新规划',
-  retry_step: '重试该步骤（新建 span）',
-  resume: '恢复中断的步骤（新建 span）',
-  stop: '停止编排',
 };
 
 /* ───────────────────────── 门禁快照（§1.4） ───────────────────────── */
@@ -206,7 +199,7 @@ export function effectiveGates(review: ReviewConfig): GateSnapshot {
 }
 
 export function gateSummary(review: ReviewConfig): string {
-  if (!review.master) return '总闸关 · R1 / R2 / R3 已短路 · 保留 Gemini 独立提案';
+  if (!review.master) return '总闸关 · R1 / R2 / R3 已短路 · 保留审查独立提案';
   const gates = effectiveGates(review);
   const on = (value: boolean): string => (value ? '开' : '关');
   return `总闸开 · R1 ${on(gates.r1)} · R2 ${on(gates.r2)} · R3 ${gates.r3 ? `开（上限 ${gates.r3Limit} 轮）` : '关'}`;
@@ -306,19 +299,19 @@ export function stepPhrase(run: OrchestrationRunView, step: StepView): string {
       return '中控边界复核分级…';
     case 'proposal': {
       const node = run.route.find((entry) => entry.role === 'claude')?.node ?? '未记录';
-      return `并行 Planning：Claude（${node}）+ Gemini 独立提案…`;
+      return `并行 Planning：规划席位（${node}）+ 审查席位独立提案…`;
     }
     case 'r1_review':
-      return `R1 互审 第 ${step.round}/${Math.max(REVIEW_MAX_ROUNDS, step.round)} 轮：Claude ⇄ Gemini…`;
+      return `R1 互审 第 ${step.round}/${Math.max(REVIEW_MAX_ROUNDS, step.round)} 轮：规划 ⇄ 审查…`;
     case 'synthesis':
-      return 'Claude 综合双提案并签发任务卡…';
+      return '规划席位综合双提案并签发任务卡…';
     case 'r2_review':
-      return `Gemini R2 审阅任务卡 第 ${step.round}/${Math.max(REVIEW_MAX_ROUNDS, step.round)} 轮…`;
+      return `审查席位 R2 审阅任务卡 第 ${step.round}/${Math.max(REVIEW_MAX_ROUNDS, step.round)} 轮…`;
     case 'card_revision':
-      return `Claude 修订被退回的任务卡${suffix}…`;
+      return `规划席位修订被退回的任务卡${suffix}…`;
     case 'execution': {
       const limit = card ? Math.max(cardExecLimit(run, card), step.attempt) : null;
-      return `Codex 沙箱执行${suffix} · attempt ${step.attempt}${limit === null ? '' : `/${limit}`}…`;
+      return `执行席位沙箱执行${suffix} · attempt ${step.attempt}${limit === null ? '' : `/${limit}`}…`;
     }
     case 'r3_review': {
       const limit = card ? Math.max(cardRoundLimit(card), step.round) : null;
@@ -386,8 +379,17 @@ export function cardTallyText(cards: readonly TaskCardView[]): string {
   const parts = EXEC_STATE_ORDER.filter((state) => counts.has(state)).map(
     (state) => `${EXEC_STATE_LABEL[state]} ${counts.get(state) ?? 0}`,
   );
+  const risky = cards.filter(hasRiskPass).length;
+  if (risky > 0) parts.push(`${RISK_PASS_LABEL} ${risky}`);
   return `${cards.length} 张 · ${parts.join(' · ')}`;
 }
+
+/* ───────────────────────── 任务卡风险标记（「带风险通过」 · M0-F03） ───────────────────────── */
+
+// M1-F05（M0·F07 R1 m5）：规则本体迁至轻量独立模块 ./riskFlags（零运行时依赖，画布分支可直接引用）；
+// 这里原样再导出，既有调用方与测试的导入路径保持兼容。
+export { RISK_PASS_LABEL, hasRiskPass, riskFlagItems, riskFlagsOf };
+export type { RiskFlagItem } from './riskFlags';
 
 export function outputTally(cards: readonly TaskCardView[]): { total: number; outOfScope: number } {
   let total = 0;
@@ -426,12 +428,6 @@ export function groupReviews(
     .map(([round, list]) => ({ round, reviews: [...list].sort((a, b) => a.createdAt - b.createdAt) }));
 }
 
-export function severityCounts(reviews: readonly ReviewRoundView[]): Record<ReviewSeverity, number> {
-  const counts: Record<ReviewSeverity, number> = { blocking: 0, major: 0, minor: 0 };
-  for (const review of reviews) for (const point of review.points) counts[point.severity] += 1;
-  return counts;
-}
-
 /* ───────────────────────── 决策卡（§1.6） ───────────────────────── */
 
 export function sortDecisions(decisions: readonly DecisionView[]): DecisionView[] {
@@ -440,176 +436,27 @@ export function sortDecisions(decisions: readonly DecisionView[]): DecisionView[
   );
 }
 
-/** R3 熔断卡的 k：待决策时取卡的当前上限；已处理时取决策创建前最后一轮 R3 的轮次（授权后上限会 +1）。 */
-export function r3FuseRounds(
-  decision: DecisionView,
-  card: TaskCardView | null,
-  reviews: readonly ReviewRoundView[],
-): number | null {
-  if (!card) return null;
-  if (decision.state === 'pending') return cardRoundLimit(card);
-  const rounds = reviews
-    .filter((review) => review.gate === 'r3' && review.taskCardId === card.id && review.createdAt <= decision.createdAt)
-    .map((review) => review.round);
-  return rounds.length > 0 ? Math.max(...rounds) : cardRoundLimit(card);
-}
+/* ───────────────────────── 决策处理方回显（DECISION_STALE · ApprovalGuard 操作人） ───────────────────────── */
 
-export function decisionHeadline(decision: DecisionView, fuseRounds: number | null): string {
-  const prefix = decision.state === 'pending' ? 'Awaiting decision' : decision.state === 'resolved' ? '已处理' : '已失效';
-  if (decision.kind === 'r3_fuse' && fuseRounds !== null) {
-    return `${prefix} · R3 交付审查达 ${fuseRounds}/${fuseRounds} 轮硬上限（已熔断）`;
-  }
-  return `${prefix} · ${decision.title}`;
-}
-
-/** BRIDGE_CONFIRM_REQUIRED 失败卡：只说明「请在 sync-console 处理后重试该步骤」，不出现任何 --confirm 操作（C-14）。 */
-export function isConfirmRequiredDecision(decision: DecisionView, anchor: SpanView | null): boolean {
-  if (decision.kind !== 'step_failure' && decision.kind !== 'app_restarted') return false;
-  return anchor?.errorCode === 'BRIDGE_CONFIRM_REQUIRED' || decision.context.includes('BRIDGE_CONFIRM_REQUIRED');
-}
-
-/** Q-M2-07：远端步骤且已有 remote_task_id 或结果不明时，重试 / 恢复须先勾选「已在 sync-console 核对旧任务」。 */
-export function needsRemoteCheck(choice: DecisionChoiceKind, anchor: SpanView | null): boolean {
-  if (choice !== 'retry_step' && choice !== 'resume') return false;
-  if (!anchor || anchor.runner !== 'mac-bridge') return false;
-  return anchor.remoteTaskId !== null || anchor.errorCode === 'BRIDGE_RESULT_UNKNOWN' || anchor.remoteState === 'unknown';
-}
-
-/** 防止后端误下发远端确认参数或合并操作（C-14 / C-15）。 */
-export function isBlockedBridgeActionLabel(label: string): boolean {
-  return /--confirm|\btasks\s+merge\b/i.test(label);
-}
-
-/* ───────────────────────── 批注（按 Unicode 码点计数，§0.7） ───────────────────────── */
-
-export function codePointLength(text: string): number {
-  return Array.from(text).length;
-}
-
-export function clipCodePoints(text: string, max: number): string {
-  const points = Array.from(text);
-  return points.length <= max ? text : points.slice(0, max).join('');
-}
-
-/* ───────────────────────── 提案结构（arrangement-plan/v1，§1.9） ───────────────────────── */
-
-export interface PlanDraftCard {
-  key: string;
-  title: string;
-  goal: string | null;
-}
-
-export interface PlanDoc {
-  summary: string | null;
-  approach: string[];
-  risks: string[];
-  openQuestions: string[];
-  taskCards: PlanDraftCard[];
-}
-
-/** 围栏块大小上限（与后端 schema.rs 一致：≤ 64 KiB）。 */
-export const PLAN_BLOCK_MAX_CHARS = 64 * 1024;
-const PLAN_OPEN_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*json[ \t]+arrangement-plan\/v1[ \t]*$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function textField(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
-}
-
-function textList(value: unknown, max = 40): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-    .map((item) => item.trim())
-    .slice(0, max);
-}
-
-function isClosingFence(line: string, fence: string): boolean {
-  const trimmed = line.trim();
-  if (trimmed.length < fence.length) return false;
-  const mark = fence[0];
-  for (const ch of trimmed) if (ch !== mark) return false;
-  return true;
-}
-
-/** 取最后一个完整的 `json arrangement-plan/v1` 围栏块并宽容解析；任何异常返回 null（不猜测）。 */
-export function parsePlanBlock(text: string | null | undefined): PlanDoc | null {
-  if (typeof text !== 'string' || text === '') return null;
-  const lines = text.split(/\r?\n/);
-  let last: string | null = null;
-  for (let i = 0; i < lines.length; i += 1) {
-    const open = PLAN_OPEN_RE.exec(lines[i]);
-    if (!open) continue;
-    const fence = open[1];
-    const body: string[] = [];
-    let j = i + 1;
-    let closed = false;
-    for (; j < lines.length; j += 1) {
-      if (isClosingFence(lines[j], fence)) {
-        closed = true;
-        break;
-      }
-      body.push(lines[j]);
-    }
-    if (!closed) break;
-    last = body.join('\n');
-    i = j;
-  }
-  if (last === null || last.length > PLAN_BLOCK_MAX_CHARS) return null;
-  let data: unknown;
-  try {
-    data = JSON.parse(last);
-  } catch {
-    return null;
-  }
-  if (!isRecord(data)) return null;
-  const cards = Array.isArray(data.taskCards)
-    ? data.taskCards
-        .filter(isRecord)
-        .slice(0, 12)
-        .map((card) => ({ key: textField(card.key) ?? '', title: textField(card.title) ?? '', goal: textField(card.goal) }))
-        .filter((card) => card.key !== '' || card.title !== '')
-    : [];
-  return {
-    summary: textField(data.summary),
-    approach: textList(data.approach),
-    risks: textList(data.risks),
-    openQuestions: textList(data.openQuestions),
-    taskCards: cards,
-  };
-}
-
-export type ApproachSource = 'claude' | 'gemini' | 'both' | 'fused';
-
-function normalizePoint(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-/** 综合要点的来源标注：与 Claude / Gemini 提案要点逐字一致 → 采纳；两者都有 → 共识；都没有 → 融合新增。 */
-export function tagApproach(
-  items: readonly string[],
-  claude: readonly string[],
-  gemini: readonly string[],
-): { text: string; source: ApproachSource }[] {
-  const fromClaude = new Set(claude.map(normalizePoint));
-  const fromGemini = new Set(gemini.map(normalizePoint));
-  return items.map((text) => {
-    const key = normalizePoint(text);
-    const c = fromClaude.has(key);
-    const g = fromGemini.has(key);
-    return { text, source: c && g ? 'both' : c ? 'claude' : g ? 'gemini' : 'fused' };
-  });
-}
-
-export const APPROACH_SOURCE_LABEL: Readonly<Record<ApproachSource, string>> = {
-  claude: '采纳 Claude',
-  gemini: '采纳 Gemini',
-  both: '双方共识',
-  fused: '融合新增',
+/** 审批渠道（arr-kernel-api `Channel`，snake_case）的自然中文。 */
+export const CHANNEL_LABEL: Readonly<Record<string, string>> = {
+  desktop: '桌面端',
+  companion_direct: '随行设备（直连）',
+  companion_relay: '随行设备（中继）',
+  system: '系统',
 };
+
+/* ───────────────────────── 双提案对比卡的挂载判定 ───────────────────────── */
+
+/**
+ * 是否有可对比的数据（提案步骤或 R1 审阅）。
+ *
+ * M1-F01：判定留在入口侧的纯函数模块里，OrchestrationTurn 据此决定是否挂载（并预取）懒加载的
+ * ProposalCompareCard；若仍从 ProposalCompareCard.tsx 导入，卡片本体会被静态拉回入口包。
+ */
+export function hasProposalData(run: OrchestrationRunView): boolean {
+  return run.steps.some((step) => step.kind === 'proposal') || run.reviews.some((review) => review.gate === 'r1');
+}
 
 /** span 排序：queuedAt 升序，同刻按 id（与 TurnList 一致）。 */
 export function sortSpans(spans: readonly SpanView[]): SpanView[] {

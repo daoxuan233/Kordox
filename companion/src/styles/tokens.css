@@ -1,0 +1,111 @@
+/*
+ * Kordox 随行双主题设计变量。颜色字面量只在此文件定义，其余样式通过 var() 引用。
+ * 默认跟随系统配色；根元素的 data-theme 可显式指定浅色（light）或深色（dark）。
+ */
+
+:root {
+  color-scheme: light;
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-surface-muted: #eef0f4;
+  --color-border: #d6dae1;
+  --color-text: #161a21;
+  --color-text-muted: #5a6270;
+  --color-accent: #2f5bd8;
+  --color-accent-contrast: #ffffff;
+  --color-focus: #1d4ed8;
+  --color-tier-t0: #4b5563;
+  --color-tier-t1: #1f7a4d;
+  --color-tier-t2: #b26a00;
+  --color-tier-t3: #b42318;
+  --color-ok: #1f7a4d;
+  --color-warn: #b26a00;
+  --color-danger: #b42318;
+  --color-disabled: #9aa1ad;
+  --color-overlay: rgba(16, 19, 24, 0.48);
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --touch-target: 44px;
+  --shadow-card: 0 1px 2px rgba(16, 19, 24, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --color-bg: #101318;
+    --color-surface: #171b22;
+    --color-surface-muted: #1f242d;
+    --color-border: #2c323d;
+    --color-text: #e8ebf0;
+    --color-text-muted: #9aa3b2;
+    --color-accent: #7ea2ff;
+    --color-accent-contrast: #0b1020;
+    --color-focus: #a5bdff;
+    --color-tier-t0: #a3acb9;
+    --color-tier-t1: #4cc38a;
+    --color-tier-t2: #f0a63a;
+    --color-tier-t3: #ff7a6b;
+    --color-ok: #4cc38a;
+    --color-warn: #f0a63a;
+    --color-danger: #ff7a6b;
+    --color-disabled: #5d6573;
+    --color-overlay: rgba(0, 0, 0, 0.6);
+
+    --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --radius-sm: 6px;
+    --radius-md: 12px;
+    --radius-lg: 20px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-6: 24px;
+    --touch-target: 44px;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #101318;
+  --color-surface: #171b22;
+  --color-surface-muted: #1f242d;
+  --color-border: #2c323d;
+  --color-text: #e8ebf0;
+  --color-text-muted: #9aa3b2;
+  --color-accent: #7ea2ff;
+  --color-accent-contrast: #0b1020;
+  --color-focus: #a5bdff;
+  --color-tier-t0: #a3acb9;
+  --color-tier-t1: #4cc38a;
+  --color-tier-t2: #f0a63a;
+  --color-tier-t3: #ff7a6b;
+  --color-ok: #4cc38a;
+  --color-warn: #f0a63a;
+  --color-danger: #ff7a6b;
+  --color-disabled: #5d6573;
+  --color-overlay: rgba(0, 0, 0, 0.6);
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --touch-target: 44px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+}

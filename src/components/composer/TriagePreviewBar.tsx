@@ -1,8 +1,8 @@
 /**
  * 中控实时分级评估条（M2-FE-03 · m2-plan §3.3 · §1.7）。
  *
- *   [中控评估] L2 标准（6.8/10） ▕████████░░░▏ Claude (opus·high) + Gemini (carbon·high) + Codex (sol·high)
- *   ⚠ Claude 回落：opus·xhigh 未实测（MODEL_UNVERIFIED），已回落角色默认 opus·high
+ *   [中控评估] L2 标准（6.8/10） ▕████████░░░▏ 规划 (opus·high) + 审查 (carbon·high) + 执行 (sol·high)
+ *   ⚠ 规划 回落：opus·xhigh 未实测（MODEL_UNVERIFIED），已回落角色默认 opus·high
  *
  * - 数据来自 useTriagePreview（300 ms 防抖 + 最新请求序列保护）；这里只负责呈现。
  * - 进度条是 `role="meter"`（0–10，aria-valuetext 为「6.8/10」），色阶按 L1/L2/L3 取 token（FA-01：无颜色字面量）。

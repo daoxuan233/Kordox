@@ -7,43 +7,19 @@ pub mod shapes;
 
 use serde_json::Value;
 
-use crate::ipc::dto::TranscriptStream;
-
-use super::contract::{AgentEvent, RawLine};
+use super::contract::AgentEvent;
 
 pub use super::contract::ParserId;
 pub use shapes::ParserCapabilities;
 
-pub trait StreamParser: Send {
-    fn capabilities(&self) -> ParserCapabilities {
-        ParserCapabilities::default()
-    }
+pub use arr_kernel_api::exec::{StreamParser, ToolOperand};
 
-    fn set_work_dir(&mut self, _path: &std::path::Path) {}
-
-    /// Return the original operands from the last record before preview redaction.
-    fn take_tool_operands(&mut self) -> Vec<ToolOperand> {
-        Vec::new()
-    }
-
-    /// Normalize one stdout line, including its original terminator when present.
-    fn parse_line(&mut self, bytes: &[u8]) -> Vec<AgentEvent>;
-
-    /// Call after archiving the raw line. Stderr is diagnostic, never stdout JSONL.
-    fn feed(&mut self, line: &RawLine) -> Vec<AgentEvent> {
-        match line.stream {
-            TranscriptStream::Stdout => self.parse_line(&line.bytes),
-            TranscriptStream::Stderr | TranscriptStream::Meta => unknown(),
-        }
-    }
-
-    /// Emit a fallback Result at EOF if none was reported. Repeated calls are inert.
-    /// Process exit, cancellation and timeout are handled by the runner.
-    fn finish(&mut self) -> Vec<AgentEvent>;
+pub trait ParserFactory {
+    fn create(self) -> Box<dyn StreamParser>;
 }
 
-impl ParserId {
-    pub fn create(self) -> Box<dyn StreamParser> {
+impl ParserFactory for ParserId {
+    fn create(self) -> Box<dyn StreamParser> {
         match self {
             Self::AgyStreamJson => Box::new(agy::AgyParser::default()),
             Self::CodexExecJson => Box::new(codex::CodexParser::default()),
@@ -59,6 +35,7 @@ impl ParserId {
 struct TextStream {
     result: StreamResult,
     claude: bool,
+    session_started: bool,
 }
 
 impl TextStream {
@@ -76,7 +53,8 @@ impl StreamParser for TextStream {
             return unknown();
         };
         if self.claude {
-            return match event["type"].as_str() {
+            let kind = event["type"].as_str();
+            let mut events = match kind {
                 Some("result") => {
                     if let Some(text) = event["result"].as_str() {
                         self.result.text = Some(text.to_owned());
@@ -100,6 +78,26 @@ impl StreamParser for TextStream {
                 }
                 _ => unknown(),
             };
+            // Claude stream-json identifies the conversation at the top level,
+            // not by message.id, uuid, or a nested tool payload.
+            if !self.session_started
+                && (kind == Some("system") && event["subtype"] == "init"
+                    || matches!(kind, Some("assistant" | "result")))
+            {
+                if let Some(id) = event["session_id"]
+                    .as_str()
+                    .filter(|id| arr_types::drivers::valid_session_ref(id))
+                {
+                    self.session_started = true;
+                    events.insert(
+                        0,
+                        AgentEvent::SessionStarted {
+                            session_ref: Some(id.to_owned()),
+                        },
+                    );
+                }
+            }
+            return events;
         }
         if let Some(text) = event.as_str().or_else(|| event["text"].as_str()) {
             self.result.append(text);
@@ -149,14 +147,36 @@ pub fn nonempty(value: &Value) -> Option<&str> {
 fn terminal_error(message: &str) -> AgentEvent {
     // Provider-specific error hints are applied by the runner, not inferred here.
     AgentEvent::Error {
+        provider: None,
         code: "PROCESS_EXIT_NONZERO".into(),
         message: message.into(),
     }
 }
 
-pub enum ToolOperand {
-    Command(String),
-    WritePath(String),
+#[test]
+fn claude_uses_first_valid_top_level_session_and_preserves_result() {
+    for first in [
+        br#"{"type":"system","subtype":"init","session_id":"ok"}"#.as_slice(),
+        br#"{"type":"assistant","session_id":"ok","message":{"id":"other"}}"#,
+        br#"{"type":"result","session_id":"ok","result":"text"}"#,
+    ] {
+        let mut parser = TextStream::claude();
+        let events: Vec<_> = [
+            br#"{"type":"system","subtype":"init","session_id":""}"#.as_slice(),
+            br#"{"type":"assistant","session_id":"a b","message":{"session_id":"nested"}}"#,
+            br#"{"type":"tool","session_id":"wrong"}"#,
+            first,
+            br#"{"type":"result","session_id":"later","result":"text"}"#,
+        ]
+        .into_iter()
+        .flat_map(|line| parser.parse_line(line))
+        .filter(|e| !matches!(e, AgentEvent::Unknown))
+        .collect();
+        assert!(matches!(events.as_slice(), [
+            AgentEvent::SessionStarted{session_ref:Some(id)},
+            AgentEvent::Result{final_text:Some(text),..}
+        ] if id=="ok" && text=="text"));
+    }
 }
 
 struct TransportEvents;

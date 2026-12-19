@@ -1,0 +1,56 @@
+[package]
+name = "arr-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arr-ccp = { path = "../arr-ccp" }
+arr-cnp = { path = "../arr-cnp" }
+arr-kernel-api = { path = "../arr-kernel-api" }
+arr-types = { path = "../arr-types" }
+ring = "0.17"
+semver = "1"
+arc-swap = "1"
+async-trait = "0.1"
+base64 = "0.23"
+dunce = "1"
+encoding_rs = "0.8"
+hex = "0.4"
+ignore = "0.4"
+jiff = "=0.2.46"
+mime_guess = "2"
+notify = "9"
+notify-debouncer-full = "0.8"
+quick-xml = "=0.42.0"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
+schemars = { version = "0.8", default-features = false, features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+similar = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "sync", "time", "fs", "net"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tracing = "0.1"
+ts-rs = { version = "12", features = ["serde-compat"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[dev-dependencies]
+arr-kernel-api = { path = "../arr-kernel-api", features = ["test-util"] }
+tokio = { version = "1", features = ["process", "test-util"] }
+which = "8"
+jsonschema = { version = "0.63", default-features = false }
+pretty_assertions = "1"
+sysinfo = "0.38"
+
+[[test]]
+name = "v12_m3_transport_sidecar"
+harness = false
+
+[[test]]
+name = "v12_m5_security"
+harness = false

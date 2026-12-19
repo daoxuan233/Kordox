@@ -1,12 +1,10 @@
-use arr_core::{
-    devices::{self, DeviceAddSshReq, DevicePairLanReq, DeviceRemoveReq, DeviceView},
-    local_share::{LocalShareStatus, LocalShareToggleReq},
-};
+use arr_kernel::devices::{self, DeviceAddSshReq, DevicePairLanReq, DeviceRemoveReq, DeviceView};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     error::AppError,
     ipc::events::{EventEnvelope, NODE_STATUS},
+    local_share::{LocalShareStatus, LocalShareToggleReq},
     AppState,
 };
 

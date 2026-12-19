@@ -1,7 +1,7 @@
 /**
  * 工作看板 · 时间轴视图（M2-FE-04 · m2-plan §3.4 · prototype `.wb-group-card` / buildConcSvg / `.swim-row`）。
  *
- *   组卡头：项目芯片 · 标题 · 调度形态胶囊 · 等你徽标 · 「进入对话」
+ *   组卡头：项目芯片 · 标题 · 调度形态胶囊 · 等你徽标 · 「运行洞察」（编排 run，侧栏懒加载）· 「进入对话」
  *   并发阶梯面积图（SVG）：阶梯折线 path + 闭合面积 path + 基线 + 派发虚线刻度 + 「现在」快照线；
  *     峰值标签 / 派发胶囊 / 「现在」字样是叠在图上的 HTML（viewBox 横向拉伸，文字不放进 SVG 以免变形）。
  *   泳道：一个角色一条（中控为虚拟泳道），每个 span 一段状态 bar + caption；6 形状事件锚点为可聚焦按钮。
@@ -15,6 +15,7 @@
 import { memo, useId, type KeyboardEvent } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { Icon } from '../Icon';
+import { RunInsightsButton } from '../run-insights/RunInsightsButton';
 import { EventGlyph } from './EventGlyph';
 import {
   HOVER_CARD_ID,
@@ -331,6 +332,7 @@ export const GroupCard = memo(function GroupCard({ view, projectName }: GroupCar
         </div>
         <div className="wb-gh-r">
           <span className="wb-gh-meta">{group.runId !== null ? '编排 run' : '单轮对话'}</span>
+          {group.runId !== null && <RunInsightsButton runId={group.runId} />}
           <button
             type="button"
             className="btn-subtle btn-sm"

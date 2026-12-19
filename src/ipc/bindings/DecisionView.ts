@@ -4,4 +4,4 @@ import type { DecisionKind } from "./DecisionKind";
 import type { DecisionOption } from "./DecisionOption";
 import type { DecisionState } from "./DecisionState";
 
-export type DecisionView = { id: string, kind: DecisionKind, state: DecisionState, taskCardId: string | null, stepId: string | null, anchorSpanId: string | null, title: string, context: string, options: Array<DecisionOption>, choice: DecisionChoiceKind | null, note: string | null, createdAt: number, resolvedAt: number | null, rev: number, };
+export type DecisionView = { id: string, kind: DecisionKind, state: DecisionState, taskCardId: string | null, stepId: string | null, anchorSpanId: string | null, title: string, context: string, options: Array<DecisionOption>, choice: DecisionChoiceKind | null, note: string | null, createdAt: number, resolvedAt: number | null, resolvedByChannel?: string, resolvedByDeviceId?: string, rev: number, };

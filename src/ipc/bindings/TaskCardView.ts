@@ -5,5 +5,7 @@ import type { R2Result } from "./R2Result";
 import type { R3Limit } from "./R3Limit";
 import type { SandboxOutputView } from "./SandboxOutputView";
 import type { TaskCardStage } from "./TaskCardStage";
+import type { VerifyMode } from "./VerifyMode";
+import type { VerifyState } from "./VerifyState";
 
-export type TaskCardView = { id: string, cardKey: string, seq: number, revision: number, title: string, goal: string, writeScope: Array<string>, acceptance: Array<string>, dependsOn: Array<string>, effortHint: Effort | null, stage: TaskCardStage, r2Result: R2Result | null, r2Note: string | null, execState: CardExecState, attempts: number, r3Limit: R3Limit, r3ExtraRounds: number, outputs: Array<SandboxOutputView>, updatedAt: number, rev: number, };
+export type TaskCardView = { id: string, cardKey: string, seq: number, revision: number, title: string, goal: string, writeScope: Array<string>, acceptance: Array<string>, dependsOn: Array<string>, effortHint: Effort | null, stage: TaskCardStage, r2Result: R2Result | null, r2Note: string | null, verifyState?: VerifyState, verifyRound?: number, verifyMode?: VerifyMode, execState: CardExecState, riskFlags?: Array<string>, attempts: number, r3Limit: R3Limit, r3ExtraRounds: number, outputs: Array<SandboxOutputView>, updatedAt: number, rev: number, };

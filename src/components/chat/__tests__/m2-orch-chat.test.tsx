@@ -2,9 +2,9 @@
  * M2-FE-02 编排 Chat 卡片单测（m2-plan §1.6 / §1.8 / §3.2 / §0.8 · FA-07 / FA-09 / FA-15）：
  * - 每个编排 turn 恰好 1 个 `.turn-ctrl`；该 turn 的全部 Agent span 只出现在 TraceAccordion 内（折叠时主流中没有任何
  *   编排 span 卡；展开后 N 行 = turn.spans.length）；M1 非编排轮次渲染不变；未命中 run 时按需 orch_get。
- * - ProposalCompareCard：总闸关闭显示「D4：保留 Gemini 独立提案」；summary / approach / risks 对齐；R1 severity 标签。
+ * - ProposalCompareCard：总闸关闭显示「D4：保留审查独立提案」（Q5 = A：角色展示为中立槽位名）；summary / approach / risks 对齐；R1 severity 标签。
  * - DecisionCard：选项与 options 一一对应、推荐项实心、requiresConfirm 二次确认、DECISION_STALE 刷新快照 + Toast +
- *   解除锁定、IME 组字保护与 2000 码点上限、BRIDGE_CONFIRM_REQUIRED 无 `--confirm` 类按钮、远端重试需核对勾选。
+ *   解除锁定、IME 组字保护与 2000 码点上限、远端外部审批（CONFIRMATION_REQUIRED · remote_redispatch）无 `--confirm` 类按钮、远端重试需核对勾选。
  * - TaskFlowCard：4 阶段、attempt k / limit、sandbox_artifact_read 预览与「✓ 与存档一致」、inScope = false 越界标红、只读。
  * - AgentSpanCard：span_tool_events 历史回读、> 200 条虚拟化（@tanstack/react-virtual）、usage 三态、step 徽标。
  *
@@ -36,14 +36,16 @@ import type {
 import { resetArtifactStore } from '../../../state/artifacts';
 import { TOOL_EVENTS_PAGE_LIMIT, resetChatStore, useChatStore } from '../../../state/chat';
 import { resetOrchestrationStore, useOrchestrationStore } from '../../../state/orchestration';
-import { resetWorkspaceStore } from '../../../state/projects';
+import { resetWorkspaceStore, useWorkspaceStore } from '../../../state/projects';
 import { useToastStore } from '../../../state/toast';
 import { resetUiStore, useUiStore } from '../../../state/ui';
 import { sha256Hex, utf8Encode } from '../../drawer/artifactVerify';
 import { AgentSpanCard, TOOL_EVENT_ROW_HEIGHT } from '../AgentSpanCard';
 import { DECISION_NOTE_MAX, DecisionCard } from '../DecisionCard';
-import { ctrlHeadline, parsePlanBlock, stepBadgeText, tagApproach } from '../orchMeta';
+import { ctrlHeadline, stepBadgeText } from '../orchMeta';
 import { D4_KEEP_LABEL, ProposalCompareCard } from '../ProposalCompareCard';
+import { parsePlanBlock, tagApproach } from '../proposalMeta';
+import { formatTurnTime } from '../spanMeta';
 import { ARCHIVE_VERIFY_TEXT, TaskFlowCard } from '../TaskFlowCard';
 import { TurnList } from '../TurnList';
 
@@ -58,16 +60,21 @@ const fake = vi.hoisted(() => ({
     projectWriteLockStatus: vi.fn(),
     projectWorktreeList: vi.fn(),
     sandboxMergeOutputs: vi.fn(),
+    sandboxMergePreview: vi.fn(),
     sandboxArtifactRead: vi.fn(),
     artifactRead: vi.fn(),
     cliProbe: vi.fn(),
-    bridgeTaskCancel: vi.fn(),
     projectUpdate: vi.fn(),
   },
 }));
 
-vi.mock('../../../ipc/client', () => ({
+vi.mock('../../../ipc/client', async (importOriginal) => ({
   ipc: fake.ipc,
+  // 合入审阅的预览 / 恢复作用域沿用真实实现（纯函数，不触发任何 IPC）
+  createIpcScope: (await importOriginal<typeof import('../../../ipc/client')>()).createIpcScope,
+  getIpcBackendEpoch: () => 0,
+  subscribeIpcBackendEpoch: () => () => undefined,
+  invokeGuardedCommand: (_cmd: string, req: unknown) => fake.ipc.sandboxMergeOutputs(req),
   getIpcMode: () => 'mock',
   getDevUiHints: () => Promise.resolve(null),
 }));
@@ -81,13 +88,15 @@ const PROJECT: Project = {
   uiCollapsed: false,
   sortOrder: 0,
   createdAt: 0,
-  bridgeProjectId: 'arr-m2',
+  remoteProjectId: 'arr-m2',
 };
 
 const T0 = Date.UTC(2026, 10, 29, 2, 0, 0);
 const RUN_ID = 'orch-1';
 const CAPS_NONE = { file: false, mcp: false, skill: false, usage: false, duration: false };
 const CAPS_ALL = { file: true, mcp: true, skill: false, usage: true, duration: true };
+/** M1-F01：经 TurnList 渲染的 DecisionCard / ProposalCompareCard 是 React.lazy 独立 chunk，首帧可能先出骨架屏。 */
+const LAZY_WAIT = { timeout: 5000 } as const;
 
 function span(overrides: Partial<SpanView> = {}): SpanView {
   return {
@@ -101,7 +110,7 @@ function span(overrides: Partial<SpanView> = {}): SpanView {
     modelAlias: 'hydrogen',
     cliModel: 'gemini-hydrogen-low',
     effort: 'low',
-    execNode: 'local-win',
+    execNode: 'local',
     runner: 'local',
     state: 'done',
     queuedAt: T0,
@@ -114,7 +123,7 @@ function span(overrides: Partial<SpanView> = {}): SpanView {
     transcriptLines: 3,
     transcriptSha256: 'a'.repeat(64),
     parserCaps: CAPS_NONE,
-    remoteTaskId: null,
+    remoteJobId: null,
     remoteState: null,
     rev: 3,
     ...overrides,
@@ -122,10 +131,11 @@ function span(overrides: Partial<SpanView> = {}): SpanView {
 }
 
 const IDENTITY: Readonly<Record<Role, Partial<SpanView>>> = {
-  controller: { provider: 'google', executable: 'agy', modelAlias: 'hydrogen', cliModel: 'gemini-hydrogen-low', effort: 'low', execNode: 'local-win', runner: 'local' },
-  claude: { provider: 'anthropic', executable: 'claude', modelAlias: 'opus', cliModel: 'claude-opus', effort: 'xhigh', execNode: 'mac-1', runner: 'mac-bridge', remoteTaskId: 'task-claude', remoteState: 'succeeded' },
-  gemini: { provider: 'google', executable: 'agy', modelAlias: 'carbon', cliModel: 'gemini-carbon-high', effort: 'high', execNode: 'local-win', runner: 'local' },
-  codex: { provider: 'openai', executable: 'codex', modelAlias: 'sol', cliModel: 'gpt-sol-high', effort: 'high', execNode: 'local-win', runner: 'local' },
+  controller: { provider: 'google', executable: 'agy', modelAlias: 'hydrogen', cliModel: 'gemini-hydrogen-low', effort: 'low', execNode: 'local', runner: 'local' },
+  // 远端 span 使用中立的远端节点与通用传输 ID（V1.2：任意非本机 runner 即远端），不写死具体传输插件
+  claude: { provider: 'anthropic', executable: 'claude', modelAlias: 'opus', cliModel: 'claude-opus', effort: 'xhigh', execNode: 'linux-1', runner: 'linux-ssh', remoteJobId: 'task-claude', remoteState: 'succeeded' },
+  gemini: { provider: 'google', executable: 'agy', modelAlias: 'carbon', cliModel: 'gemini-carbon-high', effort: 'high', execNode: 'local', runner: 'local' },
+  codex: { provider: 'openai', executable: 'codex', modelAlias: 'sol', cliModel: 'gpt-sol-high', effort: 'high', execNode: 'local', runner: 'local' },
 };
 
 const PHASE: Readonly<Record<StepKind, StepPhase>> = {
@@ -281,11 +291,13 @@ function run(overrides: Partial<OrchestrationRunView> = {}): OrchestrationRunVie
     writeIsolation: 'write_lock',
     triage: { level: 'L3', scoreX10: 86, reasons: ['跨模块改动'], band: 'clear', llmReviewed: false, llmSpanId: null },
     route: [
-      { role: 'controller', alias: 'hydrogen', effort: 'low', node: 'local-win', runner: 'local', source: 'default', adjustment: null },
-      { role: 'claude', alias: 'opus', effort: 'xhigh', node: 'mac-1', runner: 'mac-bridge', source: 'tier', adjustment: null },
-      { role: 'gemini', alias: 'carbon', effort: 'high', node: 'local-win', runner: 'local', source: 'tier', adjustment: null },
-      { role: 'codex', alias: 'sol', effort: 'high', node: 'local-win', runner: 'local', source: 'tier', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'controller', alias: 'hydrogen', effort: 'low', node: 'local', runner: 'local', source: 'default', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'claude', alias: 'opus', effort: 'xhigh', node: 'linux-1', runner: 'linux-ssh', source: 'tier', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'gemini', alias: 'carbon', effort: 'high', node: 'local', runner: 'local', source: 'tier', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'codex', alias: 'sol', effort: 'high', node: 'local', runner: 'local', source: 'tier', adjustment: null },
     ],
+    routeAdjustments: [],
+    smdp: null,
     review: { master: true, r1: true, r2: true, r3: true, r3Limit: 2 },
     aliasesRevision: 'rev-1',
     steps: [],
@@ -294,6 +306,7 @@ function run(overrides: Partial<OrchestrationRunView> = {}): OrchestrationRunVie
     decisions: [],
     summarySpanId: null,
     replanCount: 0,
+    queuedDecisionCount: 0,
     createdAt: T0,
     updatedAt: T0,
     endedAt: null,
@@ -353,13 +366,13 @@ function doneScenario(runId = 'orch-done', turnId = 't-orch-done', seq = 1) {
   const mk = (suffix: string, role: Role, kind: StepKind, extra: Partial<SpanView> = {}, ref: Partial<StepRef> = {}) =>
     orchSpan(`${runId}-${suffix}`, role, kind, runId, { turnId, ...extra }, ref);
   const spans = [
-    mk('claude', 'claude', 'proposal', { ...at(100), finalText: CLAUDE_PLAN, remoteTaskId: `task-${runId}-1` }),
+    mk('claude', 'claude', 'proposal', { ...at(100), finalText: CLAUDE_PLAN, remoteJobId: `task-${runId}-1` }),
     mk('gemini', 'gemini', 'proposal', { ...at(100), finalText: GEMINI_PLAN }),
     mk('r1', 'gemini', 'r1_review', at(4000)),
-    mk('synth', 'claude', 'synthesis', { ...at(8000), finalText: SYNTH_PLAN, remoteTaskId: `task-${runId}-2` }),
+    mk('synth', 'claude', 'synthesis', { ...at(8000), finalText: SYNTH_PLAN, remoteJobId: `task-${runId}-2` }),
     mk('r2', 'gemini', 'r2_review', at(12000)),
     mk('exec', 'codex', 'execution', at(16000), { taskCardKey: 'TC-01' }),
-    mk('r3', 'claude', 'r3_review', { ...at(20000), remoteTaskId: `task-${runId}-3` }, { taskCardKey: 'TC-01' }),
+    mk('r3', 'claude', 'r3_review', { ...at(20000), remoteJobId: `task-${runId}-3` }, { taskCardKey: 'TC-01' }),
     mk('summary', 'controller', 'summary', { ...at(24000), finalText: SUMMARY }),
   ];
   const cardId = `${runId}-card`;
@@ -584,7 +597,7 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
     const subordinates = screen.getByRole('button', { name: '仅停下属' }) as HTMLButtonElement;
     const whole = screen.getByRole('button', { name: '中控全停' });
     expect(subordinates.disabled).toBe(false);
-    expect(subordinates.title).toContain('保留 Claude 规划与已落盘文件');
+    expect(subordinates.title).toContain('保留规划席位与已落盘文件');
     fireEvent.click(subordinates);
     await waitFor(() => expect(screen.getByTestId('turn-ctrl-live').closest('[data-orch-state]')?.getAttribute('data-orch-state')).toBe('awaiting_decision'));
     expect(subordinates.disabled).toBe(true);
@@ -607,7 +620,7 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
     expect(screen.getByRole('button', { name: '导出复盘 (.zip)' })).toBeTruthy();
   });
 
-  it('每个编排 turn 恰好 1 个 .turn-ctrl；编排 span 100% 收拢在 TraceAccordion 内；M1 轮次不变', () => {
+  it('每个编排 turn 恰好 1 个 .turn-ctrl；编排 span 100% 收拢在 TraceAccordion 内；M1 轮次不变', async () => {
     const done = doneScenario();
     const live = planningScenario();
     seedRuns(done.run, live.run);
@@ -634,10 +647,11 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
     expect(facts).toContain('总闸开 · R1 开 · R2 开 · R3 开（上限 2 轮）');
     expect(facts).toContain('1 张 · 已通过 1');
     expect(facts).toContain('沙箱产出 1');
-    // 内嵌卡片都挂在汇报块内部
-    expect(within(ctrl).getByRole('region', { name: '双提案对比' })).toBeTruthy();
+    // 内嵌卡片都挂在汇报块内部（双提案对比与决策卡为懒加载 chunk：等骨架屏换成真卡）
+    expect(await within(ctrl).findByRole('region', { name: '双提案对比' }, LAZY_WAIT)).toBeTruthy();
     expect(ctrl.querySelectorAll('.task-flow-card')).toHaveLength(1);
-    expect(within(ctrl).getByTestId('decision-receipt').textContent).toContain('综合并标注分歧');
+    expect((await within(ctrl).findByTestId('decision-receipt', undefined, LAZY_WAIT)).textContent).toContain('综合并标注分歧');
+    expect(ctrl.querySelector('[data-decision-skeleton], [data-proposal-skeleton]')).toBeNull();
 
     const toggle = within(ctrl).getByRole('button', { name: /幕后协作已完整归档 8 个 Agent 原话/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -659,7 +673,7 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
 
     const liveEl = document.querySelector('[data-run-id="orch-live"]') as HTMLElement;
     expect(within(liveEl).getByTestId('turn-ctrl-title').textContent).toBe('中控单出口汇报 · Hydrogen · L3（8.6/10）· 规划中');
-    expect(within(liveEl).getByTestId('turn-ctrl-live').textContent).toContain('并行 Planning：Claude（mac-1）+ Gemini 独立提案…');
+    expect(within(liveEl).getByTestId('turn-ctrl-live').textContent).toContain('并行 Planning：规划席位（linux-1）+ 审查席位独立提案…');
     expect(liveEl.querySelector('.tc-body')).toBeNull();
     expect(within(liveEl).getByRole('button', { name: /幕后协作已完整归档 2 个 Agent 原话/ })).toBeTruthy();
     expect(liveEl.querySelectorAll('.span-card')).toHaveLength(0);
@@ -676,7 +690,7 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
     expect(document.querySelectorAll('.turn-ctrl')).toHaveLength(1);
   });
 
-  it('决策卡列表 pending 优先；等你拍板时阶段行指向待决策卡', () => {
+  it('决策卡列表 pending 优先；等你拍板时阶段行指向待决策卡', async () => {
     const base = doneScenario('orch-fuse', 't-fuse', 1);
     const fuse: OrchestrationRunView = {
       ...base.run,
@@ -688,6 +702,8 @@ describe('OrchestrationTurn · 单出口与 TraceAccordion', () => {
     };
     seedRuns(fuse);
     render(<TurnList turns={[turnFor(fuse, base.turn.spans, { replyText: null, replySpanId: null })]} project={PROJECT} />);
+    // 决策卡为懒加载 chunk：先等两张真卡替换骨架屏，再断言排序
+    await waitFor(() => expect(document.querySelectorAll('[data-decision-skeleton]')).toHaveLength(0), LAZY_WAIT);
     const cards = document.querySelectorAll('.decision-card');
     expect([...cards].map((el) => el.getAttribute('data-decision-state'))).toEqual(['pending', 'resolved']);
     expect(within(cards[0] as HTMLElement).getByTestId('decision-title').textContent).toBe(
@@ -730,17 +746,17 @@ describe('ProposalCompareCard', () => {
     return { target, spans: [claude, gemini, synth] };
   }
 
-  it('总闸关闭：折叠态即显示「D4：保留 Gemini 独立提案」；展开后左右对齐 summary / approach / risks，R1 已短路', () => {
+  it('总闸关闭：折叠态即显示「D4：保留审查独立提案」；展开后左右对齐 summary / approach / risks，R1 已短路', () => {
     const { target, spans } = proposalRun(false);
     render(<ProposalCompareCard run={target} spans={spans} />);
     expect(screen.getByTestId('d4-keep-badge').textContent).toBe(D4_KEEP_LABEL);
-    expect(D4_KEEP_LABEL).toBe('审查已关：保留 Gemini 独立提案');
+    expect(D4_KEEP_LABEL).toBe('审查已关：保留审查席位独立提案');
     const toggle = screen.getByRole('button', { name: /双提案对比/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('.pc-body')).toBeNull();
 
     fireEvent.click(toggle);
-    const grid = screen.getByRole('table', { name: 'Claude 与 Gemini 提案逐项对齐' });
+    const grid = screen.getByRole('table', { name: '规划席位与审查席位提案逐项对齐' });
     const claudeCells = grid.querySelectorAll('[data-side="claude"]');
     const geminiCells = grid.querySelectorAll('[data-side="gemini"]');
     expect(claudeCells).toHaveLength(4);
@@ -753,7 +769,7 @@ describe('ProposalCompareCard', () => {
     expect(screen.getByText(/R1 已短路：总闸关闭/)).toBeTruthy();
     expect(screen.getByText('独立提案')).toBeTruthy();
     const tagged = screen.getByRole('list', { name: '综合要点的采纳与融合' });
-    expect([...tagged.querySelectorAll('.src-tag')].map((el) => el.textContent)).toEqual(['双方共识', '采纳 Gemini', '融合新增']);
+    expect([...tagged.querySelectorAll('.src-tag')].map((el) => el.textContent)).toEqual(['双方共识', '采纳审查席位', '融合新增']);
   });
 
   it('总闸开启：不显示 D4 徽标；R1 逐轮意见以 blocking / major / minor 标签呈现', () => {
@@ -763,7 +779,7 @@ describe('ProposalCompareCard', () => {
     expect(screen.getByRole('button', { name: /双提案对比/ }).textContent).toContain('blocking 1 · major 1 · minor 1');
     const r1 = document.querySelector('.pc-r1') as HTMLElement;
     expect([...r1.querySelectorAll('.sev-tag')].map((el) => el.textContent)).toEqual(['blocking', 'major', 'minor']);
-    expect(r1.textContent).toContain('Claude 审 Gemini');
+    expect(r1.textContent).toContain('规划席位审阅审查席位提案');
     expect(r1.textContent).toContain('阻断');
   });
 });
@@ -864,6 +880,7 @@ describe('DecisionCard', () => {
     fireEvent.click(within(el).getByRole('button', { name: '确认提交' }));
     await waitFor(() => expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(1));
     expect(fake.ipc.orchDecide).toHaveBeenCalledWith({
+      requestId: expect.any(String),
       runId: RUN_ID,
       decisionId: 'dec-1',
       rev: 1,
@@ -944,6 +961,7 @@ describe('DecisionCard', () => {
     fireEvent.keyDown(note, { key: 'Enter', code: 'Enter', ctrlKey: true, keyCode: 13 });
     await waitFor(() => expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(1));
     expect(fake.ipc.orchDecide).toHaveBeenCalledWith({
+      requestId: expect.any(String),
       runId: RUN_ID,
       decisionId: 'dec-1',
       rev: 1,
@@ -953,16 +971,16 @@ describe('DecisionCard', () => {
     await waitFor(() => expect(screen.getByTestId('decision-receipt').textContent).toContain('补充重载对照后再派发'));
   });
 
-  it('BRIDGE_CONFIRM_REQUIRED：只有说明，没有任何 --confirm 类按钮；远端重试须先勾选核对（confirmNewRemoteTask）', async () => {
+  it('远端外部审批（远端锚点 · CONFIRMATION_REQUIRED）：只有说明，没有任何 --confirm 类按钮；旧勾选不作为确认凭据', async () => {
     const anchor = span({
       id: 'sp-blocked',
       role: 'claude',
       ...IDENTITY.claude,
       state: 'failed',
       finalText: null,
-      errorCode: 'BRIDGE_CONFIRM_REQUIRED',
+      errorCode: 'CONFIRMATION_REQUIRED',
       errorMessage: 'exit 3',
-      remoteTaskId: 'task-blocked-1',
+      remoteJobId: 'task-blocked-1',
       remoteState: 'blocked',
     });
     const current = run({
@@ -993,7 +1011,7 @@ describe('DecisionCard', () => {
     }));
     render(<DecisionHarness anchor={anchor} />);
     const el = decisionCardEl();
-    expect(within(el).getByTestId('decision-confirm-required').textContent).toContain('请在 sync-console 处理后再重试该步骤');
+    expect(within(el).getByTestId('decision-confirm-required').textContent).toContain('请在承载该任务的远端处理后再重试该步骤');
     for (const button of within(el).getAllByRole('button')) {
       expect(`${button.textContent ?? ''} ${button.getAttribute('aria-label') ?? ''} ${button.className}`).not.toMatch(/--confirm/);
     }
@@ -1006,18 +1024,189 @@ describe('DecisionCard', () => {
     expect(retry.disabled).toBe(true);
     fireEvent.click(retry);
     expect(fake.ipc.orchDecide).not.toHaveBeenCalled();
-    fireEvent.click(within(el).getByRole('checkbox', { name: /我已在 sync-console 核对旧任务/ }));
+    fireEvent.click(within(el).getByRole('checkbox', { name: /我已核对远端旧任务/ }));
     expect(retry.disabled).toBe(false);
     fireEvent.click(retry);
     await waitFor(() =>
       expect(fake.ipc.orchDecide).toHaveBeenCalledWith({
+        requestId: expect.any(String),
         runId: RUN_ID,
         decisionId: 'dec-1',
         rev: 1,
         choice: 'retry_step',
-        options: { confirmNewRemoteTask: true },
       }),
     );
+  });
+
+  it('无锚点 / 无 job ID 且命中 Rust 真实后端上下文（ConfirmationRequired + 远端管理端文案）时识别为外部审批；本机锚点永不触发', () => {
+    const current = run({
+      state: 'awaiting_decision',
+      resumeState: 'planning',
+      decisions: [
+        decision({
+          kind: 'step_failure',
+          anchorSpanId: null,
+          context: '失败码 ConfirmationRequired · 请核对 远端管理端 中的任务与操作。',
+        }),
+      ],
+    });
+    seedRuns(current);
+    render(<DecisionHarness anchor={null} />);
+    const el = decisionCardEl();
+    expect(within(el).getByTestId('decision-confirm-required').textContent).toContain('请在承载该任务的远端处理后再重试该步骤');
+    cleanup();
+
+    const localSpan = span({ id: 'sp-local-confirm', runner: 'local', errorCode: 'CONFIRMATION_REQUIRED' });
+    render(<DecisionHarness anchor={localSpan} />);
+    expect(within(decisionCardEl()).queryByTestId('decision-confirm-required')).toBeNull();
+  });
+
+  it('CONFIRMATION_REQUIRED：ConfirmGate 展示档位 / 原因 / 摘要并锁定其余输入；确认后以同一 requestId 回传 options.confirm', async () => {
+    const current = taskCardRun();
+    seedRuns(current);
+    const digest = 'c3'.repeat(32);
+    fake.ipc.orchDecide
+      .mockRejectedValueOnce({
+        code: 'CONFIRMATION_REQUIRED',
+        message: 'Confirmation required',
+        retryable: false,
+        detail: {
+          confirm: { reason: 'accept_blocking_review', digest },
+          tier: 't2',
+          summary: '强制派发：R2 仍有阻断意见（--confirm=yes）',
+        },
+      })
+      .mockImplementationOnce(async () => ({
+        ...current,
+        state: 'execution',
+        resumeState: null,
+        rev: current.rev + 1,
+        decisions: [
+          { ...current.decisions[0], state: 'resolved', choice: 'force_dispatch', note: '已人工核对', resolvedAt: T0 + 95_000, rev: 2 },
+        ],
+      }));
+    render(<DecisionHarness />);
+    const el = decisionCardEl();
+    const note = within(el).getByRole('textbox', { name: /批注/ }) as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: '已人工核对' } });
+    // requiresConfirm：先过纯前端二次确认
+    fireEvent.click(within(el).getByRole('button', { name: /强制派发/ }));
+    fireEvent.click(within(el).getByRole('button', { name: '确认提交' }));
+    await waitFor(() => expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(1));
+    const first = fake.ipc.orchDecide.mock.calls[0][0] as Record<string, unknown>;
+    expect(first).toMatchObject({ rev: 1, choice: 'force_dispatch', note: '已人工核对' });
+    expect(first.options).toBeUndefined();
+
+    const gate = await within(el).findByRole('alertdialog', { name: /强制派发/ });
+    expect(gate.getAttribute('data-reason')).toBe('accept_blocking_review');
+    expect(within(gate).getByTestId('confirm-gate-tier').textContent).toBe('T2');
+    expect(within(gate).getByTestId('confirm-gate-facts').textContent).toContain('带阻断意见接受');
+    expect(within(gate).getByTestId('confirm-gate-digest').getAttribute('title')).toBe(digest);
+    expect(el.textContent).not.toMatch(/--confirm/);
+    expect(document.activeElement).toBe(within(gate).getByRole('button', { name: '返回' }));
+    // 等待服务端确认期间：选项与批注锁定，快捷键不能代替 ConfirmGate 确认
+    expect((within(el).getByRole('button', { name: /修订一次/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(note.disabled).toBe(true);
+    fireEvent.keyDown(note, { key: 'Enter', code: 'Enter', ctrlKey: true, keyCode: 13 });
+    expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(gate).getByRole('button', { name: '确认提交' }));
+    await waitFor(() => expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(2));
+    expect(fake.ipc.orchDecide.mock.calls[1][0]).toEqual({
+      ...first,
+      options: { confirm: { reason: 'accept_blocking_review', digest } },
+    });
+    await waitFor(() => expect(screen.getByTestId('decision-receipt').textContent).toContain('强制派发'));
+  });
+
+  it('CONFIRMATION_REQUIRED →「返回」：放弃本次服务端确认，选项与批注恢复可用', async () => {
+    seedRuns(taskCardRun());
+    fake.ipc.orchDecide.mockRejectedValueOnce({
+      code: 'CONFIRMATION_REQUIRED',
+      message: 'Confirmation required',
+      retryable: false,
+      detail: { reason: 'accept_blocking_review', digest: 'd4'.repeat(32), tier: 't3' },
+    });
+    render(<DecisionHarness />);
+    const el = decisionCardEl();
+    fireEvent.click(within(el).getByRole('button', { name: /修订一次/ }));
+    const gate = await within(el).findByRole('alertdialog', { name: /修订一次/ });
+    expect((within(gate).getByRole('button', { name: '确认提交' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(gate).getByRole('button', { name: '返回' }));
+    expect(within(el).queryByRole('alertdialog')).toBeNull();
+    expect((within(el).getByRole('button', { name: /修订一次/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(el).getByRole('textbox', { name: /批注/ }) as HTMLTextAreaElement).disabled).toBe(false);
+    expect(fake.ipc.orchDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it('DECISION_STALE：已被其他渠道处理时显示「已由 <渠道 · 设备> 于 <时间> 处理」，并保留批注草稿', async () => {
+    const current = taskCardRun();
+    seedRuns(current);
+    const resolvedAt = T0 + 120_000;
+    fake.ipc.orchDecide.mockRejectedValueOnce({
+      code: 'DECISION_STALE',
+      message: 'Decision ID or revision is stale',
+      retryable: false,
+      detail: { actorChannel: 'desktop', actorDeviceId: 'dev-from-detail', resolvedAt: T0 + 1 },
+    });
+    fake.ipc.orchGet.mockImplementation(async () => ({
+      ...current,
+      state: 'assign_tasks',
+      resumeState: null,
+      rev: current.rev + 2,
+      decisions: [
+        {
+          ...current.decisions[0],
+          state: 'resolved',
+          choice: 'stop',
+          resolvedAt,
+          resolvedByChannel: 'companion_relay',
+          resolvedByDeviceId: 'dev-7',
+          rev: 2,
+        },
+      ],
+    }));
+    render(<DecisionHarness />);
+    fireEvent.change(screen.getByRole('textbox', { name: /批注/ }), { target: { value: '  先补齐重载对照  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /修订一次/ }));
+
+    const actor = await screen.findByTestId('decision-stale-actor');
+    // 决策视图上的处理方（resolvedBy*）优先于错误 detail
+    expect(actor.textContent).toBe(`已由 随行设备（中继） · 设备 dev-7 于 ${formatTurnTime(resolvedAt)} 处理`);
+    expect(actor.querySelector('time')?.getAttribute('dateTime')).toBe(new Date(resolvedAt).toISOString());
+    expect(screen.getByTestId('decision-stale').textContent).toContain('本卡不再接受提交');
+    expect(screen.getByTestId('decision-stale-draft').textContent).toContain('先补齐重载对照');
+    expect(screen.queryByRole('group', { name: '决策选项' })).toBeNull();
+    const warn = useToastStore.getState().toasts.find((item) => item.code === 'DECISION_STALE');
+    expect(warn?.message).toContain('已由 随行设备（中继） · 设备 dev-7');
+    expect(warn?.message).toContain('批注已保留');
+  });
+
+  it('DECISION_STALE：决策仍待处理（版本变化）时回退到错误 detail 的处理方，草稿留在输入框', async () => {
+    const current = taskCardRun();
+    seedRuns(current);
+    const resolvedAt = T0 + 130_000;
+    fake.ipc.orchDecide.mockRejectedValueOnce({
+      code: 'ORCH_INVALID_TRANSITION',
+      message: 'Decision changed',
+      retryable: false,
+      detail: { actorChannel: 'desktop', actorDeviceId: 'dev-1', resolvedAt },
+    });
+    fake.ipc.orchGet.mockImplementation(async () => ({
+      ...current,
+      rev: current.rev + 1,
+      decisions: [{ ...current.decisions[0], rev: 2 }],
+    }));
+    render(<DecisionHarness />);
+    const note = screen.getByRole('textbox', { name: /批注/ }) as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: '保留这段批注' } });
+    fireEvent.click(screen.getByRole('button', { name: /修订一次/ }));
+
+    const actor = await screen.findByTestId('decision-stale-actor');
+    expect(actor.textContent).toBe(`已由 桌面端 · 设备 dev-1 于 ${formatTurnTime(resolvedAt)} 处理`);
+    expect(screen.getByTestId('decision-stale').textContent).toContain('你的批注草稿已保留在下方输入框');
+    await waitFor(() => expect((screen.getByRole('button', { name: /修订一次/ }) as HTMLButtonElement).disabled).toBe(false));
+    expect((screen.getByRole('textbox', { name: /批注/ }) as HTMLTextAreaElement).value).toBe('保留这段批注');
   });
 });
 
@@ -1056,10 +1245,10 @@ describe('TaskFlowCard', () => {
     const el = document.querySelector('.task-flow-card') as HTMLElement;
 
     expect([...el.querySelectorAll('.tf-stage-label')].map((node) => node.textContent)).toEqual([
-      '① Claude 签发',
-      '② Gemini R2 审阅',
+      '① 规划签发',
+      '② 审查 R2 审阅',
       '③ 审阅结果',
-      '④ 派发 Codex',
+      '④ 派发执行',
     ]);
     expect(el.querySelector('[data-stage="3"]')?.getAttribute('aria-current')).toBe('step');
     expect(within(el).getByTestId('card-attempts').textContent).toContain('attempt 2 / 2');
@@ -1101,6 +1290,7 @@ describe('TaskFlowCard', () => {
 
   it('reviews the selected attempt and eligible target, then merges only after confirmation', async () => {
     const target = run({ state: 'completed' });
+    useWorkspaceStore.setState({ activeProjectId: target.projectId, activeSessionId: target.sessionId });
     const item = card({ attempts: 3, outputs: [
       { relPath: 'outside.txt', changeKind: 'added', inScope: false, sha256: SHA, attempt: 3, bytes: 10 },
       { relPath: 'docs/new.md', changeKind: 'added', inScope: true, sha256: SHA, attempt: 2, bytes: 10 },
@@ -1112,35 +1302,63 @@ describe('TaskFlowCard', () => {
       { id: 'wt-active', branch: 'arrangement/active', discardedAt: null, runState: 'execution', path: 'D:\\worktrees\\active' },
       { id: 'wt-discarded', branch: 'arrangement/discarded', discardedAt: T0, runState: 'failed', path: 'D:\\worktrees\\discarded' },
     ]);
+    const gate = { reason: 'sandbox_merge', digest: SHA };
+    const forcedGate = { reason: 'out_of_scope_merge', digest: SHA };
+    // 服务端只读预览：按执行次数返回（按路径排序的）文件、越界清单与确认凭据
+    fake.ipc.sandboxMergePreview.mockImplementation(async ({ attempt }: { attempt: number }) => {
+      const files = item.outputs.filter((output) => output.attempt === attempt).sort((a, b) => a.relPath.localeCompare(b.relPath));
+      const outside = files.filter(({ inScope }) => !inScope).map(({ relPath }) => relPath);
+      return {
+        outputsDigest: SHA, targetState: SHA, targetHead: 'NON_GIT', files, outOfScopePaths: outside,
+        nonOverridablePaths: [], alreadyApplied: null, confirm: outside.length > 0 ? forcedGate : gate,
+      };
+    });
     fake.ipc.sandboxMergeOutputs
       .mockRejectedValueOnce({ code: 'MERGE_CONFLICT', message: '不应在用户提示中显示 --confirm=true', retryable: false })
-      .mockResolvedValueOnce({ mergedFiles: ['docs/new.md', 'docs/current.md', 'docs/old.md'], targetPath: 'D:\\worktrees\\finished', commitSha: null });
+      .mockResolvedValueOnce({
+        mergedFiles: ['docs/new.md', 'docs/current.md', 'docs/old.md'], targetPath: 'D:\\worktrees\\finished', commitSha: null,
+        mergeId: '0193a5b2-7c41-7d10-9e2f-4a6b8c0d1e2f', replayed: false, forcedOutOfScope: [],
+      });
     const { container } = render(<TaskFlowCard run={target} card={item} />);
     const trigger = screen.getByRole('button', { name: '审阅并合入到项目…' });
+    const confirmIn = (el: HTMLElement) => within(el).getByRole('button', { name: '确认合入沙箱产出' }) as HTMLButtonElement;
     fireEvent.click(trigger);
-    let dialog = screen.getByRole('alertdialog', { name: /合入沙箱产出/ });
-    expect((within(dialog).getByRole('button', { name: '确认合入沙箱产出' }) as HTMLButtonElement).disabled).toBe(true);
+    let dialog = await screen.findByRole('alertdialog', { name: /合入沙箱产出/ });
+    expect(confirmIn(dialog).disabled).toBe(true);
+    // 默认最新一次执行含越界文件：逐项确认前不可提交
+    await within(dialog).findByRole('checkbox', { name: 'outside.txt' });
+    const scope = expect.objectContaining({ current: expect.any(Function), invalidate: expect.any(Function), onInvalidate: expect.any(Function) });
+    expect(fake.ipc.sandboxMergePreview).toHaveBeenLastCalledWith({ runId: target.id, taskCardId: item.id, attempt: 3 }, scope);
+    expect(confirmIn(dialog).disabled).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     expect(fake.ipc.sandboxMergeOutputs).not.toHaveBeenCalled();
     fireEvent.click(trigger);
-    dialog = screen.getByRole('alertdialog', { name: /合入沙箱产出/ });
+    dialog = await screen.findByRole('alertdialog', { name: /合入沙箱产出/ });
     await within(dialog).findByRole('option', { name: 'arrangement/finished' });
     expect(fake.ipc.projectWorktreeList).toHaveBeenLastCalledWith({ projectId: PROJECT.id });
     expect(within(dialog).queryByRole('option', { name: /arrangement\/(active|discarded)/ })).toBeNull();
     fireEvent.change(within(dialog).getByRole('combobox', { name: '执行次数' }), { target: { value: '2' } });
     fireEvent.change(within(dialog).getByRole('combobox', { name: '合入目标' }), { target: { value: 'wt-done' } });
+    await waitFor(() => expect(confirmIn(dialog).disabled).toBe(false));
+    expect(fake.ipc.sandboxMergePreview).toHaveBeenLastCalledWith({ runId: target.id, taskCardId: item.id, attempt: 2, targetWorktreeId: 'wt-done' }, scope);
     expect(within(dialog).getByRole('list', { name: '待合入文件' }).textContent).toMatch(/修改.*新增.*删除/);
     expect(dialog.textContent).toContain('不会自动提交 Git commit');
     expect(fake.ipc.sandboxMergeOutputs).not.toHaveBeenCalled();
-    const confirm = within(dialog).getByRole('button', { name: '确认合入沙箱产出' });
-    fireEvent.click(confirm);
+    fireEvent.click(confirmIn(dialog));
     await within(dialog).findByText('MERGE_CONFLICT');
     expect(container.innerHTML).not.toMatch(/--confirm/i);
     expect(fake.ipc.sandboxMergeOutputs).toHaveBeenCalledExactlyOnceWith({
-      runId: target.id, taskCardId: item.id, attempt: 2, targetWorktreeId: 'wt-done', confirmed: true,
+      runId: target.id, taskCardId: item.id, attempt: 2, targetWorktreeId: 'wt-done',
+      expectedOutputsDigest: SHA, expectedTargetHead: 'NON_GIT', expectedTargetState: SHA,
+      idempotencyKey: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+      confirm: gate, approvedOutOfScopePaths: [], allowRemerge: false,
     });
-    fireEvent.click(confirm);
+    const [[firstTry]] = fake.ipc.sandboxMergeOutputs.mock.calls;
+    // 合入冲突属可重试失败：同一幂等键重试
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试合入沙箱产出' }));
     await screen.findByText('已合入 3 个文件');
+    expect(fake.ipc.sandboxMergeOutputs).toHaveBeenCalledTimes(2);
+    expect(fake.ipc.sandboxMergeOutputs).toHaveBeenLastCalledWith(firstTry);
     expect(screen.getByRole('list', { name: '已合入文件' }).textContent).toContain('docs/old.md');
   });
 });

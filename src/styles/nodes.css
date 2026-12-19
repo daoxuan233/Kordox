@@ -1,9 +1,9 @@
 /* ============================================================================
-   Arrangement Studio · NodesModal 算力池与模型映射（FE-07）
+   Kordox · NodesModal 算力池与模型映射（FE-07）
    - 视觉基线：docs/V1.0/prototype.html「统一 AgentRunner 算力池与模型映射」模态（.modal-box / .modal-tabs /
      .clean-table / .warn-callout）。模态骨架、表格、状态胶囊与 .node-name / .node-id 沿用 feedback.css 与 layout.css，
-     本文件只做 FE-07 增量：双页签、U-01 锁状态条与只读开关、探测工具条、live 二次确认、执行器 / 节点表增量、
-     mac-bridge 传输行、校验问题与 verified 矩阵、指令预览（args 占位符高亮）。
+     本文件只做 FE-07 增量：双页签、安全策略状态条与只读开关、探测工具条、live 二次确认、执行器 / 节点表增量、
+     远端通道行、校验问题与 verified 矩阵、指令预览（args 占位符高亮）；V1.2 起另含放置规则编辑器。
    - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01：scripts/fe-lint-tokens.mjs）。
      半透明叠色一律 color-mix(in srgb, var(--token) N%, transparent)。
    - 宽度：模态最宽 1080px（1100px 视口下约 1060px）；宽表格在 .table-wrap 内横向滚动，页面本身不横向溢出。
@@ -162,7 +162,7 @@
   line-height: 1.5;
 }
 
-/* ── U-01 锁状态条 + 只读开关 ───────────────────────────────────────── */
+/* ── 安全策略状态条 + 只读开关 ─────────────────────────────────────── */
 .np-lock {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -502,7 +502,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ── mac-bridge 传输行 / 元数据（键值网格） ─────────────────────────── */
+/* ── 远端通道行 / 元数据（键值网格） ─────────────────────────────── */
 .np-kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -812,8 +812,8 @@
   color: var(--st-warn);
 }
 
-/* ── M2-FE-06 · mac-bridge 不可用：IMG-01 bridge-offline 插画（宽 ≤ 240px）+ 文字说明 ─────── */
-.np-bridge-offline {
+/* ── M2-FE-06 · 远端通道不可用：IMG-01 离线插画（宽 ≤ 240px）+ 文字说明 ─────── */
+.np-remote-offline {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -823,32 +823,32 @@
   border: 1px dashed color-mix(in srgb, var(--st-warn) 45%, var(--border-default));
   background: var(--bg-subtle);
 }
-.np-bridge-illus {
+.np-remote-illus {
   display: flex;
   justify-content: center;
   width: 100%;
   max-width: 240px;
   min-width: 0;
 }
-.np-bridge-offline-text {
+.np-remote-offline-text {
   flex: 1 1 260px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.np-bridge-offline-text strong {
+.np-remote-offline-text strong {
   font-size: 12.5px;
   font-weight: 700;
 }
-.np-bridge-offline-text p {
+.np-remote-offline-text p {
   color: var(--text-secondary);
   font-size: 11.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
-/* ── M2-FE-06 ·「隔离引用」页（bridge_iso_gc / bridge_task_discard · N4） ─────────────────── */
+/* ── M2-FE-06 ·「隔离引用」页（远端隔离清理 / 丢弃远端任务 · N4） ─────────────────── */
 .np-iso {
   display: flex;
   flex-direction: column;
@@ -988,6 +988,671 @@
     animation: none !important;
   }
   .np-switch::after {
+    transition: none;
+  }
+}
+
+/* ============================================================================
+   V1.2 M0-F04 · 安全策略 · 放置规则编辑器（PolicySettingsTab）
+   - 规则自上而下匹配：卡片左侧 3px 色条与序号徽标按效果着色（允许 ok / 需确认 warn / 禁止 err）。
+   - 迁移规则（is-migrated）叠一层 warn 色调；停用规则（is-disabled）虚线边框 + 降低内容不透明度。
+   - 与上文相同：只引用 tokens.css 变量，半透明叠色用 color-mix（FA-01）。
+   ============================================================================ */
+
+/* ── 区块 / 提示 / 表单 ─────────────────────────────────────────────── */
+.pol-rules {
+  gap: 10px;
+}
+.pol-rules-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pol-rules-hint code {
+  font-size: 10.5px;
+}
+.pol-rules-hint [data-note="custom-driver"] {
+  padding-left: 9px;
+  border-left: 2px solid var(--signal-border);
+}
+.pol-rules-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pol-rules-form[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* ── 规则列表与卡片 ─────────────────────────────────────────────────── */
+.pol-rule-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+.pol-rule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px 13px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--st-ok);
+  background: var(--bg-card);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+  transition:
+    border-color 0.14s,
+    background-color 0.14s,
+    box-shadow 0.14s;
+}
+.pol-rule-card[data-effect="confirm"] {
+  border-left-color: var(--st-warn);
+}
+.pol-rule-card[data-effect="deny"] {
+  border-left-color: var(--st-err);
+}
+.pol-rule-card:hover {
+  border-top-color: var(--border-strong);
+  border-right-color: var(--border-strong);
+  border-bottom-color: var(--border-strong);
+}
+.pol-rule-card:focus-within {
+  border-top-color: var(--signal-border);
+  border-right-color: var(--signal-border);
+  border-bottom-color: var(--signal-border);
+}
+.pol-rule-card.is-migrated {
+  border-top-color: color-mix(in srgb, var(--st-warn) 38%, var(--border-default));
+  border-right-color: color-mix(in srgb, var(--st-warn) 38%, var(--border-default));
+  border-bottom-color: color-mix(in srgb, var(--st-warn) 38%, var(--border-default));
+  background: color-mix(in srgb, var(--st-warn-soft) 55%, var(--bg-card));
+}
+.pol-rule-card.is-disabled {
+  border-style: dashed;
+  border-left-style: solid;
+  border-left-color: var(--border-strong);
+  background: var(--bg-subtle);
+  box-shadow: none;
+}
+.pol-rule-card.is-disabled .pol-rule-order,
+.pol-rule-card.is-disabled .pol-rule-summary,
+.pol-rule-card.is-disabled .pol-rule-badge,
+.pol-rule-card.is-disabled .pol-rule-fields {
+  opacity: 0.62;
+}
+
+/* 卡片头：序号 · 摘要 · 迁移徽标 · 操作区 */
+.pol-rule-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.pol-rule-order {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--st-ok) 40%, transparent);
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pol-rule-card[data-effect="confirm"] .pol-rule-order {
+  border-color: color-mix(in srgb, var(--st-warn) 40%, transparent);
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+}
+.pol-rule-card[data-effect="deny"] .pol-rule-order {
+  border-color: color-mix(in srgb, var(--st-err) 40%, transparent);
+  background: var(--st-err-soft);
+  color: var(--st-err);
+}
+.pol-rule-summary {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pol-rule-badge {
+  flex-shrink: 0;
+}
+.pol-rule-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  margin-left: auto;
+}
+.pol-rule-actions .pol-switch {
+  margin-right: 6px;
+}
+.pol-rule-remove:hover:not(:disabled) {
+  background: var(--st-err-soft);
+  color: var(--st-err);
+}
+
+/* 卡片体：选择器字段网格 */
+.pol-rule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.pol-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pol-field.is-wide {
+  grid-column: 1 / -1;
+}
+.pol-field-label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.pol-select {
+  cursor: pointer;
+}
+.pol-select:disabled {
+  cursor: not-allowed;
+}
+.pol-rule-card .pol-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.pol-rule-card .pol-input:focus-visible {
+  outline: none;
+  border-color: var(--signal-border);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+}
+.pol-rule-card .pol-input[aria-invalid="true"],
+.pol-rule-card .pol-input[aria-invalid="true"]:focus-visible {
+  border-color: var(--st-err);
+}
+.pol-rule-card .pol-input[aria-invalid="true"]:focus-visible {
+  box-shadow: 0 0 0 3px var(--st-err-soft);
+}
+.pol-rule-card > .pol-field-error {
+  margin: 0;
+}
+
+/* 卡片脚注：「需确认」效果说明 / 无条件规则提醒 */
+.pol-rule-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--signal);
+  background: var(--signal-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pol-rule-note[data-note="confirm-effect"] {
+  border-left-color: var(--st-warn);
+  background: var(--st-warn-soft);
+}
+
+/* 添加规则 */
+.pol-rule-add {
+  align-self: flex-start;
+  border-style: dashed;
+}
+.pol-rule-add:hover:not(:disabled) {
+  border-color: var(--signal-border);
+  color: var(--signal);
+}
+
+/* ── 空态：全部开放 ─────────────────────────────────────────────────── */
+.pol-rules-empty {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--st-ok) 45%, transparent);
+  background: var(--st-ok-soft);
+}
+.pol-rules-empty-ico {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--st-ok) 45%, transparent);
+  background: var(--bg-card);
+  color: var(--st-ok);
+}
+.pol-rules-empty-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pol-rules-empty-text strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* ── 底部操作栏 ─────────────────────────────────────────────────────── */
+.pol-rules-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.pol-rules-footer > .pol-field-error {
+  margin-right: auto;
+}
+
+/* ── 迁移规则提示条 ─────────────────────────────────────────────────── */
+.pol-migrate-banner {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--st-warn) 45%, transparent);
+  border-left: 3px solid var(--st-warn);
+  background: var(--st-warn-soft);
+  animation: revealUp 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.pol-migrate-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--st-warn) 45%, transparent);
+  background: var(--bg-card);
+  color: var(--st-warn);
+}
+.pol-migrate-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pol-migrate-text strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.pol-migrate-hint {
+  color: color-mix(in srgb, var(--st-warn) 70%, var(--text-primary));
+  font-weight: 600;
+}
+.pol-migrate-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── 策略变更二次确认（PolicyConfirmGate · 复用 chat.css 的 .confirm-gate） ── */
+.pol-confirm {
+  animation: revealUp 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* ── 窄视口：提示条 / 空态的操作按钮换到第二行 ─────────────────────── */
+@media (max-width: 1279px) {
+  .pol-migrate-banner,
+  .pol-rules-empty {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .pol-migrate-actions,
+  .pol-rules-empty > .btn-solid {
+    grid-column: 2;
+    justify-self: start;
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pol-migrate-banner,
+  .pol-confirm {
+    animation: none !important;
+  }
+  .pol-rule-card {
+    transition: none;
+  }
+}
+
+/* ============================================================================
+   FE-N2 ·「角色与席位」页（SeatsTab）+ FE-N5 · 新手引导「协作方案」（共用 .seat-presets 卡片）
+   - 只引用 tokens.css 变量（FA-01）；半透明叠色用 color-mix。
+   - 「模型映射」别名矩阵折叠在 .np-advanced（<details>）中。
+   ============================================================================ */
+
+.np-seats-page {
+  gap: 16px;
+}
+
+/* ── 协作方案卡片（单选） ─────────────────────────────────────────── */
+.seat-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}
+.seat-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.14s,
+    background-color 0.14s;
+}
+.seat-preset:hover {
+  border-color: var(--border-strong);
+}
+.seat-preset.is-selected {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.seat-preset.is-unavailable {
+  border-style: dashed;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.seat-preset.is-unavailable:hover {
+  border-color: var(--border-default);
+}
+.seat-presets[aria-disabled="true"] .seat-preset {
+  cursor: progress;
+}
+.seat-preset:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.seat-preset-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.seat-preset-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.seat-preset.is-unavailable .seat-preset-title {
+  color: var(--text-secondary);
+}
+.seat-preset-badge {
+  font-size: 10px;
+}
+.seat-preset-desc {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.seat-preset.is-unavailable .seat-preset-desc {
+  color: var(--text-muted);
+}
+.seat-preset-note {
+  color: var(--st-warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* ── 槽位表 ─────────────────────────────────────────────────────────── */
+.seats-table {
+  min-width: 760px;
+}
+.seats-table th[scope="row"] {
+  width: 132px;
+  vertical-align: top;
+}
+.seats-table td {
+  vertical-align: top;
+}
+.seats-slot-name {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.seats-slot-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.seats-row.is-changed > th {
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+.seats-row.is-open > * {
+  background: var(--bg-subtle);
+}
+.seats-auto {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.seats-changed {
+  margin-left: 6px;
+  font-size: 10px;
+}
+.seats-fallbacks,
+.seats-issues {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.seats-issues > li {
+  padding-left: 8px;
+  border-left: 2px solid var(--st-warn);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.seats-issues > .seats-issues-hint {
+  border-left-color: var(--border-default);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.seats-actions {
+  width: 72px;
+  text-align: right;
+  white-space: nowrap;
+}
+.seats-editor-row > td {
+  padding-top: 0;
+  background: var(--bg-subtle);
+}
+
+/* ── 席位标签 ───────────────────────────────────────────────────────── */
+.seat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.seat-chip > strong {
+  font-weight: 650;
+}
+.seat-chip-meta {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.seat-chip .pill-badge {
+  align-self: center;
+}
+
+/* ── 调整区（复用 SeatPicker；workflow-editor.css 不随本页加载，这里补齐输入控件的基本样式） ── */
+.seat-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+}
+.seat-editor .wfe-input {
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.seat-editor .wfe-input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.seat-editor .wfe-label {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.seat-editor .wfe-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.seat-editor-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.seat-editor-item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.seat-editor-order {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.seat-editor-actions,
+.seat-editor-mode,
+.seat-editor-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.seat-editor-actions {
+  gap: 4px;
+}
+
+/* ── 冲突提示与底栏 ─────────────────────────────────────────────────── */
+.seats-alert {
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--st-warn) 45%, transparent);
+  border-left: 3px solid var(--st-warn);
+  background: var(--st-warn-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.seats-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+.seats-foot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── 「高级」折叠区：原模型映射别名矩阵 ─────────────────────────────── */
+.np-advanced {
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.np-advanced-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.np-advanced-summary:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.np-advanced-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.np-advanced-body {
+  padding: 4px 12px 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seat-preset {
     transition: none;
   }
 }

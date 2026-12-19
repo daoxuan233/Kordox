@@ -122,6 +122,31 @@ impl Run {
         });
     }
 
+    fn bind_remote(&mut self, step: &SpawnStep) {
+        let runner = RunnerKind::from("test-remote");
+        self.snapshot.assign_transport(step.token, runner.clone());
+        self.send(Event::StepStarted {
+            step: step.token,
+            at: 2,
+            span: SpanBinding {
+                runner,
+                ..binding(step)
+            },
+        });
+    }
+
+    fn confirm(&self, choice: Choice) -> DecisionInput {
+        let request = self.decide_event(choice, DecisionInput::default());
+        let error = transition(&self.snapshot, request, &self.rules)
+            .err()
+            .assert_value();
+        assert_eq!(error.code, ErrorCode::ConfirmationRequired);
+        DecisionInput {
+            confirm: Some(serde_json::from_value(error.detail.assert_value()).assert_value()),
+            effort_max: false,
+        }
+    }
+
     fn finish(&mut self, step: &SpawnStep, output: impl Into<String>) {
         if self
             .snapshot
@@ -152,7 +177,8 @@ impl Run {
             failure: StepFailure {
                 code,
                 message: "example failure".to_owned(),
-                remote_task_id: remote_id.map(str::to_owned),
+                remote_job_id: remote_id.map(str::to_owned),
+                external_approval_only: false,
             },
         });
     }
@@ -252,7 +278,7 @@ fn binding(step: &SpawnStep) -> SpanBinding {
         runner: step.spec.runner(),
         sandbox,
         started_at: None,
-        remote_task_id: None,
+        remote_job_id: None,
     }
 }
 
@@ -812,10 +838,10 @@ fn optional_max_requires_allowance_and_live_verification_not_just_listed() {
         .is_none());
     let input = DecisionInput {
         effort_max: true,
-        confirm_new_remote_task: false,
+        confirm: None,
     };
     run.reject(
-        run.decide_event(Choice::AuthorizeExtraRound, input),
+        run.decide_event(Choice::AuthorizeExtraRound, input.clone()),
         ErrorCode::EffortUnsupported,
     );
     run.rules.effort_max = EffortMax {
@@ -1104,8 +1130,8 @@ fn malformed_proposal_and_synthesis_need_manual_retry_or_replan() {
 fn retry_pauses_parallel_work_and_requires_only_app_confirmation_when_needed() {
     for (code, old_remote, confirmation) in [
         (ErrorCode::ProcessTimeout, Some("old-id"), true),
-        (ErrorCode::BridgeResultUnknown, None, true),
-        (ErrorCode::BridgeConfirmRequired, None, false),
+        (ErrorCode::RemoteResultUnknown, None, true),
+        (ErrorCode::ConfirmationRequired, None, false),
         (ErrorCode::AgyProxyPrecondition, None, false),
     ] {
         let mut run = Run::start(review_config(false, false, false), ExecutionMode::PlanOnly);
@@ -1115,7 +1141,11 @@ fn retry_pauses_parallel_work_and_requires_only_app_confirmation_when_needed() {
         } else {
             (&pair[0], &pair[1])
         };
-        run.bind(failed);
+        if old_remote.is_some() {
+            run.bind_remote(failed);
+        } else {
+            run.bind(failed);
+        }
         run.fail(failed, code, old_remote);
         let first = run
             .snapshot
@@ -1128,15 +1158,13 @@ fn retry_pauses_parallel_work_and_requires_only_app_confirmation_when_needed() {
                 .failure
                 .as_ref()
                 .assert_value_with("failure")
-                .remote_task_id
+                .remote_job_id
                 .as_deref(),
             old_remote
         );
         assert_eq!(run.option(Choice::RetryStep).requires_confirm, confirmation);
-        if code == ErrorCode::BridgeConfirmRequired {
-            assert!(first
-                .guidance
-                .is_some_and(|guidance| guidance.contains("远端管理端")));
+        if code == ErrorCode::ConfirmationRequired {
+            assert!(first.guidance.is_none());
             assert_eq!(
                 first
                     .options
@@ -1147,18 +1175,19 @@ fn retry_pauses_parallel_work_and_requires_only_app_confirmation_when_needed() {
                 [Choice::RetryStep, Choice::Stop]
             );
         }
-        let input = DecisionInput {
-            confirm_new_remote_task: confirmation,
-            effort_max: false,
+        let input = if confirmation {
+            run.confirm(Choice::RetryStep)
+        } else {
+            DecisionInput::default()
         };
-        let good_event = run.decide_event(Choice::RetryStep, input);
+        let good_event = run.decide_event(Choice::RetryStep, input.clone());
         let mut stale = good_event.clone();
         if let Event::Decide { rev, .. } = &mut stale {
             *rev += 1;
         }
         run.reject(stale, ErrorCode::DecisionStale);
         run.reject(
-            run.decide_event(Choice::Replan, input),
+            run.decide_event(Choice::Replan, input.clone()),
             ErrorCode::OrchInvalidTransition,
         );
         run.reject(
@@ -1179,7 +1208,7 @@ fn retry_pauses_parallel_work_and_requires_only_app_confirmation_when_needed() {
         if confirmation {
             run.reject(
                 run.decide_event(Choice::RetryStep, DecisionInput::default()),
-                ErrorCode::InvalidArgument,
+                ErrorCode::ConfirmationRequired,
             );
         }
         run.finish(other, PROPOSAL);
@@ -1273,9 +1302,8 @@ fn d16_failure_and_subordinate_interruption_pause_without_stopping_claude() {
 fn restart_requires_user_resume_preserves_pending_decisions_and_relaunches_interrupted_work() {
     let mut run = Run::start(review_config(true, false, false), ExecutionMode::PlanOnly);
     let pair = run.active(Kind::Proposal);
-    for step in &pair {
-        run.bind(step);
-    }
+    run.bind_remote(&pair[0]);
+    run.bind(&pair[1]);
     run.send(Event::Restarted { at: 4 });
     assert_eq!(
         run.snapshot
@@ -1293,15 +1321,9 @@ fn restart_requires_user_resume_preserves_pending_decisions_and_relaunches_inter
         .is_some_and(|failure| failure.code == ErrorCode::AppRestarted)));
     run.reject(
         run.decide_event(Choice::Resume, DecisionInput::default()),
-        ErrorCode::InvalidArgument,
+        ErrorCode::ConfirmationRequired,
     );
-    run.decide(
-        Choice::Resume,
-        DecisionInput {
-            confirm_new_remote_task: true,
-            ..DecisionInput::default()
-        },
-    );
+    run.decide(Choice::Resume, run.confirm(Choice::Resume));
     assert_eq!(run.emitted().len(), 2);
     run.proposals();
 
@@ -1427,6 +1449,31 @@ fn fallback_reply_is_once_and_requires_a_finished_summary_step() {
                 }),
                 Effect::EmitRun
             ]
+        );
+    }
+}
+
+#[test]
+fn sandbox_integration_errors_never_publish_summary_fallback() {
+    for code in [
+        ErrorCode::MergeConflict,
+        ErrorCode::ExecutionModeForbidden,
+        ErrorCode::WorktreeProvisionFailed,
+    ] {
+        let mut run = Run::start(review_config(false, false, false), ExecutionMode::PlanOnly);
+        run.proposals();
+        run.complete(Kind::Synthesis, plan(vec![]));
+        let summary = run.one(Kind::Summary);
+        run.fail(&summary, code, None);
+        assert_eq!(run.snapshot.state, State::AwaitingDecision);
+        assert!(run.snapshot.reply.is_none());
+        assert!(!run
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::SetReply(_))));
+        assert_eq!(
+            run.snapshot.pending_decision().assert_value().cause.kind,
+            DecisionKind::StepFailure
         );
     }
 }
@@ -1558,7 +1605,8 @@ fn every_event_class_is_rejected_in_every_terminal_state() {
             failure: StepFailure {
                 code: ErrorCode::ProcessTimeout,
                 message: String::new(),
-                remote_task_id: None,
+                remote_job_id: None,
+                external_approval_only: false,
             },
             at: 20,
         },
@@ -1665,7 +1713,7 @@ fn callers_cannot_bind_wrong_runner_cwd_or_stale_tokens() {
         ErrorCode::OrchInvalidTransition,
     );
     let mut bad_runner = binding(&exec);
-    bad_runner.runner = RunnerKind::MacBridge;
+    bad_runner.runner = RunnerKind::from("test-remote");
     let mut bad_path = binding(&exec);
     bad_path.sandbox.as_mut().assert_value_with("sandbox").cwd = PathBuf::from("project-root");
     let mut fake_placement = binding(&exec);
@@ -1716,16 +1764,12 @@ mod contracts {
     use arrangement_studio::{
         ipc::dto::TriageBand,
         orchestrator::core::{
-            prompts::{
-                build_prompt, PromptInput, PromptLimits, AGY_ARG_MAX_BYTES, PROMPT_MAX_BYTES,
-                R3_DIFF_MAX_BYTES, SUMMARY_FACTS_MAX_BYTES,
-            },
+            prompts::{build_prompt, PromptInput, PromptLimits, PROMPT_MAX_BYTES},
             schema::{parse_plan, parse_review, PlanKind, TriageReview, MAX_BLOCK_BYTES},
             triage::apply_review,
         },
     };
     use serde::Deserialize;
-    use sha2::{Digest, Sha256};
 
     #[derive(Deserialize)]
     struct GoldenTriage {
@@ -2044,22 +2088,13 @@ mod contracts {
         assert!(ok_count >= 3000 && bad_count >= 4000);
     }
 
-    fn truncation_of(input: &str) -> String {
-        format!(
-            "[已截断 {} 字节 · sha256={}]",
-            input.len(),
-            hex::encode(Sha256::digest(input.as_bytes()))
-        )
-    }
-
     #[test]
-    fn prompts_keep_contract_and_small_sections_under_configured_and_absolute_limits() {
+    fn inline_budget_does_not_truncate_source_material_or_bound_argv() {
         let huge = "大段内容".repeat(30_000);
         let feedback = ["A small important finding"];
-        for agy_max in [2048, AGY_ARG_MAX_BYTES, usize::MAX] {
+        for inline in [2048, PROMPT_MAX_BYTES, usize::MAX] {
             let limits = PromptLimits {
-                agy_max_bytes: agy_max,
-                global_max_bytes: usize::MAX,
+                global_max_bytes: inline,
             };
             let text = build_prompt(
                 PromptInput::R1Review {
@@ -2071,10 +2106,10 @@ mod contracts {
                 &limits,
             )
             .assert_value_with("bounded");
-            assert!(text.len() <= agy_max.min(AGY_ARG_MAX_BYTES));
-            assert!(text.contains(&truncation_of(&huge)));
+            assert!(text.len() > inline.min(PROMPT_MAX_BYTES));
+            assert!(text.contains(&huge) && !text.contains("sha256="));
             assert!(text.contains(REVIEW_INFO) && text.contains(feedback[0]));
-            assert!(text.contains("An independent proposal") && !text.contains("大段内容"));
+            assert!(text.contains("An independent proposal"));
         }
         let project_paths = "src/项目路径.rs\n".repeat(1000);
         let limits = PromptLimits::default();
@@ -2089,7 +2124,7 @@ mod contracts {
             )
             .assert_value_with("proposal");
             assert!(prompt.contains(PLAN_INFO) && prompt.contains("Request"));
-            assert!(prompt.contains(&truncation_of(&project_paths)));
+            assert!(prompt.contains(&project_paths));
             assert_eq!(prompt.contains("6000 字符"), role == Role::Claude);
         }
         let errors = [
@@ -2123,8 +2158,7 @@ mod contracts {
             );
         }
         let tiny = PromptLimits {
-            agy_max_bytes: 10,
-            ..limits
+            global_max_bytes: 0,
         };
         let triage = score("架构", 0, &TriageConfig::default());
         assert_eq!(
@@ -2148,11 +2182,11 @@ mod contracts {
             &limits,
         )
         .assert_value_with("triage");
-        assert!(controller.len() <= AGY_ARG_MAX_BYTES && controller.contains("scoreX10=83"));
+        assert!(controller.contains(&huge) && controller.contains("scoreX10=83"));
     }
 
     #[test]
-    fn prompts_cover_remaining_templates_and_summary_facts_are_valid_bounded_json() {
+    fn overflow_retains_r3_and_structured_summary_sources() {
         let limits = PromptLimits::default();
         let huge = "超".repeat(50_000);
         let drafts = parse_plan(&plan(vec![draft("TC-01", &[])]), PlanKind::Synthesis)
@@ -2185,37 +2219,49 @@ mod contracts {
                 &limits,
             )
             .assert_value_with("synthesis");
-            assert!(synthesis.len() <= PROMPT_MAX_BYTES && synthesis.contains("taskCards 必填"));
-            assert!(
-                synthesis.contains(&truncation_of(&huge)) && synthesis.contains("Gemini proposal")
-            );
+            assert!(synthesis.len() > PROMPT_MAX_BYTES && synthesis.contains("taskCards 必填"));
+            assert!(synthesis.contains(&huge) && synthesis.contains("Gemini proposal"));
             assert!(
                 synthesis.contains("Review one")
                     && synthesis.contains("Review two")
                     && synthesis.contains("Decision receipt")
             );
         }
-        for (input, expected, ceiling) in [
-            (
-                PromptInput::R2Review { cards: &drafts },
-                REVIEW_INFO,
-                AGY_ARG_MAX_BYTES,
-            ),
-            (
-                PromptInput::CardRevision {
-                    returned: &drafts,
-                    feedback: &huge,
-                },
-                PLAN_INFO,
-                PROMPT_MAX_BYTES,
-            ),
+        // A repair must leave room for the schema reference even when the
+        // original feedback is too large to send inline.
+        let oversized = build_prompt(
+            PromptInput::CardRevision {
+                returned: &drafts,
+                feedback: &huge,
+            },
+            &limits,
+        );
+        assert!(matches!(oversized,Err(e) if e.code == arr_kernel_api::ErrorCode::PromptTooLarge));
+        let feedback = "超".repeat(40_000);
+        let repair = build_prompt(
+            PromptInput::CardRevision {
+                returned: &drafts,
+                feedback: &feedback,
+            },
+            &limits,
+        )
+        .assert_value_with("bounded repair");
+        assert!(
+            repair.len() <= PROMPT_MAX_BYTES
+                && repair.contains(&feedback)
+                && repair.contains(PLAN_INFO)
+                && repair.contains("TC-01")
+                && repair.contains("Output schema")
+        );
+        for (input, expected, large) in [
+            (PromptInput::R2Review { cards: &drafts }, REVIEW_INFO, false),
             (
                 PromptInput::Execution {
                     card,
                     feedback: &huge,
                 },
                 "writeScope",
-                PROMPT_MAX_BYTES,
+                true,
             ),
             (
                 PromptInput::R3Review {
@@ -2224,18 +2270,20 @@ mod contracts {
                     outputs: "file: sha256",
                 },
                 REVIEW_INFO,
-                PROMPT_MAX_BYTES,
+                true,
             ),
         ] {
             let prompt = build_prompt(input, &limits).assert_value_with("template");
             assert!(
-                prompt.len() <= ceiling && prompt.contains(expected) && prompt.contains("TC-01")
+                !prompt.contains("sha256=")
+                    && prompt.contains(expected)
+                    && prompt.contains("TC-01")
             );
-            if ceiling == PROMPT_MAX_BYTES {
-                assert!(prompt.contains(&truncation_of(&huge)));
+            if large {
+                assert!(prompt.contains(&huge));
             }
         }
-        let medium_diff = "d".repeat(R3_DIFF_MAX_BYTES + 1);
+        let medium_diff = "d".repeat(120 * 1024);
         let prompt = build_prompt(
             PromptInput::R3Review {
                 card,
@@ -2245,7 +2293,7 @@ mod contracts {
             &limits,
         )
         .assert_value_with("diff");
-        assert!(prompt.contains(&truncation_of(&medium_diff)) && prompt.contains("manifest"));
+        assert!(prompt.contains(&medium_diff) && prompt.contains("manifest"));
 
         let small = json!({"triage":"L2","decisions":["receipt"]});
         let big = json!({"tooBig":huge,"triage":"L3","cards":["TC-01"]});
@@ -2256,21 +2304,722 @@ mod contracts {
                 .split_once("\n## 事实 JSON\n")
                 .assert_value_with("facts")
                 .1;
-            assert!(prompt.len() <= AGY_ARG_MAX_BYTES && body.len() <= SUMMARY_FACTS_MAX_BYTES);
+            assert!(!prompt.contains("sha256="));
             let parsed: Value = serde_json::from_str(body).assert_value_with("still valid JSON");
-            if facts == &big {
-                let original = serde_json::to_string(facts).assert_value_with("original JSON");
-                let retained = serde_json::to_string(&parsed["facts"]).assert_value_with("subset");
-                let expected = format!(
-                    "[已截断 {} 字节 · sha256={}]",
-                    original.len() - retained.len(),
-                    hex::encode(Sha256::digest(original.as_bytes()))
-                );
-                assert_eq!(parsed["truncation"].as_str(), Some(expected.as_str()));
-                assert_eq!(parsed["facts"], json!({"triage":"L3","cards":["TC-01"]}));
-            } else {
-                assert_eq!(&parsed, facts);
+            assert_eq!(&parsed, facts);
+        }
+    }
+}
+
+#[cfg(feature = "mod-context")]
+#[tokio::test]
+async fn span_prompt_index_only_substitutes_managed_overflow(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use arr_kernel::{
+        aliases::model::AliasConfig,
+        runner::{
+            contract::{AgentInvokeRequest, ProgramKind, RunProfile, FILE_PROMPT_HEADER},
+            local_cli::LocalTransport,
+        },
+    };
+    use arr_kernel_api::{
+        context::{ContextServices, CONTEXT, MIN_CHUNK_BYTES},
+        exec::{
+            ExecServices, PipeSpec, ProcessHandle, ProcessLauncher, ProcessPipes, SpawnSpec,
+            StdinInput, StdinPlan, CAP_PROCESS,
+        },
+        AppError, CapabilityId, CapabilityLookup, Service,
+    };
+    use std::{fs, path::Path, sync::Arc};
+
+    struct Capture(tokio::sync::mpsc::UnboundedSender<StdinPlan>);
+    #[async_trait::async_trait]
+    impl ProcessLauncher for Capture {
+        fn resolve_program(&self, path: &Path) -> Result<(PathBuf, ProgramKind), AppError> {
+            Ok((path.into(), ProgramKind::Exe))
+        }
+        async fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ProcessHandle>, AppError> {
+            let _ = self.0.send(spec.stdin);
+            Err(AppError::not_implemented("captured"))
+        }
+        fn open_pipes(&self, _: PipeSpec) -> Result<ProcessPipes, AppError> {
+            Err(AppError::not_implemented("pipes"))
+        }
+    }
+    struct Services(Arc<dyn ProcessLauncher>, Option<Arc<ContextServices>>);
+    impl CapabilityLookup for Services {
+        fn get(&self, id: CapabilityId) -> Option<Service> {
+            match id {
+                CAP_PROCESS => Some(Arc::new(self.0.clone())),
+                CONTEXT => Some(self.1.clone()?),
+                _ => None,
             }
         }
     }
+
+    let dir = tempfile::tempdir()?;
+    let root = dunce::canonicalize(dir.path())?;
+    let store = Arc::new(arr_mod_context::BundleStore::new(&root, MIN_CHUNK_BYTES));
+    let context = Arc::new(ContextServices {
+        assembler: store.clone(),
+        bundles: store,
+    });
+    let mut raw: Value = serde_json::from_str(include_str!("../../config/model-aliases.e2e.json"))?;
+    raw["executables"]["codex"]["command"] = json!(std::env::current_exe()?);
+    let resolved =
+        serde_json::from_value::<AliasConfig>(raw)?.resolve(Role::Codex, None, None, None)?;
+    let overflow = format!(
+        "{FILE_PROMPT_HEADER}Inline bytes: 4096\n{}current request",
+        "history\n".repeat(5000)
+    );
+    for (source, managed, indexed) in [
+        ("short", true, false),
+        (
+            "ordinary prompt\nInline bytes: 4096\nnot metadata",
+            true,
+            false,
+        ),
+        (overflow.as_str(), false, false),
+        (overflow.as_str(), true, true),
+    ] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let exec = ExecServices::from_capabilities(&Services(
+            Arc::new(Capture(tx)),
+            managed.then(|| context.clone()),
+        ));
+        let span_id = arr_kernel::ids::new_id();
+        let span = root.join(&span_id);
+        let cwd = span.join("work");
+        fs::create_dir_all(&cwd)?;
+        let file = span.join("prompt.txt");
+        let index = span.join("MANIFEST.md");
+        fs::write(&file, source)?;
+        let req = AgentInvokeRequest {
+            span_id,
+            resolved: resolved.clone(),
+            cwd,
+            prompt_file: file.clone(),
+            runtime: Default::default(),
+            profile: RunProfile::ReadOnlyChat,
+        };
+        assert!(LocalTransport::new(exec)
+            .invoke_native_for_test(arr_kernel_api::TestOnly::new(), req)
+            .await
+            .is_err());
+        assert_eq!(fs::read_to_string(&file)?, source);
+        assert_eq!(index.exists(), indexed);
+        match rx.try_recv()? {
+            StdinPlan::WriteAndClose(StdinInput::Bytes(bytes)) if indexed => {
+                assert_eq!(
+                    String::from_utf8(bytes)?,
+                    format!("Read and follow the instructions in {}", index.display())
+                );
+                let manifest = fs::read_to_string(index)?;
+                assert!(manifest.starts_with("# Context bundle "));
+                assert!(manifest.contains(&format!(
+                    "FileRef: {} ({} bytes)",
+                    file.display(),
+                    source.len()
+                )));
+            }
+            StdinPlan::WriteAndClose(StdinInput::File(path)) if !indexed => assert_eq!(path, file),
+            _ => return Err("unexpected span prompt delivery".into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "mod-drivers", feature = "mod-isolation"))]
+mod archive_fixture {
+    use arr_kernel::paths::AppPaths;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@localhost"])
+            .args(args)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(out.stdout)
+    }
+
+    pub(super) fn project(root: &Path) -> Result<(PathBuf, AppPaths), Box<dyn std::error::Error>> {
+        let project = root.join("project");
+        let data = root.join("data");
+        fs::create_dir(&project)?;
+        fs::create_dir(&data)?;
+        git(&project, &["init", "-q"])?;
+        git(&project, &["config", "core.autocrlf", "false"])?;
+        fs::write(project.join("last.txt"), b"original\n")?;
+        git(&project, &["add", "."])?;
+        git(&project, &["commit", "-qm", "fixture"])?;
+        let paths = AppPaths {
+            data_dir: data.clone(),
+            db_path: data.join("fixture.db"),
+            log_dir: data.join("logs"),
+            config_dir: data.join("config"),
+            aliases_path: data.join("aliases.json"),
+            temp_dir: data.join("temp"),
+            sandbox_work_dir: data.join("sandbox-work"),
+        };
+        Ok((project, paths))
+    }
+}
+
+#[cfg(all(feature = "mod-drivers", feature = "mod-isolation"))]
+#[tokio::test]
+async fn r3_archive_dispatch_without_context() -> Result<(), Box<dyn std::error::Error>> {
+    use arr_kernel::{
+        aliases::model::AliasConfig,
+        ipc::dto::{ExeCaps, NodeStatus, OrchStartReq, RouteMode, TranscriptStream},
+        kernel::KernelBuilder,
+        orchestrator::OrchestratorEngine,
+        runner::{contract::*, ExecServices},
+        runs::RunService,
+        storage::{repo::cli_probes::CliProbe, Storage},
+    };
+    use arr_kernel_api::AppError;
+    use std::{fs, path::Path, sync::Arc, time::Duration};
+    use tokio::sync::mpsc;
+
+    // Replace only the model. The scheduler, Git harvest, fallback and prompt
+    // builder are the production implementations, with no context service.
+    struct Replay(&'static str, mpsc::UnboundedSender<String>);
+
+    #[async_trait::async_trait]
+    impl AgentRunner for Replay {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        async fn health_check(&self) -> Result<Vec<NodeStatus>, AppError> {
+            Ok(vec![NodeStatus {
+                id: "remote-a".into(),
+                display: "Remote".into(),
+                runner: RunnerKind::from(self.0),
+                enabled: true,
+                online: Some(true),
+                agents: vec!["claude".into()],
+                providers: vec!["anthropic".into()],
+                running_spans: 0,
+                max_concurrent: None,
+                last_probe_at: None,
+                detail: None,
+            }])
+        }
+
+        async fn invoke(&self, req: AgentInvokeRequest) -> Result<AgentEventStream, AppError> {
+            let failed = || AppError::new(ErrorCode::ProcessSpawnFailed, "R3 fixture failed");
+            let prompt = fs::read_to_string(req.prompt_file).map_err(|_| failed())?;
+            let reply = if req.profile == RunProfile::SandboxWrite {
+                fs::write(
+                    req.cwd.join("last.txt"),
+                    format!("{}final hunk\n", "edited line\n".repeat(12000)),
+                )
+                .map_err(|_| failed())?;
+                "Implemented".to_owned()
+            } else if prompt.contains(PLAN_INFO) {
+                let mut card = draft("TC-01", &[]);
+                card["writeScope"] = json!(["last.txt"]);
+                plan(vec![card])
+            } else if prompt.contains(REVIEW_INFO) {
+                PASS.to_owned()
+            } else {
+                "Done".to_owned()
+            };
+            self.1.send(prompt).map_err(|_| failed())?;
+            let (tx, events) = mpsc::channel(2);
+            tx.try_send(Ok(RunnerEvent::Parsed {
+                raw: RawLine {
+                    stream: TranscriptStream::Stdout,
+                    bytes: reply.as_bytes().to_vec(),
+                    received_at: 1,
+                },
+                events: vec![AgentEvent::Result {
+                    final_text: Some(reply),
+                    is_error: false,
+                    duration_ms: None,
+                }],
+            }))
+            .map_err(|_| failed())?;
+            tx.try_send(Ok(RunnerEvent::Exited(ExitInfo { code: Some(0) })))
+                .map_err(|_| failed())?;
+            Ok(AgentEventStream {
+                handle: ExecutionHandle {
+                    span_id: req.span_id,
+                },
+                events,
+                cleanup: Some(Box::pin(async { Ok(()) })),
+            })
+        }
+
+        async fn abort(&self, _: &ExecutionHandle, _: AbortReason) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&scratch)?;
+    for remote in [false, true] {
+        let dir = tempfile::tempdir_in(&scratch)?;
+        let (project, paths) = archive_fixture::project(&dunce::canonicalize(dir.path())?)?;
+        let db = Storage::init(&paths)?;
+        let project = db
+            .create_project("R3".into(), project.to_string_lossy().into_owned())
+            .await?;
+        let session = db.create_session(&project.id, "R3".into()).await?;
+        let conn = rusqlite::Connection::open(&paths.db_path)?;
+        conn.execute(
+            "INSERT INTO verify_detected_preferences(project_id,skip) VALUES (?1,1)",
+            [&project.id],
+        )?;
+        let mut config: Value =
+            serde_json::from_str(include_str!("../../config/model-aliases.e2e.json"))?;
+        let mut caps = ExeCaps::default();
+        caps.headless_edit.declared = Some(true);
+        caps.headless_edit.verified = Some(serde_json::from_value(json!({
+            "via":"probe:local", "at":1, "probeVersion":ExeCaps::PROBE_VERSION
+        }))?);
+        caps.sandbox.declared = Some(serde_json::from_value(json!({
+            "kind":"native", "name":"workspace-write",
+            "flags":config["executables"]["codex"]["profiles"]["sandbox-write"]["extraArgs"]
+        }))?);
+        caps.sandbox.verified = caps.headless_edit.verified.clone();
+        conn.execute("INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version,verified_via,verified_at)
+            VALUES ('codex','local',?1,?2,'probe:local',1)",
+            rusqlite::params![serde_json::to_string(&caps)?, ExeCaps::PROBE_VERSION])?;
+        config["routing"]["tiers"] = json!({});
+        // Replay emits parsed events, so a CLI parser's empty finish result
+        // must not overwrite the replayed plan or verdict.
+        config["executables"]["codex"]["invoke"]["parser"] = json!("transport-events");
+        config["executables"]["codex"]["command"] = json!(std::env::current_exe()?);
+        config["executables"]["agy"]["command"] = json!(std::env::current_exe()?);
+        for role in ["controller", "gemini", "claude"] {
+            if !remote || role != "claude" {
+                config["roles"][role] = config["roles"]["codex"].clone();
+            }
+        }
+        let kernel = KernelBuilder::new(db.clone())
+            .with_module(Arc::new(arr_drivers::DriversModule))
+            .with_module(Arc::new(arr_mod_isolation::IsolationModule))
+            .build()?;
+        assert!(kernel.context().is_none());
+        let (prompts, mut received) = mpsc::unbounded_channel();
+        let mut runners = RunnerSet::with_local(Arc::new(Replay("local", prompts.clone())))
+            .with_exec(ExecServices::from_capabilities(kernel.capabilities()));
+        if remote {
+            let mut remote_caps = caps.clone();
+            let proof = remote_caps
+                .sandbox
+                .verified
+                .as_mut()
+                .ok_or("missing native proof")?;
+            proof.via = "probe:remote:remote-a".into();
+            remote_caps.headless_edit.verified = None;
+            remote_caps.headless_edit.declared = None;
+            conn.execute("INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version,verified_via,verified_at)
+                VALUES ('claude','remote-a',?1,?2,'probe:remote:remote-a',1)",
+                rusqlite::params![serde_json::to_string(&remote_caps)?,ExeCaps::PROBE_VERSION])?;
+            config["runners"]["test-remote"] = json!({"display":"Remote","enabled":true});
+            config["nodes"]["remote-a"] = json!({"display":"Remote","enabled":true,"runner":"test-remote",
+                "providers":["anthropic"],"agents":["claude"]});
+            config["roles"]["claude"]["nodes"] = json!(["remote-a"]);
+            config["roles"]["claude"]["default"]["node"] = json!("remote-a");
+            runners.register(Arc::new(Replay("test-remote", prompts)))?;
+            db.record_cli_probe(CliProbe {
+                executable: "test-remote".into(),
+                resolved_path: None,
+                program_kind: None,
+                version: None,
+                ok: true,
+                live: false,
+                error_code: None,
+                probed_at: arr_kernel::clock::now_utc_ms(),
+                detail: Some(json!({"nodes":[{"id":"remote-a","online":true}]})),
+            })
+            .await?;
+        }
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let engine = OrchestratorEngine::new(
+            db.clone(),
+            RunService::new(&paths, |_| {}).with_kernel(&kernel),
+            runners,
+        )
+        .with_emitter(move |event| {
+            let _ = tx.send(event.data);
+        });
+        let started = engine
+            .start(
+                Arc::new(serde_json::from_value::<AliasConfig>(config)?),
+                OrchStartReq {
+                    budget: None,
+                    session_id: session.id,
+                    prompt: "Update last.txt".into(),
+                    refs: vec!["last.txt".into()],
+                    execution: ExecutionMode::Sandbox,
+                    review: Some(review_config(false, false, true)),
+                    mode: RouteMode::Auto,
+                    pins: Default::default(),
+                    confirm: None,
+                    workflow_id: None,
+                    isolation: None,
+                    write_isolation: None,
+                },
+            )
+            .await?;
+        let view = tokio::time::timeout(Duration::from_secs(120), async {
+            while let Some(view) = events.recv().await {
+                if matches!(
+                    view.state,
+                    State::Completed | State::AwaitingDecision | State::Failed | State::Cancelled
+                ) {
+                    return Some(view);
+                }
+            }
+            None
+        })
+        .await?
+        .ok_or("no R3 result")?;
+        engine.shutdown().await;
+        let step = view
+            .steps
+            .iter()
+            .find(|s| s.kind == Kind::R3Review)
+            .ok_or_else(|| format!("missing R3 step: {}", json!(view)))?;
+        let prompts: Vec<_> = std::iter::from_fn(|| received.try_recv().ok()).collect();
+        if remote {
+            assert_eq!(step.state, StepState::Failed);
+            assert!(step.span_id.is_none());
+            assert!(prompts
+                .iter()
+                .all(|text| !text.contains("diff.patch") && !text.contains(REVIEW_INFO)));
+            let mut failure = None;
+            for event in db.events_since(&started.run_id, 0, 1000).await? {
+                if event.kind != "plan.event" {
+                    continue;
+                }
+                let payload = match event.payload["blob"].as_str() {
+                    Some(sha) => serde_json::from_slice(
+                        &arr_kernel::storage::repo::run_event_blobs::get(
+                            &conn,
+                            &started.run_id,
+                            sha,
+                        )?
+                        .ok_or("missing plan blob")?,
+                    )?,
+                    None => event.payload,
+                };
+                let finish = &payload["action"]["Finish"];
+                if finish["step"][0] == step.seq {
+                    failure = Some(serde_json::from_value::<AppError>(
+                        finish["failure"].clone(),
+                    )?);
+                }
+            }
+            let failure = failure.ok_or("missing committed R3 failure")?;
+            assert_eq!(failure.code, ErrorCode::ContextBundleIncomplete);
+            assert!(!failure.message.contains("diff.patch"));
+        } else {
+            assert_eq!(step.state, StepState::Done, "{:?}", step.output_error);
+            let review = prompts
+                .iter()
+                .find(|text| text.contains(REVIEW_INFO))
+                .ok_or("missing R3 prompt")?;
+            let path = review
+                .lines()
+                .find_map(|line| line.strip_prefix("FileRef (read only): "))
+                .ok_or("no archive FileRef")?;
+            assert_eq!(
+                Path::new(path),
+                paths
+                    .data_dir
+                    .join("sandboxes")
+                    .join(&started.run_id)
+                    .join("TC-01/a1/diff.patch")
+            );
+            assert!(review.contains("1 files, 1 hunks") && review.contains("@@ "));
+            assert!(review.contains("TC-01") && !review.contains("sha256="));
+            assert!(fs::read_to_string(path)?.ends_with("+final hunk\n"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(
+    feature = "mod-drivers",
+    feature = "mod-isolation",
+    feature = "mod-context"
+))]
+#[tokio::test]
+async fn r3_archive_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    use archive_fixture::git;
+    use arr_drivers::{runner::supervisor::ProcessSupervisor, DriversModule};
+    use arr_kernel::{
+        ids::new_id,
+        orchestrator::core::prompts::{archive_summary, build_prompt, PromptInput, PromptLimits},
+        runner::ExecServices,
+        sandbox::{CardIsolation, DiffArchiveRef, FilesystemSandboxStore, SandboxSeed},
+        storage::Storage,
+    };
+    use arr_kernel_api::context::*;
+    use arr_mod_context::BundleStore;
+    use rusqlite::params;
+    use sha2::{Digest, Sha256};
+    use std::{fs, sync::Arc};
+
+    for mode in ["worktree", "direct"] {
+        let dir = tempfile::tempdir()?;
+        let root = dunce::canonicalize(dir.path())?;
+        let (project, paths) = archive_fixture::project(&root)?;
+        let data = &paths.data_dir;
+        let index = fs::read(project.join(".git/index"))?;
+        let db = Storage::init(&paths)?;
+        let (run, card, step) = (new_id(), new_id(), new_id());
+        let conn = rusqlite::Connection::open(&paths.db_path)?;
+        conn.execute(
+            "INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Fixture',?1,0)",
+            [project.to_str().ok_or("path")?],
+        )?;
+        conn.execute_batch("INSERT INTO sessions(id,project_id,title,status,created_at,updated_at)
+            VALUES ('s','p','fixture','idle',0,0);
+            INSERT INTO turns(id,session_id,seq,user_prompt,created_at) VALUES ('t','s',1,'fixture',0)")?;
+        conn.execute("INSERT INTO orchestration_runs(id,project_id,session_id,turn_id,state,route_mode,execution_mode,
+            review_json,aliases_revision,isolation_json,created_at,updated_at)
+            VALUES (?1,'p','s','t','execution','auto','sandbox',?2,'test',?3,0,0)",
+            params![run, serde_json::to_string(&ReviewConfig::default())?, json!({"mode":mode}).to_string()])?;
+        conn.execute("INSERT INTO task_cards(id,run_id,card_key,seq,title,goal,write_scope_json,acceptance_json,stage,r3_limit,created_at,updated_at)
+            VALUES (?1,?2,'TC-01',1,'Fixture','Goal','[]','[]','dispatched',2,0,0)", params![card,run])?;
+        conn.execute("INSERT INTO orchestration_steps(id,run_id,task_card_id,seq,phase,kind,role,attempt,state,created_at,output_json)
+            VALUES (?1,?2,?3,1,'execution','execution','codex',1,'done',0,?4)",
+            params![step, run, card, json!({"workflowNodeId":"edit"}).to_string()])?;
+        let sandbox = FilesystemSandboxStore::new(&paths).with_exec(ExecServices::new(
+            Arc::new(ProcessSupervisor::new()?),
+            Arc::new(DriversModule),
+        ));
+        let isolation = CardIsolation {
+            provider: Arc::new(arr_mod_isolation::IsolationModule),
+            hooks: Default::default(),
+        };
+        let seed = SandboxSeed {
+            base_head: None,
+            project_root: project.clone(),
+            run_id: run.clone(),
+            card_key: "TC-01".into(),
+            attempt: 1,
+            write_scope: vec!["first.txt".into(), "last.txt".into()],
+        };
+        let attempt = sandbox
+            .open_card(
+                &db,
+                &isolation,
+                &db.get_run_view(&run).await?,
+                seed,
+                (card, step.clone()),
+            )
+            .await?;
+        let checkout = attempt.checkout.clone();
+        assert_eq!(checkout.shadow_index.is_some(), mode == "direct");
+        let work = &checkout.path;
+        fs::write(work.join("first.txt"), b"0123456789abcdef\n".repeat(7200))?;
+        fs::write(work.join("last.txt"), "final hunk\n")?;
+        let report = sandbox
+            .harvest_card(&db, &isolation, attempt, Ok(()))
+            .await?;
+        assert_eq!(fs::read(project.join(".git/index"))?, index);
+        let head = db
+            .card_worktrees(&run)
+            .await?
+            .remove(0)
+            .harvest_sha
+            .ok_or("no commit")?;
+        let expected = git(
+            work,
+            &[
+                "diff",
+                "--binary",
+                "--no-color",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                &format!("{}..{head}", checkout.base_sha),
+                "--",
+            ],
+        )?;
+        assert!(expected.len() >= 120 * 1024 && expected.ends_with(b"+final hunk\n"));
+        let output: String = conn.query_row(
+            "SELECT output_json FROM orchestration_steps WHERE id=?1",
+            [&step],
+            |row| row.get(0),
+        )?;
+        let output: Value = serde_json::from_str(&output)?;
+        assert_eq!(report.diff, String::from_utf8_lossy(&expected));
+        assert_eq!(output["diff"], report.diff);
+        let archive: DiffArchiveRef = serde_json::from_value(output["diffArchive"].clone())?;
+        assert_eq!(report.diff_archive.as_ref(), Some(&archive));
+        assert_eq!(archive.rel_path, format!("{run}/TC-01/a1/diff.patch"));
+        assert_eq!(archive.bytes, expected.len() as u64);
+        assert_eq!(archive.sha256, hex::encode(Sha256::digest(&expected)));
+        let (file, original) = sandbox.verified_patch(&db, &run, "TC-01", 1).await?;
+        assert_eq!(file, data.join("sandboxes").join(&archive.rel_path));
+        assert_eq!(fs::read(&file)?, expected);
+        assert_eq!(original, expected);
+        let render = |patch_name| {
+            build_prompt(
+                PromptInput::R3Bundle { patch_name },
+                &PromptLimits::default(),
+            )
+        };
+        let summary = archive_summary(&file, &original, 4096)?;
+        let fallback = build_prompt(
+            PromptInput::R3Review {
+                card: &serde_json::from_value(draft("TC-01", &[]))?,
+                diff: &summary,
+                outputs: "[]",
+            },
+            &PromptLimits::default(),
+        )?;
+        assert!(fallback.contains("2 files, 2 hunks") && fallback.contains("@@ "));
+        assert!(fallback.contains(file.to_str().ok_or("non-text path")?));
+        assert!(!fallback.contains("sha256=") && !work.join(".kordox/ctx").exists());
+
+        let store = Arc::new(BundleStore::new(&root.join("cache"), MIN_CHUNK_BYTES));
+        let bytes = sandbox
+            .card_context_diff(&db, store.clone(), &run, "TC-01", 1)
+            .await?;
+        let assemble = |bytes| {
+            store.assemble(AssembleRequest {
+                budget: ContextBudget {
+                    window_tokens: 32768,
+                    delivery_max_bytes: 4096,
+                    audience: ContextAudience::ReviewerSanitized,
+                },
+                task: render("review.patch")?,
+                materials: vec![ContextMaterial {
+                    path: "review.patch".into(),
+                    kind: EntryKind::Diff,
+                    bytes,
+                    author: None,
+                    conversation: false,
+                }],
+                base_sha: Some(checkout.base_sha.clone()),
+                rules: None,
+            })
+        };
+        let assembled = assemble(bytes)?;
+        assert!(!assembled.inline.contains("sha256=") && assembled.inline.contains("MANIFEST.md"));
+        let manifest = assembled.bundle.ok_or("missing bundle")?;
+        let state = root.join("attempt");
+        fs::create_dir(&state)?;
+        let receipt =
+            ContextBundleProvider::materialize(store.as_ref(), &manifest, work, &step, &state)?;
+        let destination = work.join(".kordox/ctx").join(&manifest.bundle_id);
+        let restored = fs::read(destination.join("review.patch"))?;
+        assert_eq!(restored, expected);
+        let patch_hash = |m: &ContextManifest| {
+            m.entries
+                .iter()
+                .find(|entry| entry.kind == EntryKind::Diff)
+                .map(|entry| entry.blake3.clone())
+        };
+        let hash = patch_hash(&manifest).ok_or("missing patch hash")?;
+        for source in [expected, restored] {
+            let check = assemble(source)?
+                .bundle
+                .ok_or("missing verification bundle")?;
+            assert_eq!(patch_hash(&check).as_ref(), Some(&hash));
+        }
+        store.release(work, &receipt)?;
+        assert!(!destination.exists());
+
+        let verify = || sandbox.verified_patch(&db, &run, "TC-01", 1);
+        let violation = Some(ErrorCode::SandboxViolation);
+        // Supply an identical patch at the wrong attempt so a missing file
+        // cannot be mistaken for rejection of the forged reference.
+        let wrong = format!("{run}/TC-01/a2/diff.patch");
+        let other = data.join("sandboxes").join(&wrong);
+        fs::create_dir_all(other.parent().ok_or("no attempt directory")?)?;
+        fs::copy(&file, &other)?;
+        let set_path = |path: &str| {
+            conn.execute(
+            "UPDATE orchestration_steps SET output_json=json_set(output_json,'$.diffArchive.relPath',?1) WHERE id=?2",
+            params![path,step],
+        )
+        };
+        for bad in [wrong.as_str(), "../diff.patch"] {
+            assert_eq!(set_path(bad)?, 1);
+            assert_eq!(verify().await.err().map(|e| e.code), violation);
+        }
+        set_path(&archive.rel_path)?;
+        for (field, bad, good) in [
+            (
+                "$.diffArchive.bytes",
+                json!(archive.bytes + 1),
+                json!(archive.bytes),
+            ),
+            (
+                "$.diffArchive.sha256",
+                json!("0".repeat(64)),
+                json!(archive.sha256),
+            ),
+        ] {
+            let set_receipt = |value: Value| {
+                conn.execute(
+                "UPDATE card_worktrees SET integrity_json=json_set(integrity_json,?1,json(?2)) WHERE run_id=?3 AND attempt=1",
+                params![field,value.to_string(),run],
+            )
+            };
+            assert_eq!(set_receipt(bad)?, 1);
+            assert_eq!(verify().await.err().map(|e| e.code), violation);
+            set_receipt(good)?;
+        }
+        assert_eq!(verify().await?.1, original);
+        let mut replacement = original.clone();
+        replacement[0] ^= 1;
+        fs::write(&file, &replacement)?;
+        assert_eq!(verify().await.err().map(|e| e.code), violation);
+        fs::remove_file(&file)?;
+        #[cfg(unix)]
+        let link = std::os::unix::fs::symlink(&other, &file);
+        #[cfg(windows)]
+        let link = std::os::windows::fs::symlink_file(&other, &file);
+        match link {
+            Ok(()) => {
+                assert_eq!(verify().await.err().map(|e| e.code), violation);
+                fs::remove_file(&file)?;
+            }
+            #[cfg(windows)]
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                eprintln!("Symlink test requires Windows Developer Mode or symlink privilege");
+            }
+            Err(error) => return Err(error.into()),
+        }
+        fs::write(&file, &original)?;
+        assert_eq!(verify().await?.1, original);
+        assert_eq!(
+            conn.execute(
+                "UPDATE card_worktrees SET harvest_ref=NULL WHERE run_id=?1",
+                [&run]
+            )?,
+            1
+        );
+        assert_eq!(verify().await.err().map(|e| e.code), violation);
+        assert_eq!(
+            conn.execute("DELETE FROM card_worktrees WHERE run_id=?1", [&run])?,
+            1
+        );
+        assert_eq!(
+            verify().await.err().map(|e| e.code),
+            Some(ErrorCode::ContextBundleIncomplete)
+        );
+    }
+    Ok(())
 }

@@ -1,5 +1,5 @@
 /**
- * 侧栏的安全浮层（FE-03）：登记项目（系统对话框不可用时的降级）、关联 sync-console 项目 ID、移除项目确认。
+ * 侧栏的安全浮层（FE-03）：登记项目（系统对话框不可用时的降级）、关联远端项目 ID、移除项目确认。
  *
  * 共用 SidebarDialog 外壳：portal 到 body 的模态（role="dialog" + aria-modal + aria-labelledby /
  * aria-describedby），打开时聚焦首个输入 / 按钮，Tab 在对话框内循环，Esc 或点击遮罩关闭（提交中不可关闭），
@@ -20,7 +20,7 @@ import { createPortal } from 'react-dom';
 import { FolderPlus, Link2, Lock, Trash2, TriangleAlert, X } from 'lucide-react';
 import { Icon } from '../Icon';
 import { toAppError, type AppError } from '../../ipc/errors';
-import { BRIDGE_PROJECT_ID_RE, type Project } from '../../ipc/types';
+import { REMOTE_PROJECT_ID_RE, type Project } from '../../ipc/types';
 import { useWorkspaceStore } from '../../state/projects';
 import { isAttentionSession } from '../../state/sidebarTree';
 import { toast } from '../../state/toast';
@@ -293,35 +293,35 @@ export function RegisterProjectDialog({
   );
 }
 
-/* ───────────────────────── 关联 sync-console 项目 ID ───────────────────────── */
+/* ───────────────────────── 关联远端项目 ID ───────────────────────── */
 
-export interface BridgeLinkDialogProps {
+export interface RemoteLinkDialogProps {
   project: Project;
   returnFocus?: HTMLElement | null;
   onClose: () => void;
 }
 
-export function BridgeLinkDialog({ project, returnFocus, onClose }: BridgeLinkDialogProps) {
+export function RemoteLinkDialog({ project, returnFocus, onClose }: RemoteLinkDialogProps) {
   const inputId = useId();
   const hintId = useId();
-  const linkBridgeProject = useWorkspaceStore((state) => state.linkBridgeProject);
-  const current = project.bridgeProjectId ?? '';
+  const linkRemoteProject = useWorkspaceStore((state) => state.linkRemoteProject);
+  const current = project.remoteProjectId ?? '';
   const [value, setValue] = useState(current);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const trimmed = value.trim();
-  const invalid = trimmed !== '' && !BRIDGE_PROJECT_ID_RE.test(trimmed);
+  const invalid = trimmed !== '' && !REMOTE_PROJECT_ID_RE.test(trimmed);
   const unchanged = trimmed === current;
 
   const save = async (next: string | null): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      const saved = await linkBridgeProject(project.id, next);
-      toast.success(saved.bridgeProjectId ? '已关联 sync-console 项目' : '已解除 sync-console 关联', {
-        message: saved.bridgeProjectId ? `${project.name} → ${saved.bridgeProjectId}` : project.name,
+      const saved = await linkRemoteProject(project.id, next);
+      toast.success(saved.remoteProjectId ? '已关联远端项目' : '已解除远端项目关联', {
+        message: saved.remoteProjectId ? `${project.name} → ${saved.remoteProjectId}` : project.name,
       });
       onClose();
     } catch (reasonError) {
@@ -333,11 +333,11 @@ export function BridgeLinkDialog({ project, returnFocus, onClose }: BridgeLinkDi
 
   return (
     <SidebarDialog
-      title="关联 sync-console 项目 ID"
+      title="关联远端项目 ID"
       icon={Link2}
       description={
         <>
-          远端 Claude（mac-1 / mac-2 · mac-bridge）运行时用作 <code>--project</code>；本机运行不使用。当前项目：
+          远端设备运行时用作 <code>--project</code>；本机运行不使用。当前项目：
           <strong>{project.name}</strong>
         </>
       }
@@ -365,7 +365,7 @@ export function BridgeLinkDialog({ project, returnFocus, onClose }: BridgeLinkDi
       }
     >
       <div className="side-field">
-        <label htmlFor={inputId}>sync-console 项目 ID</label>
+        <label htmlFor={inputId}>远端项目 ID</label>
         <input
           ref={inputRef}
           id={inputId}

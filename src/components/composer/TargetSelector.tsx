@@ -1,21 +1,22 @@
 /**
- * 目标指示（D-07）与调试直连选择器（定稿 §9.1 FE-05）。
+ * 目标指示与调试直连选择器。
  *
- * - settings.debugDirectTarget = false（默认）：只显示静态目标胶囊「中控 · hydrogen · low · local-win · 就绪」，
- *   M1 主对话只有中控这一个出口，没有任何可切换入口。
- * - debugDirectTarget = true：胶囊变为按钮，打开「调试直连目标」列表，选项固定 4 个：
- *     中控 / Gemini / Codex / Claude（mac-bridge 双 Mac）。
- *   Claude 不可用时置灰并注明原因；同厂商备选在线时保持可用。
- *   未关联时可在列表下方就地关联（project_update.bridgeProjectId，格式校验同 FE-03）。
- *   **不提供任何本机 Claude 选项（U-01）**。
- * - 就绪状态与侧栏 CLI 胶囊同源（cli_status / node_status）。
+ * - 调试直连关闭（默认）：只显示静态目标胶囊「中控 · hydrogen · low · <本机节点> · 就绪」，
+ *   主对话只有中控这一个出口，没有任何可切换入口。
+ * - 调试直连开启：胶囊变为按钮，打开「调试直连目标」列表：中控 / 审查 / 执行 / 远端工具目标（选项名为中立槽位名），
+ *   以及安全策略允许在本机运行的工具对应的本机目标。
+ *   目标不可用时置灰并注明原因；同工具的其他远端设备在线时保持可用。
+ *   远端目标需要项目已关联远端项目 ID，未关联时可在列表下方就地关联（格式校验同项目设置）。
+ *   本机目标是否出现完全由安全策略逐工具判定（localAccess），不写死任何工具。
+ * - 就绪状态与侧栏工具胶囊同源。
  */
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ChevronDown, Link2, Lock, Radio } from 'lucide-react';
 import { Icon } from '../Icon';
 import { toAppError } from '../../ipc/errors';
-import { BRIDGE_PROJECT_ID_RE, type Project, type Role } from '../../ipc/types';
+import { REMOTE_PROJECT_ID_RE, type Project, type Role } from '../../ipc/types';
+import { agentLabel } from '../../state/cliStatus';
 import {
   DIRECT_TARGETS,
   targetOption,
@@ -24,6 +25,7 @@ import {
   type TargetProfile,
   type TargetStatus,
 } from '../../state/composer';
+import type { LocalPlacementResolver } from '../../state/policy';
 import { useWorkspaceStore } from '../../state/projects';
 import { toast } from '../../state/toast';
 
@@ -38,21 +40,28 @@ export interface TargetSelectorProps {
   onSelect: (id: DirectTargetId) => void;
   /** 列表关闭后把焦点交还输入框。 */
   onDone?: () => void;
-  /** V1.1：可选目标（安全策略允许本机运行 Claude 时含本机 Claude）；缺省为固定的 4 个。 */
+  /** 可选目标（安全策略允许本机运行某工具时含对应的本机目标）；缺省为固定的基础目标。 */
   options?: readonly DirectTargetOption[];
-  /** V1.1：当前安全策略是否允许本机运行 Claude 等工具（null = 未就绪）。 */
-  allowLocalAnthropic?: boolean | null;
-  /** V1.1：打开「设备与模型 → 安全策略」。 */
+  /** 逐工具的本机放置判定（组件内 useLocalPlacementResolver()；null = 策略未就绪）。 */
+  localAccess?: LocalPlacementResolver | null;
+  /** 打开「设备与模型 → 安全策略」。 */
   onOpenPolicy?: () => void;
 }
 
-/** 胶囊 / 列表中展示的节点：本机 Claude 显示本机节点，远端 Claude 显示实际选中的 Mac。 */
+/** 胶囊 / 列表中展示的节点：本机目标显示本机节点，远端目标显示实际选中的远端节点。 */
 function nodeLabel(profile: TargetProfile, status: TargetStatus | undefined): string {
   return status?.displayNode ?? status?.remoteNode ?? profile.node;
 }
 
 function statusOf(statuses: readonly TargetStatus[], id: DirectTargetId): TargetStatus | undefined {
   return statuses.find((status) => status.id === id);
+}
+
+/** 远端目标承载的工具（去重、保持选项顺序）。 */
+function remoteTools(options: readonly DirectTargetOption[]): string[] {
+  const tools: string[] = [];
+  for (const item of options) if (item.remote && !tools.includes(item.executable)) tools.push(item.executable);
+  return tools;
 }
 
 /** 胶囊上的分段：角色 · 别名 · effort · 节点 · 就绪状态。 */
@@ -66,7 +75,7 @@ function TargetSegments({ id, profile, status }: { id: DirectTargetId; profile: 
         {profile.alias} · {profile.effort}
       </span>
       <span className="tc-node">
-        {option.remote && <span className="tc-via">via mac-bridge · </span>}
+        {option.remote && <span className="tc-via">远端 · </span>}
         {nodeLabel(profile, status)}
       </span>
       {status && <span className={`tc-state tone-${status.tone}`}>{status.stateLabel}</span>}
@@ -76,17 +85,18 @@ function TargetSegments({ id, profile, status }: { id: DirectTargetId; profile: 
 
 function chipTitle(id: DirectTargetId, profile: TargetProfile, status: TargetStatus | undefined, debug: boolean): string {
   const option = targetOption(id);
+  const route = option.remote ? `远端 · ${option.executable}` : profile.executable;
   const lines = [
     debug
       ? `调试直连目标：${option.label}（${option.scope}）`
-      : 'M1 默认只走中控单出口（D-07）：主对话由中控汇报，调试直连需在设置中打开 debugDirectTarget。',
-    `路由：${option.role} → ${profile.alias} · ${profile.effort} @ ${nodeLabel(profile, status)}（${option.remote ? 'mac-bridge' : profile.executable}）`,
+      : '默认只走中控单出口：主对话由中控汇报，调试直连需在设置中开启「调试直连目标」。',
+    `路由：${option.role} → ${profile.alias} · ${profile.effort} @ ${nodeLabel(profile, status)}（${route}）`,
   ];
   if (status) lines.push(`状态：${status.stateLabel}`, status.detail);
   return lines.join('\n');
 }
 
-function LinkBridgeForm({ project }: { project: Project }) {
+function LinkRemoteProjectForm({ project }: { project: Project }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -95,15 +105,15 @@ function LinkBridgeForm({ project }: { project: Project }) {
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     const trimmed = value.trim();
-    if (!BRIDGE_PROJECT_ID_RE.test(trimmed)) {
+    if (!REMOTE_PROJECT_ID_RE.test(trimmed)) {
       setError('格式不正确：只允许字母、数字与 . _ : -，长度 1–128。');
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await useWorkspaceStore.getState().linkBridgeProject(project.id, trimmed);
-      toast.success('已关联 sync-console 项目', { message: `${project.name} → ${trimmed}` });
+      await useWorkspaceStore.getState().linkRemoteProject(project.id, trimmed);
+      toast.success('已关联远端项目', { message: `${project.name} → ${trimmed}` });
       setValue('');
     } catch (reason) {
       const appError = toAppError(reason);
@@ -117,7 +127,7 @@ function LinkBridgeForm({ project }: { project: Project }) {
     <form className="ctp-link" onSubmit={(event) => void submit(event)}>
       <label className="ctp-link-label" htmlFor={inputId}>
         <Icon icon={Link2} size="xs" />
-        关联 sync-console 项目 ID
+        关联远端项目 ID
       </label>
       <div className="ctp-link-row">
         <input
@@ -153,7 +163,7 @@ export function TargetSelector({
   onSelect,
   onDone,
   options = DIRECT_TARGETS,
-  allowLocalAnthropic = null,
+  localAccess = null,
   onOpenPolicy,
 }: TargetSelectorProps) {
   const [open, setOpen] = useState(false);
@@ -228,7 +238,9 @@ export function TargetSelector({
     items[next].focus();
   };
 
-  const claude = statusOf(statuses, 'claude@mac-1');
+  // 任一远端目标缺少远端项目映射时，就地提供关联表单
+  const needsLink = options.some((item) => item.remote && statusOf(statuses, item.id)?.needsLink === true);
+  const tools = remoteTools(options);
   const option = targetOption(targetId);
 
   return (
@@ -294,7 +306,7 @@ export function TargetSelector({
                   </span>
                   <span className="ctp-opt-route">
                     {item.role} → {itemProfile.alias} · {itemProfile.effort} @ {status?.displayNode ?? itemProfile.node}
-                    {item.remote ? ' · via mac-bridge' : ` · ${itemProfile.executable}`}
+                    {item.remote ? ` · 远端 · ${item.executable}` : ` · ${itemProfile.executable}`}
                   </span>
                   {disabled && status?.reason && (
                     <span className="ctp-opt-reason">
@@ -307,30 +319,33 @@ export function TargetSelector({
               );
             })}
           </div>
-          {claude?.needsLink && project && <LinkBridgeForm project={project} />}
-          {allowLocalAnthropic === true ? (
-            <p className="ctp-foot" data-local-claude="allowed">
-              <Icon icon={Radio} size="xs" />
-              本机 Claude 已按安全策略开放；远端 Claude 仍可照常使用。
-            </p>
-          ) : (
-            <p className="ctp-foot" data-local-claude="locked">
-              <Icon icon={Lock} size="xs" />
-              策略锁定：暂不提供本机 Claude，仅经远端节点运行。
-              {onOpenPolicy && (
-                <button
-                  type="button"
-                  className="ctp-foot-link"
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenPolicy();
-                  }}
-                >
-                  调整安全策略
-                </button>
-              )}
-            </p>
-          )}
+          {needsLink && project && <LinkRemoteProjectForm project={project} />}
+          {tools.map((tool) => {
+            const label = agentLabel(tool);
+            return localAccess?.(tool) === true ? (
+              <p key={tool} className="ctp-foot" data-local-tool={tool} data-local-access="allowed">
+                <Icon icon={Radio} size="xs" />
+                本机 {label} 已按安全策略开放；远端 {label} 仍可照常使用。
+              </p>
+            ) : (
+              <p key={tool} className="ctp-foot" data-local-tool={tool} data-local-access="locked">
+                <Icon icon={Lock} size="xs" />
+                策略锁定：暂不提供本机 {label}，仅经远端设备运行。
+                {onOpenPolicy && (
+                  <button
+                    type="button"
+                    className="ctp-foot-link"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenPolicy();
+                    }}
+                  >
+                    调整安全策略
+                  </button>
+                )}
+              </p>
+            );
+          })}
         </div>
       )}
     </div>

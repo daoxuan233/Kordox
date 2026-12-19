@@ -1,0 +1,235 @@
+/* companion ·「手机远程」页签与设置区段（RQ-4：只由 CompanionTab.tsx / CompanionSettings.tsx 引入，随其懒块加载；
+   只用既有设计 token，不引入新 token、字体或图片） */
+
+.cmp-tab {
+  display: grid;
+  gap: 12px;
+}
+
+.cmp-switch,
+.cmp-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.cmp-switch input,
+.cmp-choice input {
+  margin: 0;
+  accent-color: var(--signal);
+}
+
+.cmp-choice input:disabled + span {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.cmp-locked {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.cmp-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.cmp-muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.cmp-warn {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--st-warn);
+  border-radius: 4px;
+  background: var(--st-warn-soft);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.cmp-danger {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--st-err);
+  border-radius: 4px;
+  background: var(--st-err-soft);
+  color: var(--st-err);
+  font-size: 12.5px;
+}
+
+.cmp-panel,
+.cmp-form,
+.cmp-pair {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-card);
+}
+
+.cmp-form fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cmp-form legend {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cmp-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.cmp-field input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.cmp-field input[aria-invalid='true'] {
+  border-color: var(--st-err);
+}
+
+.cmp-field code,
+.cmp-vapid {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.cmp-risk {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.cmp-advanced summary {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.cmp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cmp-qr {
+  justify-self: start;
+  width: 200px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.cmp-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: var(--text-primary);
+}
+
+.cmp-sas {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cmp-sas strong {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 22px;
+  letter-spacing: 0.08em;
+}
+
+.cmp-paths,
+.cmp-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.cmp-paths dt,
+.cmp-facts dt {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.cmp-paths dd,
+.cmp-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.cmp-devices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmp-devices > li {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+
+.cmp-devices > li[data-regressed='true'] {
+  border-color: var(--st-err);
+}
+
+.cmp-device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cmp-device-head strong {
+  color: var(--text-primary);
+}
+
+.cmp-footer {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}

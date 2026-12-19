@@ -1,0 +1,17 @@
+[package]
+name = "arr-mod-isolation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+test-hooks = []
+
+[dependencies]
+arr-kernel-api = { path = "../../arr-kernel-api" }
+arr-types = { path = "../../arr-types" }
+async-trait = "0.1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time"] }

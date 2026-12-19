@@ -17,6 +17,13 @@ function backend(stage: MockStage, latencyScale = 0): MockBackend {
   return mock;
 }
 
+/** 夹具中第一个已启用的外部传输 ID（远端任务的 span.runner），供中立 remote_* 命令使用。 */
+function remoteTransportOf(mock: MockBackend): string {
+  const runner = mock.state.aliases.runners.find(({ id, enabled }) => enabled && id !== 'local');
+  expect(runner).toBeDefined();
+  return runner!.id;
+}
+
 async function fixtureRun(mock: MockBackend): Promise<OrchestrationRunView> {
   const { turns } = await mock.invoke('session_detail', { sessionId: mock.devHints!.activeSessionId! });
   const ref = turns.at(-1)?.orchestration;
@@ -134,13 +141,14 @@ describe('M2 mock command round trips', () => {
     const mock = backend('orch-r3-fuse');
     const run = await fixtureRun(mock);
     const decision = run.decisions[0];
-    const req = { runId: run.id, decisionId: decision.id, choice: 'authorize_extra_round' } as const;
+    const req = { requestId: 'r3-authorize', runId: run.id, decisionId: decision.id, choice: 'authorize_extra_round' } as const;
     await expect(mock.invoke('orch_decide', { ...req, rev: decision.rev - 1 })).rejects.toMatchObject({ code: 'DECISION_STALE' });
     const next = await mock.invoke('orch_decide', { ...req, rev: decision.rev });
     expect(next.rev).toBe(run.rev + 1);
     expect(next.taskCards[0]).toMatchObject({ attempts: 3, r3ExtraRounds: 1 });
     expect(next.reviews.at(-1)).toMatchObject({ gate: 'r3', round: 3, authorizedByDecisionId: decision.id });
-    await expect(mock.invoke('orch_decide', { ...req, rev: decision.rev })).rejects.toMatchObject({ code: 'DECISION_STALE' });
+    await expect(mock.invoke('orch_decide', { ...req, rev: decision.rev })).resolves.toEqual(next);
+    await expect(mock.invoke('orch_decide', { ...req, requestId: 'new', rev: decision.rev })).rejects.toMatchObject({ code: 'DECISION_STALE' });
   });
 
   it('pages tool history by (occurredAt, id) and rejects malformed bounds', async () => {
@@ -176,7 +184,7 @@ describe('M2 mock command round trips', () => {
       await open;
       const start = ipc.runStart({
         sessionId: 's-mock-1', prompt: 'Review the IPC contract', refs: [],
-        target: { role: 'codex', alias: 'sol', effort: 'high', node: 'local-win' },
+        target: { role: 'codex', alias: 'sol', effort: 'high', node: 'local' },
       });
       await vi.advanceTimersByTimeAsync(60);
       const { spanId } = await start;
@@ -218,55 +226,62 @@ describe('M2 mock command round trips', () => {
     await expect(mock.invoke('sandbox_artifact_read', { ...req, relPath: '../README.md' }))
       .rejects.toMatchObject({ code: 'SANDBOX_VIOLATION' });
 
-    const preview = await mock.invoke('bridge_iso_gc', { dryRun: true });
+    const transportId = remoteTransportOf(mock);
+    const preview = await mock.invoke('remote_iso_gc', { transportId, req: { dryRun: true } });
     const ref = preview.deleted[0];
     expect(ref.reason).toBe('would_delete');
-    const targets = [{ projectId: ref.projectId, refName: ref.refName, remoteTaskId: ref.remoteTaskId! }];
-    await expect(mock.invoke('bridge_task_discard', { targets, confirmed: false }))
-      .rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
-    expect((await mock.invoke('bridge_task_discard', { targets, confirmed: true })).skipped[0].reason)
+    const targets = [{ projectId: ref.projectId, refName: ref.refName, remoteJobId: ref.remoteJobId! }];
+    await expect(mock.invoke('remote_job_discard', { transportId, req: { targets, confirmed: false } }))
+      .rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', detail: { reason: 'remote_redispatch' } });
+    expect((await mock.invoke('remote_job_discard', { transportId, req: { targets, confirmed: true } })).skipped[0].reason)
       .toBe('isolation_ref_not_released');
-    expect((await mock.invoke('bridge_iso_gc', { dryRun: false })).deleted[0].state).toBe('gc_deleted');
-    expect(await mock.invoke('bridge_task_discard', { targets, confirmed: true }))
-      .toEqual({ discarded: [ref.remoteTaskId], skipped: [], errors: [] });
+    expect((await mock.invoke('remote_iso_gc', { transportId, req: { dryRun: false } })).deleted[0].state).toBe('gc_deleted');
+    expect(await mock.invoke('remote_job_discard', { transportId, req: { targets, confirmed: true } }))
+      .toEqual({ discarded: [ref.remoteJobId], skipped: [], errors: [] });
   });
 
-  it('mirrors M3 alias evidence, dual-node routing, inspection and guarded Bridge writes', async () => {
+  it('mirrors M3 alias evidence, dual-node routing, inspection and guarded remote writes', async () => {
     const mock = backend('orch-done');
     const aliases = await mock.invoke('aliases_snapshot', undefined);
-    expect(aliases.bridgeFallbackAuto).toBe(true);
-    expect(aliases.nodes.find(({ id }) => id === 'mac-2')).toMatchObject({
+    expect(aliases.remoteFallbackAuto).toBe(true);
+    expect(aliases.nodes.find(({ id }) => id === 'remote-mac-b')).toMatchObject({
       enabled: true, agents: ['claude'], providers: ['anthropic'],
     });
     expect(aliases.executables.find(({ id }) => id === 'codex')?.profiles?.['sandbox-write'].verified).toBe('live');
     for (const [id, effort] of [['opus', 'xhigh'], ['fable', 'high']]) {
       expect(aliases.aliases.find((alias) => alias.id === id)?.efforts.find((item) => item.effort === effort)?.verified).toBe('live');
     }
-    const primary = mock.state.nodes.find(({ id }) => id === 'mac-1')!;
+    const primary = mock.state.nodes.find(({ id }) => id === 'remote-mac-a')!;
     primary.online = false;
-    const projectId = mock.state.projects[0].bridgeProjectId!;
-    const route = await mock.invoke('bridge_route_preview', { projectId });
-    expect(route).toMatchObject({ selectedNodeId: 'mac-2', selectedAgent: 'claude' });
-    expect(route.candidates[0]).toMatchObject({ nodeId: 'mac-1', eligible: false, reasons: ['NODE_NOT_ONLINE'] });
+    const projectId = mock.state.projects[0].remoteProjectId!;
+    const transportId = remoteTransportOf(mock);
+    const route = await mock.invoke('remote_route_preview', { transportId, req: { projectId } });
+    expect(route).toMatchObject({ selectedNodeId: 'remote-mac-b', selectedAgent: 'claude' });
+    expect(route.candidates[0]).toMatchObject({ nodeId: 'remote-mac-a', eligible: false, reasons: ['NODE_NOT_ONLINE'] });
 
     const ref = mock.state.isoRefs[0];
-    const taskId = ref.remoteTaskId!;
+    const taskId = ref.remoteJobId!;
     const taskSpan = [...mock.state.turns.values()].flatMap((turns) => turns.flatMap((turn) => turn.spans))
       .find((span) => span.id === ref.spanId)!;
     taskSpan.remoteState = 'review';
     ref.remoteState = 'review';
-    expect(await mock.invoke('bridge_task_inspect', { taskId })).toMatchObject({ task: { taskId, state: 'review' }, verification: { valid: true } });
-    expect((await mock.invoke('bridge_task_diff', { taskId })).patch).toContain('+sample');
-    await expect(mock.invoke('bridge_task_review', { taskId, decision: 'approve', confirmed: false }))
-      .rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
+    expect(taskSpan.runner).toBe(transportId);
+    expect(await mock.invoke('remote_job_inspect', { transportId, req: { taskId } }))
+      .toMatchObject({ task: { taskId, state: 'review' }, verification: { valid: true } });
+    expect((await mock.invoke('remote_job_diff', { transportId, req: { taskId } })).patch).toContain('+sample');
+    await expect(mock.invoke('remote_job_review', { transportId, req: { taskId, decision: 'approve', confirmed: false } }))
+      .rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', detail: { reason: 'remote_redispatch' } });
     expect(taskSpan.remoteState).toBe('review');
-    expect(await mock.invoke('bridge_task_review', { taskId, decision: 'approve', confirmed: true })).toMatchObject({ taskId, state: 'approved' });
-    await expect(mock.invoke('bridge_legacy_sync_pause', { projectId, confirmed: false }))
-      .rejects.toMatchObject({ code: 'BRIDGE_CONFIRM_REQUIRED' });
-    expect(mock.state.legacySyncPaused.has(projectId)).toBe(false);
-    await mock.invoke('bridge_legacy_sync_pause', { projectId, confirmed: true });
-    expect(mock.state.legacySyncPaused.has(projectId)).toBe(true);
-    primary.detail = 'BRIDGE_AUTH_FAILED';
-    await expect(mock.invoke('bridge_task_inspect', { taskId })).rejects.toMatchObject({ code: 'BRIDGE_AUTH_FAILED' });
+    expect(await mock.invoke('remote_job_review', { transportId, req: { taskId, decision: 'approve', confirmed: true } }))
+      .toMatchObject({ taskId, state: 'approved' });
+    await expect(mock.invoke('remote_job_merge', { transportId, req: { taskId, confirmed: false } }))
+      .rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', detail: { reason: 'remote_redispatch' } });
+    expect(taskSpan.remoteState).toBe('approved');
+    expect(await mock.invoke('remote_job_merge', { transportId, req: { taskId, confirmed: true } }))
+      .toMatchObject({ taskId, state: 'done' });
+    expect(ref.state).toBe('released');
+    primary.detail = 'REMOTE_AUTH_FAILED';
+    await expect(mock.invoke('remote_job_inspect', { transportId, req: { taskId } }))
+      .rejects.toMatchObject({ code: 'REMOTE_AUTH_FAILED' });
   });
 });

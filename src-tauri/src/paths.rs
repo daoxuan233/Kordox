@@ -1,5 +1,5 @@
 use crate::error::{AppError, ErrorCode};
-pub use arr_core::paths::*;
+pub use arr_kernel::paths::*;
 use std::{env, path::PathBuf};
 use tauri::{AppHandle, Manager};
 

@@ -105,6 +105,34 @@
   }
 }
 
+/* 放置确认面板（PlacementConfirmPanel）：结构化目标与前后对照 */
+.placement-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.placement-targets-title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.placement-targets ul {
+  margin: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+.placement-target-diff {
+  margin-left: 4px;
+  color: var(--st-warn);
+  font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cmp-preflight {
     animation: none !important;

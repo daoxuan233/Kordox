@@ -10,14 +10,15 @@ import {
   canOfferRetry,
   hasErrorCode,
   isAppError,
+  isExternalApprovalError,
   toAppError,
 } from '../../errors';
 import { ERROR_CODES } from '../../types';
 
 describe('错误码契约镜像', () => {
-  it('后端错误码恰为 45 个且无重复，与前端本地错误码不相交', () => {
-    expect(ERROR_CODES).toHaveLength(45);
-    expect(new Set(ERROR_CODES).size).toBe(45);
+  it('后端错误码恰为 69 个且无重复，与前端本地错误码不相交', () => {
+    expect(ERROR_CODES).toHaveLength(69);
+    expect(new Set(ERROR_CODES).size).toBe(69);
     for (const code of CLIENT_ERROR_CODES) {
       expect(ERROR_CODES as readonly string[]).not.toContain(code);
     }
@@ -45,14 +46,25 @@ describe('toAppError：把 invoke 的 reject 值统一转换为 AppError', () =>
 
   it('还原 JSON 字符串形式的负载；C-14：结果不明 / 需人工确认永不提供一键重试', () => {
     const unknown = toAppError(
-      JSON.stringify({ code: 'BRIDGE_RESULT_UNKNOWN', message: '结果不明', retryable: true }),
+      JSON.stringify({ code: 'REMOTE_RESULT_UNKNOWN', message: '结果不明', retryable: true }),
     );
-    expect(unknown.code).toBe('BRIDGE_RESULT_UNKNOWN');
+    expect(unknown.code).toBe('REMOTE_RESULT_UNKNOWN');
     expect(unknown.retryable).toBe(true);
     expect(canOfferRetry(unknown)).toBe(false);
 
-    const confirm = toAppError({ code: 'BRIDGE_CONFIRM_REQUIRED', message: '需要确认', retryable: true });
+    const confirm = toAppError({
+      code: 'CONFIRMATION_REQUIRED', message: '需要确认', retryable: true, detail: { reason: 'remote_redispatch', tier: 't2' },
+    });
+    expect(confirm.code).toBe('CONFIRMATION_REQUIRED');
+    expect(isExternalApprovalError(confirm)).toBe(true);
     expect(canOfferRetry(confirm)).toBe(false);
+
+    // 带本机可签名摘要的普通确认挑战不是外部审批，但同样不提供一键重试（须经 ConfirmGate 显式确认）
+    const gated = toAppError({
+      code: 'CONFIRMATION_REQUIRED', message: '需要确认', retryable: true, detail: { reason: 'legacy_ref_cleanup', digest: 'ab'.repeat(32) },
+    });
+    expect(isExternalApprovalError(gated)).toBe(false);
+    expect(canOfferRetry(gated)).toBe(false);
   });
 
   it('未登记的错误码归为 CLIENT_PROTOCOL，并保留原始负载', () => {

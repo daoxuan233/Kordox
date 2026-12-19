@@ -4,7 +4,11 @@
  * - 只在预检未通过时由 Composer 按需加载（React.lazy 独立 chunk，不计入入口 JS，FA-13）；通过时零打扰。
  * - 每个问题只用自然中文说明原因与修复方式，不显示裸错误码（错误码只留在 data-code 属性中供诊断）；
  *   按问题类别（项目 / 编排模板 / 工具 / 安全策略 / Git / 写入占用）给出直接行动按钮：
- *   去开启本机工具支持 · 打开设备与模型 · 查看工作区状态 · 打开编排画布；底部「重新检查并发送」。
+ *   查看安全策略 · 打开设备与模型 · 查看工作区状态 · 打开编排画布；底部「重新检查并发送」。
+ * - 放置规则要求确认（CONFIRMATION_REQUIRED · reason = placement_confirm）：问题项提供「确认并继续」，由 Composer
+ *   以冻结副本首发取得服务端挑战后，用统一的 PlacementConfirmPanel（ConfirmGate）展示（M1-F04-A）。
+ * - PlacementConfirmPanel 已拆到独立文件 ./PlacementConfirmPanel（独立 chunk，AD-20）：本浮层不渲染确认面板、不静态引用它，
+ *   由各宿主（Composer / SpanRemedies / CustomDriverWizard）在需要呈现确认 UI 时经 React.lazy 按需加载。
  * - 颜色只来自 tokens（FA-01），图标经 Icon 封装。
  */
 
@@ -18,7 +22,7 @@ import { openNodesTab } from '../../state/nodesNav';
 import { useUiStore } from '../../state/ui';
 import '../../styles/preflight.css';
 
-export type PreflightActionKind = 'policy' | 'devices' | 'workspace' | 'board' | 'canvas';
+export type PreflightActionKind = 'policy' | 'devices' | 'workspace' | 'board' | 'canvas' | 'confirm';
 
 export interface PreflightIssueCopy {
   key: string;
@@ -30,15 +34,28 @@ export interface PreflightIssueCopy {
 }
 
 export const PREFLIGHT_ACTION_LABEL: Readonly<Record<PreflightActionKind, string>> = {
-  policy: '去开启本机工具支持',
+  policy: '查看安全策略',
   devices: '打开设备与模型',
   workspace: '查看工作区状态',
   board: '查看工作区状态',
   canvas: '打开编排画布',
+  confirm: '确认并继续',
 };
 
 function action(kind: PreflightActionKind): PreflightIssueCopy['action'] {
   return { kind, label: PREFLIGHT_ACTION_LABEL[kind] };
+}
+
+/**
+ * 问题项是否为放置规则要求确认（CONFIRMATION_REQUIRED / CONFIRM_DIGEST_MISMATCH · reason = placement_confirm，兼容嵌套 /
+ * 扁平 detail）。预检整体以放置确认拒绝时由 runPreflight 合成为这类问题项（M05）。
+ */
+export function isPlacementConfirmIssue(issue: PreflightIssue): boolean {
+  if (issue.error.code !== 'CONFIRMATION_REQUIRED' && issue.error.code !== 'CONFIRM_DIGEST_MISMATCH') return false;
+  const detail = issue.error.detail;
+  if (typeof detail !== 'object' || detail === null) return false;
+  const record = detail as { reason?: unknown; confirm?: { reason?: unknown } | null };
+  return (record.confirm?.reason ?? record.reason) === 'placement_confirm';
 }
 
 /** 单个问题 → 自然中文的标题 / 说明 / 行动按钮（纯函数，供单测断言）。 */
@@ -64,10 +81,18 @@ export function describePreflightIssue(issue: PreflightIssue, label: string): Pr
         action: action('canvas'),
       };
     case 'policy':
+      if (isPlacementConfirmIssue(issue)) {
+        return {
+          ...base,
+          title: '目标设备需要确认',
+          body: `当前放置规则要求在所选设备上运行「${label}」前先由你确认。点击「确认并继续」查看服务端的确认摘要。`,
+          action: action('confirm'),
+        };
+      }
       return {
         ...base,
-        title: `本机未开放「${label}」`,
-        body: `当前安全策略不允许在本机运行「${label}」。可以切换到标准模式或在自定义规则中开启，也可以改用远端设备。`,
+        title: code === 'CONFIRMATION_REQUIRED' ? '目标设备需要确认' : `「${label}」受放置规则限制`,
+        body: code === 'CONFIRMATION_REQUIRED' ? issue.error.message : '当前规则禁止在所选设备上运行该目标。请检查规则，或改选设备。',
         action: action('policy'),
       };
     case 'git':
@@ -131,11 +156,11 @@ export function describePreflightIssue(issue: PreflightIssue, label: string): Pr
         body: `「${label}」的模型清单中没有找到所选模型，可先体检刷新模型列表。`,
         action: action('devices'),
       };
-    case 'LOCAL_ANTHROPIC_FORBIDDEN':
+    case 'PLACEMENT_RULE_DENIED':
       return {
         ...base,
-        title: `本机未开放「${label}」`,
-        body: `当前安全策略不允许在本机运行「${label}」。可以切换到标准模式，或改用远端设备。`,
+        title: `「${label}」受放置规则限制`,
+        body: '当前规则禁止在所选设备上运行该目标。请检查规则，或改选设备。',
         action: action('policy'),
       };
     case 'NOT_FOUND':
@@ -178,9 +203,19 @@ export interface PreflightBannerProps {
   busy: boolean;
   onRecheck: () => void;
   onDismiss: () => void;
+  /** 放置规则要求确认时的「确认并继续」：以冻结副本首发取得服务端挑战并打开统一 ConfirmGate。 */
+  onConfirmPlacement?: () => void;
 }
 
-export function PreflightBanner({ report, mode, projectId, busy, onRecheck, onDismiss }: PreflightBannerProps) {
+export function PreflightBanner({
+  report,
+  mode,
+  projectId,
+  busy,
+  onRecheck,
+  onDismiss,
+  onConfirmPlacement,
+}: PreflightBannerProps) {
   const titleId = useId();
   const cli = useCliStatusStore((state) => state.cli);
   const executables = useAliasesStore((state) => state.snapshot?.executables ?? null);
@@ -198,6 +233,11 @@ export function PreflightBanner({ report, mode, projectId, busy, onRecheck, onDi
 
   const run = (kind: PreflightActionKind): void => {
     const ui = useUiStore.getState();
+    if (kind === 'confirm') {
+      if (onConfirmPlacement) onConfirmPlacement();
+      else openNodesTab('policy');
+      return;
+    }
     if (kind === 'policy') openNodesTab('policy');
     else if (kind === 'devices') openNodesTab('pool');
     else if (kind === 'canvas') ui.setView('canvas');

@@ -1,0 +1,99 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "approach": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "openQuestions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "maxLength": 600,
+      "type": "string"
+    },
+    "taskCards": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptance": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dependsOn": {
+            "items": {
+              "pattern": "^TC-[0-9]{2}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "effortHint": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "key": {
+            "pattern": "^TC-[0-9]{2}$",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "writeScope": {
+            "items": {
+              "pattern": "^(?:[^./:\\\\\\u0000-\\u001f\\u007f-\\u009f]\\.?|\\.)(?:[^.:\\\\\\u0000-\\u001f\\u007f-\\u009f]\\.?)*$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "acceptance",
+          "dependsOn",
+          "effortHint",
+          "goal",
+          "key",
+          "title",
+          "writeScope"
+        ],
+        "type": "object"
+      },
+      "maxItems": 6,
+      "type": "array"
+    }
+  },
+  "required": [
+    "approach",
+    "openQuestions",
+    "risks",
+    "summary",
+    "taskCards"
+  ],
+  "type": "object"
+}

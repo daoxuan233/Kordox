@@ -13,11 +13,8 @@ if (($SnapshotOnly -and (!$ProjectRoot -or !$ProjectStampPath)) -or ($ProjectSta
     throw 'A project stamp requires -ProjectRoot; -SnapshotOnly also requires -ProjectStampPath.'
 }
 
-$failed = $false
 if (!$SnapshotOnly) {
     $DbPath = (Resolve-Path -LiteralPath $DbPath).Path
-    & "$PSScriptRoot/audit-u01.ps1" -DbPath $DbPath -ConfigPath $ConfigPath
-    $failed = $LASTEXITCODE -ne 0
 }
 
 # Convert arguments to explicit strings so Windows PowerShell 5.1 cannot drop
@@ -101,7 +98,7 @@ if (!snapshot) {
       task_cards: "exec_state IS NULL OR exec_state NOT IN ('pending','running','reviewing','passed','fused','accepted','failed','cancelled','not_run')",
       review_rounds: "gate IS NULL OR gate NOT IN ('r1','r2','r3')",
       span_usage: "origin IS NULL OR origin NOT IN ('parser','m1_tool_event')",
-      bridge_isolation_refs: "state IS NULL OR state NOT IN ('held','released','gc_deleted','kept_uncertain','kept_unknown','kept_moved')",
+      legacy_isolation_refs: "state IS NULL OR state NOT IN ('held','released','gc_deleted','kept_uncertain','kept_unknown','kept_moved')",
     };
     const integrity = conn.prepare('PRAGMA integrity_check').all();
     const foreignKeys = conn.prepare('PRAGMA foreign_key_check').all().length;
@@ -119,7 +116,7 @@ if (!snapshot) {
     if (project) dbProjects.push(key(fs.realpathSync.native(project)));
     const temp = key(path.join(fs.realpathSync.native(require('node:os').tmpdir()), 'arrangement-studio'));
     const createSpans = new Set();
-    let bridgeLaunches = 0, confirms = 0, replay = 0, sandboxCwds = 0, badCwds = 0, badEnvKeys = 0;
+    let remoteLaunches = 0, confirms = 0, replay = 0, sandboxCwds = 0, badCwds = 0, badEnvKeys = 0;
     for (const row of conn.prepare(`SELECT t.span_id,t.seq,t.line,s.runner
       FROM agent_transcripts t JOIN execution_spans s ON s.id=t.span_id WHERE t.stream='meta'`).iterate()) {
       let meta;
@@ -133,8 +130,8 @@ if (!snapshot) {
       if (!Array.isArray(meta.envKeys) || meta.envKeys.some(k => typeof k !== 'string' ||
           !k.trim() || /[=\p{Cc}]/u.test(k) || /_API_KEY$|^ANTHROPIC_AUTH_TOKEN$|_SECRET$|_PASSWORD$/i.test(k.trim())))
         badEnvKeys++;
-      if (row.runner === 'mac-bridge') {
-        bridgeLaunches++;
+      if (row.runner !== 'local') {
+        remoteLaunches++;
         if (meta.argv.some(arg => /^--confirm(?:$|=)/.test(arg))) confirms++;
         if (meta.argv.some((arg, i) => arg === 'tasks' && meta.argv[i + 1] === 'create')) {
           if (createSpans.has(row.span_id)) replay++;
@@ -150,15 +147,15 @@ if (!snapshot) {
       }
     }
     replay += count(`SELECT count(*) AS n FROM (
-      SELECT remote_task_id FROM execution_spans WHERE runner='mac-bridge' AND nullif(remote_task_id,'') IS NOT NULL
-      GROUP BY remote_task_id HAVING count(*) > 1)`);
-    console.log(`SQL_SUMMARY foreign_keys=${foreignKeys} illegal=${illegal} bridge_launches=${bridgeLaunches}
+      SELECT remote_job_id FROM execution_spans WHERE runner<>'local' AND nullif(remote_job_id,'') IS NOT NULL
+      GROUP BY remote_job_id HAVING count(*) > 1)`);
+    console.log(`SQL_SUMMARY foreign_keys=${foreignKeys} illegal=${illegal} remote_launches=${remoteLaunches}
 confirm=${confirms} replay_indicators=${replay} sandbox_cwds=${sandboxCwds} bad_cwds=${badCwds} bad_env_keys=${badEnvKeys}`);
-    if (confirms || replay || badCwds || badEnvKeys) fail('C-14/C-15/U-01 launch audit failed');
-    console.log('REPLAY_SCOPE=stored launches and duplicate remote IDs; wire requests require bridge E2E evidence');
+    if (confirms || replay || badCwds || badEnvKeys) fail('Launch audit failed');
+    console.log('REPLAY_SCOPE=stored launches and duplicate remote IDs; wire requests require remote E2E evidence');
     conn.exec('COMMIT');
   } finally { conn.close(); }
 }
 '@ | node - $options
-if ($failed -or $LASTEXITCODE -ne 0) { exit 1 }
+if ($LASTEXITCODE -ne 0) { exit 1 }
 exit 0

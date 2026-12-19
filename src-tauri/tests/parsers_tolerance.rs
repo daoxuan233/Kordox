@@ -1,3 +1,4 @@
+#![cfg(feature = "mod-drivers")]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
@@ -5,7 +6,7 @@ use arrangement_studio::{
     ipc::dto::TranscriptStream,
     runner::{
         contract::{AgentEvent, ParserCapabilities as SpanCapabilities, RawLine, ShapeType},
-        parsers::{ParserCapabilities, ParserId},
+        parsers::{ParserCapabilities, ParserFactory, ParserId},
     },
 };
 
@@ -28,6 +29,7 @@ fn result(text: Option<&str>, is_error: bool, duration_ms: Option<u64>) -> Agent
 
 fn error(message: &str) -> AgentEvent {
     AgentEvent::Error {
+        provider: None,
         code: "PROCESS_EXIT_NONZERO".into(),
         message: message.into(),
     }
@@ -46,7 +48,7 @@ fn registry_capabilities_are_evidence_based() {
                 ..SpanCapabilities::default()
             },
             has_tool_events: true,
-            has_remote_task: false,
+            has_remote_job: false,
         }
     );
     assert!(agy.has_structured_usage());

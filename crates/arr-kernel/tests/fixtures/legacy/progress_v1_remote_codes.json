@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "latest": [null, null, null, null],
+  "verdicts": [null, null, null, null],
+  "rounds": [],
+  "feedback": {},
+  "failures": {
+    "0": {"code": "BRIDGE_UNAVAILABLE", "message": "unavailable", "retryable": false},
+    "1": {"code": "BRIDGE_AUTH_FAILED", "message": "unauthorized", "retryable": false},
+    "2": {"code": "BRIDGE_RESULT_UNKNOWN", "message": "unknown result", "retryable": false},
+    "3": {"code": "BRIDGE_CONFIRM_REQUIRED", "message": "confirmation required", "retryable": false}
+  }
+}

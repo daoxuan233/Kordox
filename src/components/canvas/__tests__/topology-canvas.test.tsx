@@ -5,23 +5,38 @@
  * - 没有编排运行时直接渲染 6 节点蓝图画板（DagBoard mode="blueprint"）：标题「编排画布 · 蓝图」、模块卡抬头为
  *   「角色 · 职责」标签（不含 MOD-00 / DISPATCHER 等内部代号）、R1 / R2 / R3 审查开关；静态空态占位
  *   （就绪通道 / 区域标签）已删除；不渲染任何启用本机 Claude 的入口。
- * - 模块卡状态胶囊来自 cliStatus store（与侧栏胶囊同口径），数据未到时为「读取中…」，别名快照未就绪时没有「配置」入口。
+ * - 模块卡状态胶囊来自 cliStatus store（与侧栏胶囊同口径；Claude 卡 = 远端算力池胶囊 `claude@remote`），数据未到时为
+ *   「读取中…」，别名快照未就绪时没有「配置」入口。
  * - 底部快速开始：返回对话工作台 / 打开设备与模型的回调与缺省动作（ui.view = chat、ui.modal = nodes）。
+ * - 不限轮评审门（M0-F03 · F03 R1 m1）：自定义流程中审阅门 `maxRounds === 0` 时，CustomDagView 在该审阅节点卡头渲染
+ *   不限轮警示徽标（`data-unlimited-rounds="true"`），画板上方常驻 `cdag-unlimited-note` 成本 / 人工监督提醒（蓝图与实时均显示）。
  * - FA-01：暗 / 亮双主题下渲染看板与画布，DOM 中没有任何内联颜色字面量；涉及的源文件零颜色字面量。
  *
+ * 设备 / 传输样本为中立值（本机 local、远端 remote-mac-a、缺省远端传输 ssh；与 src/ipc/mock/fixtures.ts 同口径）。
  * IPC 经 vi.mock 替换 src/ipc/client 与 src/ipc/events（不引用开发态 mock 目录，G0）。
  */
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CliStatus, NodeStatus } from '../../../ipc/types';
+import type {
+  CliStatus,
+  NodeStatus,
+  ReviewGateSpec,
+  StepView,
+  WorkflowEdge,
+  WorkflowNode,
+  WorkflowTemplateSpec,
+} from '../../../ipc/types';
 import { resetChatStore } from '../../../state/chat';
 import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
+import { POLICY_DENIED_REASON } from '../../../state/nodes';
 import { readInitialWorkspace, useWorkspaceStore } from '../../../state/projects';
 import { resetUiStore, useUiStore } from '../../../state/ui';
 import { WorkBoard } from '../../board/WorkBoard';
+import { CustomDagView, UNLIMITED_ROUNDS_BADGE } from '../CustomDagView';
 import * as canvasModule from '../TopologyCanvas';
 import { BLUEPRINT_QUICKSTART, TopologyCanvas } from '../TopologyCanvas';
+import { GATE_UNLIMITED_NOTE } from '../workflowModel';
 
 vi.mock('../../../ipc/client', () => ({
   ipc: { cliStatus: vi.fn(), nodeStatus: vi.fn() },
@@ -57,14 +72,15 @@ function cliRow(executable: string, patch: Partial<CliStatus> = {}): CliStatus {
 const CLI: CliStatus[] = [
   cliRow('agy'),
   cliRow('codex', { runningSpans: 1 }),
-  cliRow('claude', { localEnabled: false, disabledReason: 'U-01', state: 'unknown', version: null, lastProbeAt: null }),
-  cliRow('mac-bridge'),
+  cliRow('claude', { localEnabled: false, disabledReason: POLICY_DENIED_REASON, state: 'unknown', version: null, lastProbeAt: null }),
+  // 缺省远端传输在 cli_status 中的通道行（executable = 传输 ID）
+  cliRow('ssh'),
 ];
 
 const NODES: NodeStatus[] = [
   {
-    id: 'local-win',
-    display: 'Local Win',
+    id: 'local',
+    display: 'Local',
     runner: 'local',
     enabled: true,
     online: true,
@@ -75,9 +91,9 @@ const NODES: NodeStatus[] = [
     detail: null,
   },
   {
-    id: 'mac-1',
-    display: 'mac-1',
-    runner: 'mac-bridge',
+    id: 'remote-mac-a',
+    display: 'remote-mac-a',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: ['claude'],
@@ -134,8 +150,9 @@ describe('TopologyCanvas · 蓝图常态（无编排运行）', () => {
     ]);
     expect(board.textContent).not.toMatch(/MOD-0\d|DISPATCHER|PRIMARY LEAD|CO-REVIEWER|ASSIGN TASKS|R3 FUSE/);
 
-    // 模块卡状态胶囊与侧栏 CLI 胶囊同源
+    // 模块卡状态胶囊与侧栏 CLI 胶囊同源（Claude 卡 = 远端算力池胶囊：唯一的远端节点在线）
     expect(nodeState('controller')).toBe('就绪');
+    expect(nodeState('claude')).toBe('在线');
     expect(nodeState('codex')).toBe('运行 1');
     expect(nodeState('assign')).toBe('等待签发');
     expect(nodeState('guard')).toBe('上限 2 轮');
@@ -188,6 +205,146 @@ describe('TopologyCanvas · 蓝图常态（无编排运行）', () => {
     expect(useUiStore.getState().modal).toBe('nodes');
     fireEvent.click(screen.getByRole('button', { name: /返回对话工作台/ }));
     expect(useUiStore.getState().view).toBe('chat');
+  });
+});
+
+/* ───────────────────────── 不限轮评审门（M0-F03 · F03 R1 m1） ───────────────────────── */
+
+function flowNode(id: string, label: string, kind: WorkflowNode['kind'], y: number): WorkflowNode {
+  return {
+    id,
+    label,
+    kind,
+    slot: null,
+    writePermission: kind === 'execute' ? 'sandbox_write' : 'read_only',
+    promptTemplate: `${label}的职责`,
+    binding: null,
+    x: 0,
+    y,
+  };
+}
+
+function flowEdge(from: string, to: string, condition: WorkflowEdge['condition'] = null): WorkflowEdge {
+  return { id: `${from}-${to}${condition === 'on_reject' ? '-reject' : ''}`, from, to, condition, label: null };
+}
+
+/** 方案设计 → 交叉审阅 → 最终汇报；交叉审阅不通过时退回方案设计（门禁最多 maxRounds 轮，0 = 不限）。 */
+function reviewFlow(maxRounds: number): WorkflowTemplateSpec {
+  const gate: ReviewGateSpec = {
+    id: 'check-design',
+    label: '交叉审阅',
+    reviewNodeId: 'check',
+    targetNodeId: 'design',
+    maxRounds,
+    onExhausted: 'halt_for_user',
+  };
+  return {
+    id: `wf-review-${maxRounds}`,
+    name: '评审流程',
+    description: '',
+    builtin: false,
+    dispatcher: { enabled: true, summaryModel: null, effort: null },
+    nodes: [
+      flowNode('design', '方案设计', 'proposal', 0),
+      flowNode('check', '交叉审阅', 'review', 150),
+      flowNode('report', '最终汇报', 'summarize', 300),
+    ],
+    edges: [flowEdge('design', 'check'), flowEdge('check', 'report', 'on_approve'), flowEdge('check', 'design', 'on_reject')],
+    gates: [gate],
+    isolation: { execution: 'sandbox', writeIsolation: 'write_lock' },
+    updatedAt: 0,
+  };
+}
+
+function flowStep(seq: number, workflowNodeId: string, state: StepView['state']): StepView {
+  return {
+    workflowNodeId,
+    id: `step-${seq}`,
+    seq,
+    phase: 'planning',
+    kind: 'proposal',
+    role: 'claude',
+    round: 1,
+    attempt: 1,
+    taskCardId: null,
+    subjectStepId: null,
+    spanId: `sp-${seq}`,
+    state,
+    outputSummary: null,
+    outputError: null,
+    createdAt: T + seq * 1000,
+    startedAt: state === 'pending' ? null : T + seq * 1000 + 100,
+    endedAt: state === 'done' ? T + seq * 1000 + 900 : null,
+  };
+}
+
+function cdagNode(id: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(`.cdag-board [data-node="${id}"]`);
+  if (!el) throw new Error(`自定义流程节点 ${id} 未渲染`);
+  return el;
+}
+
+/** 不限轮门禁的完整提醒（节点徽标的悬停 / 无障碍描述）。 */
+const UNLIMITED_TITLE = `${UNLIMITED_ROUNDS_BADGE}：${GATE_UNLIMITED_NOTE}`;
+
+describe('CustomDagView · 不限轮评审门（F03 R1 m1）', () => {
+  it('maxRounds === 0（蓝图）：审阅节点 data-unlimited-rounds="true" + 不限轮徽标；画板上方常驻 cdag-unlimited-note 成本 / 人工监督警示', () => {
+    expect(UNLIMITED_ROUNDS_BADGE).toBe('不限轮数 · 注意调用成本 / 需人工监督');
+    expect(GATE_UNLIMITED_NOTE).toContain('成本');
+    expect(GATE_UNLIMITED_NOTE).toContain('人工监督');
+
+    render(<CustomDagView template={reviewFlow(0)} mode="blueprint" />);
+    const check = cdagNode('check');
+    expect(check.getAttribute('data-unlimited-rounds')).toBe('true');
+    for (const id of ['design', 'report']) expect(cdagNode(id).hasAttribute('data-unlimited-rounds')).toBe(false);
+    expect(document.querySelectorAll('[data-unlimited-rounds="true"]')).toHaveLength(1);
+
+    // 卡头警示徽标：没有其他徽标时显示短句，完整提醒在悬停与无障碍描述
+    const badge = check.querySelector<HTMLElement>('[data-unlimited="check"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.getAttribute('role')).toBe('note');
+    expect(badge?.classList.contains('cdag-unlimited')).toBe(true);
+    expect(badge?.closest('.node-strip')).not.toBeNull();
+    expect(badge?.textContent).toBe('不限轮 · 注意成本');
+    expect(badge?.getAttribute('title')).toBe(UNLIMITED_TITLE);
+    expect(badge?.getAttribute('aria-label')).toBe(UNLIMITED_TITLE);
+
+    // 常驻提示：列出不限轮门禁所在的审阅节点，并附成本与人工监督提醒
+    const note = screen.getByTestId('cdag-unlimited-note');
+    expect(note.getAttribute('role')).toBe('note');
+    expect(note.classList.contains('cdag-unlimited-note')).toBe(true);
+    expect(note.querySelector('strong')?.textContent).toBe(UNLIMITED_ROUNDS_BADGE);
+    expect(note.textContent).toContain(`${UNLIMITED_ROUNDS_BADGE}：交叉审阅的审阅门禁不限退回轮数。${GATE_UNLIMITED_NOTE}`);
+
+    // 门禁徽章同步标注不限
+    const gateBadge = document.querySelector<HTMLElement>('[data-gate-id="check-design"]');
+    expect(gateBadge?.getAttribute('data-max-rounds')).toBe('0');
+    expect(gateBadge?.classList.contains('is-unlimited')).toBe(true);
+  });
+
+  it('实时跟随：不限轮提示仍常驻；卡头已有状态胶囊时徽标收为「不限」，完整提醒保留在悬停 / 无障碍描述', () => {
+    render(
+      <CustomDagView
+        template={reviewFlow(0)}
+        mode="live"
+        steps={[flowStep(1, 'design', 'done'), flowStep(2, 'check', 'running')]}
+      />,
+    );
+    const check = cdagNode('check');
+    expect(check.getAttribute('data-unlimited-rounds')).toBe('true');
+    expect(check.querySelector('[data-node-state="check"]')).not.toBeNull();
+    const badge = check.querySelector<HTMLElement>('[data-unlimited="check"]');
+    expect(badge?.textContent).toBe('不限');
+    expect(badge?.getAttribute('aria-label')).toBe(UNLIMITED_TITLE);
+    expect(screen.getByTestId('cdag-unlimited-note').textContent).toContain(GATE_UNLIMITED_NOTE);
+  });
+
+  it('对照：maxRounds > 0 时不渲染不限轮徽标、data-unlimited-rounds 与常驻提示', () => {
+    render(<CustomDagView template={reviewFlow(2)} mode="blueprint" />);
+    expect(screen.queryByTestId('cdag-unlimited-note')).toBeNull();
+    expect(document.querySelector('[data-unlimited-rounds]')).toBeNull();
+    expect(document.querySelector('[data-unlimited]')).toBeNull();
+    expect(document.querySelector('[data-gate-id="check-design"]')?.classList.contains('is-unlimited')).toBe(false);
   });
 });
 

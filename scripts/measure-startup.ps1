@@ -2,7 +2,8 @@
 param(
     [string]$Exe,
     [string]$LogDir = "$env:LOCALAPPDATA/com.arrangement.studio/logs",
-    [string]$DbPath = "$env:APPDATA/com.arrangement.studio/arrangement.db"
+    [string]$DbPath = "$env:APPDATA/com.arrangement.studio/arrangement.db",
+    [string]$TransportId = "ssh"
 )
 $ErrorActionPreference = 'Stop'
 if (!$Exe) { $Exe = Join-Path $PSScriptRoot '../target/debug/arrangement-studio.exe' }
@@ -42,20 +43,20 @@ for ($round = 1; $round -le 5; $round++) {
         # a row: the performance gate does not require a reachable remote node.
         $probe = @'
 const { DatabaseSync } = require('node:sqlite');
-const [file, epoch] = process.argv.slice(2);
+const [file, epoch, transport] = process.argv.slice(2);
 const db = new DatabaseSync(file, {readOnly:true, timeout:1000});
-const q = db.prepare("SELECT probed_at FROM cli_probes WHERE executable='mac-bridge' AND live=0 AND probed_at>=? ORDER BY probed_at LIMIT 1");
+const q = db.prepare("SELECT probed_at FROM cli_probes WHERE executable=? AND live=0 AND probed_at>=? ORDER BY probed_at LIMIT 1");
 const stop=Date.now()+35000;
 let row;
-while (!(row=q.get(Number(epoch))) && Date.now()<stop) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
+while (!(row=q.get(transport, Number(epoch))) && Date.now()<stop) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
 db.close();
 if (!row) process.exit(2);
 console.log(row.probed_at-Number(epoch));
-'@ | node - $DbPath $epoch
+'@ | node - $DbPath $epoch $TransportId
         if ($LASTEXITCODE -ne 0 -or [long]$probe -lt 2000 -or [long]$probe -le $ready) {
             throw "Cannot establish delayed probe after ready: ready=$ready probe=$probe"
         }
-        "round=$round pid=$($app.Id) ready_ms=$ready passive_bridge_recorded_ms=$probe"
+        "round=$round pid=$($app.Id) ready_ms=$ready passive_probe_recorded_ms=$probe"
     } finally {
         if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
         $app.Dispose()

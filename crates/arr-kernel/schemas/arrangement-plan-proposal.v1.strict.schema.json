@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "approach": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "openQuestions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "maxLength": 600,
+      "type": "string"
+    }
+  },
+  "required": [
+    "approach",
+    "openQuestions",
+    "risks",
+    "summary"
+  ],
+  "type": "object"
+}

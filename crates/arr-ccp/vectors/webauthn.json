@@ -1,0 +1,182 @@
+[
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "ok",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "valid",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEQCIBMK5GIgjXD9ZYL4uqGgnVGvE4SLkW9vmX3Go4qBYIHCAiBEAE2OGyDl-G6aCSRyB-elVtg5ZFBTYJlmW-3359oQyQ"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmNyZWF0ZSJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "Type",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "type",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIGHAodQ5oMJ9JYh2_poAC_dM0pKsTWDgictdecIjly0ZAiEAuz8AvAhIJ-rEEfCPnFXjyHWwMxxKRVYhu6WFFs0brlw"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL290aGVyLmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "Origin",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "origin",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEQCIGHAw3NpDNw3IV-pd2HnuVu8oVcdf4VEqSLaJFWn4zogAiAdUBsfvQZfb0uFZR8JGwyZsufDEJfHNh305yHUR2ia3Q"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOnRydWUsIm9yaWdpbiI6Imh0dHBzOi8vcHdhLXByZXZpZXcuZXhhbXBsZS5jb20iLCJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "CrossOrigin",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "crossOrigin",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIQD8a5Zn2F5MTalPS1ZewzraEbWQoZkFoAcdcTNMtCrhWgIgXm0kEmJ5P6nYH58B6xW94Ge5nZ0-ZAQ7bcohvMPK-kI"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURjIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "Challenge",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "challenge",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIQCKsftnw4HiAhn2kkYjhfKJJ0LVGgM8GiOoBNublFf4AwIgasRonlaeL6TSNWIMI8ydPV-IkxpUe3dbDAqrvJRnxSw"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "onmm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "RpIdHash",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "rpIdHash",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIF-KnmImmYbRwr0OTEj5s_5fm8FuXYjVd2-8ZWxe0SLQAiEA46ZC_pihIvE-qeMsONKu8rElZrPqwEfagkQ0f_ytwPA"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeEAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "UserPresence",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "UP",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEYCIQCDlo6H0BP-pHZ45w_hK9jS7XAclDdxMO_RWobph0KhOgIhAJunmizJWRj775hDQSK4a1Ef_oIH5rx_sOmpSiBeGjFH"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeBAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "UserVerification",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "UV",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIGL5aRyDQfCchC4gAMjZqimWXWq88vAgvMPrzTIWOf0rAiEAlFNenbKcHNrAH7PQmsCnFkZ2ulAL5F0G5s7DvOsA5NM"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "CredentialId",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "credId",
+    "presented_id_b64url": "ZWVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCICBBNX1_Cfp2OK4QPa5goALk5cuXCeMehJxOWJI8ZBsXAiEAxAO2nPkh8P-rf5Urcc6vmGlzXCF3BvbA40D7FLz4XCw"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "Signature",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "signature",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIE5eNnTdplwlc689yHFlj2jhNJ_NnXJE9SOxJR5t8ewQAiEAjZ6sGjQYhJgVM_uSHddgz6_W_l52j1q6BbJkIFCIp-M"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQIDBKA",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "Signature",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "der",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MUYCIQDWiy01PR9ceABbABWlUrDIRzXCjBnTmCBvXyljk6UT4gIhAJendpLWKupdOfMW1HPbMUAGXvFlaebo-upwUQV-NKre"
+  },
+  {
+    "allowed_origins": [
+      "https://pwa-preview.example.com"
+    ],
+    "authenticator_data_b64url": "o3mm9u6vuaVeN4wRgDTidR5oL6ufLTCrE9ISVYbOGUeFAQID",
+    "client_data_json_b64url": "eyJjaGFsbGVuZ2UiOiJNczFoRm01cnZKejEyTWJ4R2laOElabHlqbk5NOGxzeHRJckRTTS1FQURZIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL3B3YS1wcmV2aWV3LmV4YW1wbGUuY29tIiwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+    "credential_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "credential_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3WgIVveUUXY2zi5HA2rZ6C0eoQnTqBWfTCNrOJBfX8zk25TawmMmSlGXamFGuuIRhklpaoJJ7cr7t3G_fSX7ww",
+    "expect": "AuthenticatorData",
+    "expected_challenge_hex": "32cd61166e6bbc9cf5d8c6f11a267c2199728e734cf25b31b48ac348cf840036",
+    "name": "short",
+    "presented_id_b64url": "ZGVtby1waG9uZS0xLWNyZWRlbnRpYWw",
+    "rp_id": "example.com",
+    "signature_b64url": "MEUCIQDzrD46s_Q0To1zCMQVNGaou7vFmbcdfBITMSMq2qOhMgIgbimXJg68BJmOo5FKIIwwTVA9xNKYYQpBRPrO4lcLnO8"
+  }
+]

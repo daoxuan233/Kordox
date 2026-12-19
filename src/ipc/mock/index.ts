@@ -3,16 +3,16 @@
  *
  * - 仅在开发构建且 VITE_IPC_MOCK=1 时由 src/ipc/client.ts 动态加载；业务代码禁止直接 import（ESLint 强制）。
  *   生产产物不得包含本目录的任何模块（FA-12：vite.config.ts 构建护栏 + scripts/fe-assert-no-mock.mjs 特征串扫描）。
- * - 与真实 IPC 实现同一个 IpcBackend 接口：47 个命令 + 9 个事件（信封 `{ v: 1, ts, data }`）。失败时以后端
+ * - 与真实 IPC 实现同一个 IpcBackend 接口：123 个命令 + 10 个事件（信封 `{ v: 1, ts, data }`）。失败时以后端
  *   AppError 的序列化形状 `{ code, message, detail?, retryable }` reject，由 client.ts 统一转换为 AppError。
  * - URL 参数 `?theme=&stage=&sidebar=&drawer=` 固定界面状态（./params.ts）。舞台内置的 span 保持静态，便于截图；
  *   只有经 run_start 新建的 span 会按时间线推进（queued → running → done / failed）。
- * - 别名解析按定稿 §7.5 的顺序复刻（含 U-01 的 L1/L2/L3/L5），便于前端在后端就绪前覆盖各错误码分支。
+ * - 别名解析按定稿 §7.5 的顺序复刻（含本机策略锁定的 L1/L2/L3/L5），便于前端在后端就绪前覆盖各错误码分支。
  *   这是开发态模拟，**不是事实来源**：一切以 BE-03 / BE-07 / BE-10 的真实实现为准；回复内容不代表真实 CLI 输出。
  */
 
 import {
-  BRIDGE_PROJECT_ID_RE,
+  REMOTE_PROJECT_ID_RE,
   BUILTIN_WORKFLOW_ID,
   EFFORTS,
   IPC_VERSION,
@@ -20,6 +20,7 @@ import {
   REMOTE_CANCELLABLE_STATES,
   ROLES,
   isActiveSpanState,
+  isNativeCommand,
   isTerminalOrchestrationState,
   type AgentEventDto,
   type AliasEffortView,
@@ -27,11 +28,11 @@ import {
   type AppErrorPayload,
   type ArtifactContent,
   type AuditLogView,
-  type BridgeTaskSummary,
   type CliProbeResult,
   type CommandName,
   type CommandPreview,
   type CommandReq,
+  type ConfirmGate,
   type Effort,
   type ErrorCode,
   type EventEnvelope,
@@ -39,6 +40,7 @@ import {
   type ExecutableView,
   type FileEntry,
   type IpcBackend,
+  type LegacyRefPreview,
   type NodeConfigView,
   type OrchestrationRunView,
   type PluginStatusView,
@@ -61,6 +63,7 @@ import {
 import {
   MOCK_DATA_URL,
   MOCK_NODE_PATH,
+  MOCK_REMOTE_TRANSPORT,
   MOCK_SCRIPT_PATH,
   MOCK_SENTINEL,
   MOCK_TASK_PREFIX,
@@ -78,13 +81,24 @@ import {
   type MockState,
 } from './fixtures';
 import { mockBoardSnapshot } from './m2Board';
+import { approvalHistory, canonical, requireGate } from './approval';
+import { LEGACY_ISO_REF_NAMESPACE } from './legacyNamespace';
 import {
   addMockStep, makeMockRun, mockSandboxOutput, mockTriage, newTaskCard, pauseMockRun,
   SANDBOX_FIXTURE_PATH, SANDBOX_FIXTURE_TEXT, seedM2Stage, syncMockTurn,
 } from './m2Fixtures';
+import { createFeatureSettingsMock, rejectFeatureSettingsPatch } from './m4FeatureSettings';
+import { createMergeQueueMock } from './m4MergeQueue';
+import { createRaceMock } from './m4Race';
+import { createRaceReportMock } from './m4RaceReport';
+import { createMemoryRulesMock } from './m4MemoryRules';
+import { astGrepProbe } from './m4HardCheck';
+import { createRoutingMock } from './m4Routing';
+import { createSeatNetworkMock } from './m4SeatNetwork';
+import { createEvidenceMock } from './m4Evidence';
 import { parseMockParams, toDevUiHints, type MockUrlParams } from './params';
 import {
-  consentGet, consentGrant, createM1State, driverDelete, driverProbe, driverUpsert, policyUpdate, preflightCheck,
+  consentGet, consentGrant, createM1State, driverDelete, driverProbe, driverUpsert, mockPlacementError, policyUpdate, preflightCheck,
   type M1MockState,
 } from './m1Policy';
 import {
@@ -92,6 +106,11 @@ import {
   workflowSave, type WorkflowMockState,
 } from './m2Workflows';
 import { createDeviceHandlers, createDeviceState, type DeviceMockState } from './m4Devices';
+import { createSlotSeatHandlers, createSlotSeatsState } from './n4SlotSeats';
+import {
+  cardVerificationsList, cardVerifyOverride, cardWorktreesList, createHarnessState, decisionGate, exeCapsList,
+  exeCapsProbe, harvestFindingsList, switchSeatAdjustment, verifyProfileGet,
+} from './m1Harness';
 import { dependencyGraph, topoOrder } from '../../lib/workflowGraph';
 
 export { MOCK_STAGES, STAGE_SPECS, parseMockParams, toDevUiHints } from './params';
@@ -146,17 +165,40 @@ const DRAWER_WIDTH_RE = /^\s*\d{1,5}\s*$/;
 const PROBE_DURATION_MS: Readonly<Record<string, { passive: number; live: number }>> = {
   agy: { passive: 180, live: 4200 },
   codex: { passive: 240, live: 5100 },
-  'mac-bridge': { passive: 620, live: 9800 },
+  // 缺省远端传输的通道行（被动 = doctor + nodes list；live = 远端最小探针任务）
+  [MOCK_REMOTE_TRANSPORT]: { passive: 620, live: 9800 },
 };
+
+/**
+ * 远端传输 ID：别名快照中的非本机 runner 与节点上报的非本机 runner（与 state/nodes · remoteTransportIds 同口径）。
+ * 它们在 cli_status 中以通道行出现，不属于本机 CLI；不写死任何特定传输。
+ */
+function remoteTransportsOf(state: MockState): Set<string> {
+  const ids = new Set<string>();
+  for (const runner of state.aliases.runners) if (runner.id !== 'local') ids.add(runner.id);
+  for (const node of state.nodes) if (node.runner !== 'local') ids.add(node.runner);
+  return ids;
+}
 /** D-05 代码内置下限（mock 仅用于 meta 行展示）。 */
 const ENV_STRIP_FLOOR: readonly string[] = ['*_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
-/** 定稿 §7.2 runners.mac-bridge.invoke.promptSuffix。 */
+/** 定稿 §7.2 远端 runner 的 invoke.promptSuffix。 */
 const REMOTE_PROMPT_SUFFIX =
   '【Arrangement Studio · M1 只读对话】本轮只作答，请勿创建、修改或删除任何文件；完成后以 task_report(status="succeeded") 提交最终答复正文。';
 const AGY_PROXY_HINT =
   'agy 返回 FAILED_PRECONDITION (400)：多为子进程未拿到代理环境变量。请配置 HTTPS_PROXY 后点击「一键复检」。';
 
 const encoder = new TextEncoder();
+
+/**
+ * 远端要求人工批准（= arr_cnp::rpc::remote_redispatch_required）：CONFIRMATION_REQUIRED + reason = remote_redispatch，
+ * 不带 digest——只能在远端管理端批准，前端不得代替用户补传确认（C-14）。
+ */
+const REMOTE_APPROVAL_DETAIL = Object.freeze({ reason: 'remote_redispatch', tier: 't2' });
+
+/** M1-B05 · UD-10：遗留引用清理的目标约束（= crates/arr-kernel/src/sandbox/legacy_refs.rs）。 */
+const LEGACY_REF_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const LEGACY_REFS_MAX_TARGETS = 128;
+const LEGACY_REFS_CLEANUP_SUMMARY = 'Confirm deletion of the selected legacy Git refs';
 
 /* ───────────────────────── 通用工具 ───────────────────────── */
 
@@ -383,7 +425,7 @@ interface Resolved {
   executable: ExecutableView;
 }
 
-function resolveTarget(state: MockState, target: RunTarget): Resolved {
+function resolveTarget(state: MockState, target: RunTarget, confirm?: ConfirmGate): Resolved {
   const snap = state.aliases;
   if (typeof target !== 'object' || target === null) fail('INVALID_ARGUMENT', '缺少 target');
   if (!(ROLES as readonly string[]).includes(target.role)) {
@@ -446,17 +488,20 @@ function resolveTarget(state: MockState, target: RunTarget): Resolved {
     });
   }
 
-  // ⑤ U-01 不变量 L5
-  if (
-    alias.provider === 'anthropic' &&
-    node.runner === 'local' &&
-    !snap.policies.allowLocalAnthropic
-  ) {
-    fail('LOCAL_ANTHROPIC_FORBIDDEN', 'U-01：Claude（anthropic）模型禁止在本机运行', {
-      alias: alias.id,
-      node: node.id,
-      lock: 'L5',
-    });
+  const placement = mockPlacementError(snap.policies.placementRules ?? [], {
+    provider: alias.provider, executable: alias.executable, model: effortView.cliModel ?? alias.cliModel,
+    deviceId: node.id, local: node.runner === 'local',
+  });
+  if (placement?.code === 'CONFIRMATION_REQUIRED') {
+    // M1-B06 PlacementConfirm：服务端签发带摘要的 placement_confirm 挑战（范围 = 规则 + 设备 + 可执行项 + 厂商 + 模型）；
+    // 调用方把用户确认后的门票原样作为 confirm 回传即放行，门票与本次放置不符则 CONFIRM_DIGEST_MISMATCH。
+    const { ruleId, summary } = placement.detail as { ruleId: string; summary: string };
+    requireGate('placement_confirm', {
+      ruleId, deviceId: node.id, executable: alias.executable, provider: alias.provider,
+      model: effortView.cliModel ?? alias.cliModel ?? null,
+    }, confirm, summary, { ruleId });
+  } else if (placement) {
+    fail(placement.code, placement.message, placement.detail);
   }
 
   // ⑥ 按 runner 分支
@@ -478,11 +523,12 @@ function resolveTarget(state: MockState, target: RunTarget): Resolved {
       fail('EXECUTABLE_NOT_FOUND', `PATH 中找不到 ${executable.id}`, { executable: executable.id });
     }
   } else {
-    const runner = snap.runners.find((r) => r.id === 'mac-bridge');
-    if (!runner || !runner.enabled) {
-      fail('BRIDGE_UNAVAILABLE', 'mac-bridge 传输未启用', { runner: 'mac-bridge' }, true);
+    // 远端：节点的 runner 即远端传输 ID；能否承载该工具以节点按工具声明的 agents 为准（远端 agent = 工具 ID）
+    const remoteTransport = snap.runners.find((r) => r.id === node.runner);
+    if (!remoteTransport || !remoteTransport.enabled) {
+      fail('REMOTE_UNAVAILABLE', '远端传输未启用', { runner: node.runner }, true);
     }
-    if (!executable.bridgeAgent || !node.agents.includes(executable.bridgeAgent)) {
+    if (!node.agents.includes(executable.id)) {
       fail('NODE_UNAVAILABLE', `节点 ${node.id} 不能执行 ${executable.id}`, {
         node: node.id,
         executable: executable.id,
@@ -529,18 +575,21 @@ const LOCAL_TEMPLATES: Partial<Record<string, LocalTemplate>> = {
   },
 };
 
-/** 定稿 §7.2 runners.mac-bridge.invoke.createArgs；运行期占位符按 §6.3 #18–20 显示为 `<…>`。永不含 --confirm（V-20）。 */
-function bridgeArgs(agent: string, bridgeNode: string, cliModel: string, effort: string): string[] {
+/**
+ * 定稿 §7.2 远端 runner 的 invoke.createArgs（mock：缺省远端传输插件入口脚本 + 中立的 tasks create）；
+ * 运行期占位符按 §6.3 #18–20 显示为 `<…>`（`<remoteProject>` 为 CommandPreview 契约既有占位符）。永不含 --confirm（V-20）。
+ */
+function remoteTransportArgs(remoteAgent: string, remoteNode: string, cliModel: string, effort: string): string[] {
   return [
     MOCK_SCRIPT_PATH,
     'tasks',
     'create',
     '--project',
-    '<bridgeProject>',
+    '<remoteProject>',
     '--agent',
-    agent,
+    remoteAgent,
     '--node',
-    bridgeNode,
+    remoteNode,
     '--model',
     cliModel,
     '--effort',
@@ -561,17 +610,13 @@ function buildPreview(state: MockState, r: Resolved): CommandPreview {
     ...new Set([...state.cli.flatMap((c) => c.apiKeyEnvMasked), 'ANTHROPIC_AUTH_TOKEN']),
   ].sort();
 
-  if (r.node.runner === 'mac-bridge') {
+  if (r.node.runner !== 'local') {
     warnings.push(`远端执行：消耗 ${r.node.display} 额度，首包较慢`);
     return {
       program: 'node',
       resolvedPath: MOCK_NODE_PATH,
-      args: bridgeArgs(
-        r.executable.bridgeAgent ?? r.executable.id,
-        r.node.bridgeNode ?? r.node.id,
-        r.cliModel,
-        r.effort,
-      ),
+      // 远端 agent = 目标工具 ID（resolveTarget 已按节点 agents 校验），远端节点 = 节点 ID
+      args: remoteTransportArgs(r.executable.id, r.node.id, r.cliModel, r.effort),
       promptDelivery: 'file-ref（--prompt-file；stdin 在 spawn 后立即关闭）',
       envRemoved,
       envSetKeys: [],
@@ -612,7 +657,7 @@ function localReply(r: Resolved, prompt: string, refs: readonly string[], histor
 
 function remoteReply(r: Resolved, prompt: string, historyTurns: number): string {
   return [
-    `**（mock 回复）${r.roleView.display} · ${r.alias.display} · ${r.effort} · ${r.node.display} · via mac-bridge**`,
+    `**（mock 回复）${r.roleView.display} · ${r.alias.display} · ${r.effort} · ${r.node.display} · via ${r.node.runner}**`,
     '',
     REPLY_REMOTE,
     '',
@@ -632,12 +677,45 @@ export interface MockBackendOptions {
   latencyScale?: number;
 }
 
+/** 沙箱合入记录（对齐 sandbox_merges 表：idempotency_key 唯一；state = applying / applied / failed）。 */
+export interface MockSandboxMergeRecord {
+  mergeId: string;
+  idempotencyKey: string;
+  /** 载荷摘要：三摘要 + 解析后的 attempt + 目标 + 排序后的越界审批路径 + allowRemerge。 */
+  payloadDigest: string;
+  state: 'applying' | 'applied' | 'failed';
+  runId: string;
+  taskCardId: string;
+  attempt: number;
+  targetWorktreeId: string | null;
+  targetPath: string;
+  receipt: WireCommandRes<'sandbox_merge_outputs'> | null;
+}
+
+/** 沙箱合入的 mock 状态（仅供单测与开发调试；业务代码只能经 IPC 命令读取）。 */
+export interface MockSandboxMergeState {
+  /** 合入记录；可把某条记录改为 applying / failed，模拟写入中断或上次失败。 */
+  records: MockSandboxMergeRecord[];
+  /** 目标目录的文件快照：targetPath → relPath → SHA-256（无条目 = 文件不存在）；合入成功后随之更新。 */
+  targets: Map<string, Map<string, string>>;
+  /** 目标中的符号链接 / 目录联接（不可覆写）：targetPath → relPath 集合。路径含 `.git` 段时同样不可覆写。 */
+  links: Map<string, Set<string>>;
+  /** 目标中已暂存（git add）的路径：与产出重叠时提交报 MERGE_CONFLICT（只读预览无法提前发现）。 */
+  staged: Map<string, Set<string>>;
+  /** 目标 Git HEAD 覆盖：targetPath → 提交 SHA；缺省时工作树取 baseSha、项目主目录为 NON_GIT。 */
+  heads: Map<string, string>;
+  /** 为 true 时下一次写盘失败（记录置 failed；同键重试报「上次失败」）。 */
+  failNextApply: boolean;
+}
+
 export interface MockBackend extends IpcBackend {
   readonly kind: 'mock';
   readonly sentinel: typeof MOCK_SENTINEL;
   readonly params: MockUrlParams;
   /** 可变的 mock 内部状态（仅供单测与开发调试；业务代码只能经 IPC 命令读取）。 */
   readonly state: MockState;
+  /** 沙箱合入状态机（幂等记录、目标文件快照与故障注入；仅供单测与开发调试）。 */
+  readonly sandboxMerges: MockSandboxMergeState;
   /** V1.1 策略 / 授权 / 自定义 CLI / 预检的 mock 状态（仅供单测与开发调试）。 */
   readonly m1: M1MockState;
   /** V1.1 编排模板（内置黄金模板 + 用户自建）的 mock 状态（仅供单测与开发调试）。 */
@@ -655,6 +733,21 @@ type Handler<C extends CommandName> = (
   req: CommandReq<C>,
 ) => WireCommandRes<C> | Promise<WireCommandRes<C>>;
 type HandlerTable = { [C in CommandName]: Handler<C> };
+
+/**
+ * 中立 remote_* 命令共用的远端任务状态机（只经 viaTransport 按 transportId 调用；不是独立 IPC 命令，
+ * 也不会出现在 handledCommands 中）。
+ */
+interface RemoteOps {
+  remoteCancel(req: CommandReq<'remote_job_cancel'>['req']): void;
+  remoteIsoGc(req: CommandReq<'remote_iso_gc'>['req']): WireCommandRes<'remote_iso_gc'>;
+  remoteDiscard(req: CommandReq<'remote_job_discard'>['req']): WireCommandRes<'remote_job_discard'>;
+  remoteInspect(req: CommandReq<'remote_job_inspect'>['req']): WireCommandRes<'remote_job_inspect'>;
+  remoteDiff(req: CommandReq<'remote_job_diff'>['req']): WireCommandRes<'remote_job_diff'>;
+  remoteRoutePreview(req: CommandReq<'remote_route_preview'>['req']): WireCommandRes<'remote_route_preview'>;
+  remoteReview(req: CommandReq<'remote_job_review'>['req']): WireCommandRes<'remote_job_review'>;
+  remoteMerge(req: CommandReq<'remote_job_merge'>['req']): WireCommandRes<'remote_job_merge'>;
+}
 
 interface SpanLocation {
   span: WireSpanView;
@@ -748,12 +841,103 @@ export function parseModalParam(search: string): 'nodes' | 'none' | null {
   return null;
 }
 
-/** FE-07：探测结果的 detail（mock 文案，不代表真实 CLI 输出）。 */
-function probeDetail(cli: MockState['cli'][number], live: boolean, ok: boolean): string | null {
+/* ───────────────────────── 审批审计演示夹具（`?audit=demo` / `?audit=broken`） ───────────────────────── */
+
+export type AuditFixture = 'demo' | 'broken';
+
+/**
+ * 审批审计截图 / 走查（配合 `?drawer=audit&auditTab=approvals`）：
+ * - `?audit=demo`：播种一组覆盖各动作 / 档位 / 结果的审批记录（连同创世记录共 24 条，多于一页 20 条，可演示「加载更多」）；
+ * - `?audit=broken`：在 demo 基础上模拟一条已落链记录在落链后被改写（哈希未重算），approval_audit_verify 在该序号报告断裂。
+ * 缺省或无法识别 → null：不播种，既有舞台与 approval_audit_* 的行为保持不变。
+ * mock 的 record() 只记录桌面端操作，按渠道 / 设备筛选随行设备时为空结果（用于走查空态）。
+ */
+export function parseAuditParam(search: string): AuditFixture | null {
+  let raw: string | null;
+  try {
+    raw = new URLSearchParams(search).get('audit');
+  } catch {
+    return null;
+  }
+  const value = raw?.trim().toLowerCase() ?? '';
+  return value === 'demo' || value === 'broken' ? value : null;
+}
+
+type ApprovalHistory = ReturnType<typeof approvalHistory>;
+type ApprovalAuditView = Pick<ApprovalHistory, 'list' | 'verify'>;
+
+/** 播种演示记录；返回 `?audit=broken` 要篡改的序号（一条 SANDBOX_MERGE_STALE 驳回记录）。 */
+function seedApprovalDemo(approvals: ApprovalHistory): number {
+  const target = 'D:\\mock-app-data\\worktrees\\run-audit-demo';
+  const challenge = (reason: string, tier: string) => ({
+    code: 'CONFIRMATION_REQUIRED',
+    detail: { reason, tier, summary: '请确认本次操作', digest: 'c'.repeat(64) },
+  });
+  const merged = (mergeId: string, forcedOutOfScope: string[], error: string | null = null) =>
+    ({ mergeId, targetPath: target, forcedOutOfScope, error });
+  approvals.record('consent.decide', 'remote_dispatch', 't1', 'succeeded', { previous_value: null, new_value: { granted: true } });
+  approvals.record('policy.update', 'standard', 't2', 'rejected', challenge('policy_change', 't2'));
+  approvals.record('policy.update', 'standard', 't2', 'succeeded', { previous_value: 'strict', new_value: 'standard' });
+  approvals.record('placement.confirm', 'span-audit-demo-1', 't2', 'succeeded', { reason: 'placement_confirm' });
+  approvals.record('decision.resolve', 'decision-audit-demo-1', 't1', 'succeeded',
+    { previous_value: { state: 'pending', rev: 3 }, choice: 'retry_step', runId: 'run-audit-demo' }, 'req-audit-demo-0001');
+  approvals.record('decision.resolve', 'decision-audit-demo-1', 't1', 'replayed', {}, 'req-audit-demo-0001');
+  approvals.record('decision.resolve', 'decision-audit-demo-2', 't1', 'stale',
+    { code: 'DECISION_STALE', detail: { currentRev: 5 } }, 'req-audit-demo-0002');
+  approvals.record('decision.resolve', 'decision-audit-demo-3', 't2', 'rejected',
+    challenge('accept_blocking_review', 't2'), 'req-audit-demo-0003');
+  approvals.record('decision.resolve', 'decision-audit-demo-3', 't2', 'succeeded',
+    { previous_value: { state: 'pending', rev: 1 }, choice: 'accept', runId: 'run-audit-demo' }, 'req-audit-demo-0003');
+  approvals.record('merge.apply', 'card-audit-demo-1', 't2', 'rejected', challenge('sandbox_merge', 't2'), 'merge-key-audit-demo-0001');
+  approvals.record('merge.apply', 'card-audit-demo-1', 't2', 'succeeded', merged('merge-audit-demo-1', []), 'merge-key-audit-demo-0001');
+  approvals.record('merge.apply', 'card-audit-demo-1', 't2', 'replayed', {}, 'merge-key-audit-demo-0001');
+  const stale = approvals.record('merge.apply', 'card-audit-demo-2', 't2', 'rejected',
+    { code: 'SANDBOX_MERGE_STALE', detail: { expectedTargetHead: 'a'.repeat(40) } }, 'merge-key-audit-demo-0002');
+  approvals.record('merge.apply', 'card-audit-demo-3', 't3', 'rejected',
+    challenge('out_of_scope_merge', 't3'), 'merge-key-audit-demo-0003');
+  approvals.record('merge.apply', 'card-audit-demo-3', 't3', 'succeeded',
+    merged('merge-audit-demo-3', ['docs/notes.md']), 'merge-key-audit-demo-0003');
+  approvals.record('merge.apply', 'card-audit-demo-4', 't2', 'rejected',
+    merged('merge-audit-demo-4', [], 'MERGE_CONFLICT'), 'merge-key-audit-demo-0004');
+  approvals.record('worktree.discard', 'wt-audit-demo-1', 't2', 'rejected', challenge('discard_worktree', 't2'));
+  approvals.record('worktree.discard', 'wt-audit-demo-1', 't2', 'succeeded',
+    { previous_value: { discardedAt: null }, discardedAt: T0, phase: 'logical_discard' });
+  approvals.record('worktree.discard', 'wt-audit-demo-1', 't2', 'rejected', { code: 'PROCESS_EXIT_NONZERO', phase: 'git_cleanup' });
+  approvals.record('worktree.discard', 'wt-audit-demo-1', 't2', 'replayed', {});
+  approvals.record('policy.update', 'permissive', 't2', 'forbidden', { code: 'GUARD_FORBIDDEN', detail: null });
+  approvals.record('consent.decide', 'remote_dispatch', 't1', 'succeeded',
+    { previous_value: { granted: true }, new_value: { granted: false } });
+  approvals.record('placement.confirm', 'span-audit-demo-2', 't2', 'rejected', challenge('placement_confirm', 't2'));
+  return stale;
+}
+
+/**
+ * `?audit=broken`：第 seq 条记录在落链后被改写（哈希未重算）。list 返回改写后的内容（筛选字段不变，结果集一致）；
+ * verify 与真实实现的报告语义一致：checked 含首条失败记录，head 为最后一条通过校验的记录。
+ */
+function tamperedApprovalView(approvals: ApprovalHistory, seq: number): ApprovalAuditView {
+  return {
+    list: (req) =>
+      approvals.list(req).map((row) => {
+        if (row.seq !== seq) return row;
+        const detail = typeof row.entry.detail === 'object' && row.entry.detail !== null ? row.entry.detail : {};
+        return { ...row, entry: { ...row.entry, detail: { ...detail, tampered: '落链后被改写（演示）' } } };
+      }),
+    verify: () => {
+      const report = approvals.verify();
+      if (report.first_broken_seq !== null || report.head_seq === null || report.head_seq < seq) return report;
+      const [head] = approvals.list({ beforeSeq: seq, limit: 1 });
+      return { checked: seq, head_seq: head?.seq ?? null, head_hash: head?.entry_hash ?? null, first_broken_seq: seq };
+    },
+  };
+}
+
+/** FE-07：探测结果的 detail（mock 文案，不代表真实 CLI 输出）；`channel` = 该行是远端传输的通道行。 */
+function probeDetail(cli: MockState['cli'][number], live: boolean, ok: boolean, channel: boolean): string | null {
   if (!ok) return cli.detail;
-  if (cli.executable === 'mac-bridge') {
+  if (channel) {
     return live
-      ? 'live：经 mac-bridge 在 mac-1 创建最小探针任务并等待回执（mock · 已消耗 mac-1 额度）'
+      ? 'live：经远端传输在远端节点创建最小探针任务并等待回执（mock · 已消耗远端额度）'
       : 'doctor --json + nodes list --json：ok（mock · 被动，不消耗额度）';
   }
   return live
@@ -765,10 +949,13 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   const params = parseMockParams(options.search ?? '');
   const scale = Math.max(0, options.latencyScale ?? 1);
   const state = buildState(params);
+  const featureSettings = createFeatureSettingsMock();
+  const mergeQueue = createMergeQueueMock(fail);
   seedM2Stage(state, params.stage);
   // V1.1：策略预设投影到别名快照 / cli_status / node_status（既有舞台 = strict，onboarding = standard）
   const m1 = createM1State(params.stage, options.search ?? '', state);
   const workflows = createWorkflowState();
+  const harness = createHarnessState();
   const devices = createDeviceState();
   const direct = parseDirectParam(options.search ?? '');
   if (direct !== null) state.settings = { ...state.settings, debugDirectTarget: direct };
@@ -776,8 +963,13 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   const persistedWidth = parseDrawerWidthParam(options.search ?? '') ?? readDrawerWidthMirror();
   if (persistedWidth !== null) state.settings = { ...state.settings, drawerWidth: persistedWidth };
   const modalParam = parseModalParam(options.search ?? '');
+  const auditFixture = parseAuditParam(options.search ?? '');
   const listeners = new Map<EventName, Set<(raw: unknown) => void>>();
   const timers = new Map<string, Set<ReturnType<typeof setTimeout>>>();
+  const recording = new Set<string>();
+  const waitRequests = new Set<string>();
+  const runTimeline = new Map<string, import('../types').RunEventView[]>();
+  const traces = new Map<string, string>();
   let serial = 100;
   let changedRun = false;
   let disposed = false;
@@ -857,22 +1049,22 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     return loc;
   }
 
-  function checkBridgeId(id: string): void {
-    if (!BRIDGE_PROJECT_ID_RE.test(id) || id.startsWith('-')) fail('UNSAFE_ARGUMENT', 'Invalid Bridge identifier');
+  function checkRemoteId(id: string): void {
+    if (!REMOTE_PROJECT_ID_RE.test(id) || id.startsWith('-')) fail('UNSAFE_ARGUMENT', 'Invalid remote identifier');
   }
 
-  function checkBridgeAuth(): void {
-    if (state.nodes.some((node) => node.detail === 'BRIDGE_AUTH_FAILED')) {
-      fail('BRIDGE_AUTH_FAILED', '请重新登录 sync-console 并刷新会话。');
+  function checkRemoteAuth(): void {
+    if (state.nodes.some((node) => node.detail === 'REMOTE_AUTH_FAILED')) {
+      fail('REMOTE_AUTH_FAILED', '请重新登录远端传输服务并刷新会话。');
     }
   }
 
   /* ── V1.2 · 外部传输插件（plugin_list）与中立 remote_* 的传输路由 ── */
 
-  /** 当前远端命令作用的传输 ID：bridge_* 迁移命令固定为 mac-bridge；remote_* 由 viaTransport 临时切换。 */
-  let transport = 'mac-bridge';
-  const REMOTE_TASK_CAPS = [
-    'inspect', 'diff', 'review', 'merge', 'discard', 'cancel', 'route_preview', 'legacy_sync_pause', 'iso_gc',
+  /** 当前远端命令作用的传输 ID：只由 viaTransport 在一次 remote_* 调用期间临时设置。 */
+  let transport = '';
+  const REMOTE_JOB_CAPS = [
+    'inspect', 'diff', 'review', 'merge', 'discard', 'cancel', 'route_preview', 'iso_gc',
   ];
 
   /** 每个非本机 runner 视为一个外部传输插件；`?stage=no-plugins` 时全部未安装。 */
@@ -886,8 +1078,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         state: missing ? 'not-installed' : 'loaded',
         transports: [runner.id],
         capabilities: missing
-          ? { invoke: false, abort: false, remoteTasks: [] }
-          : { invoke: true, abort: true, remoteTasks: [...REMOTE_TASK_CAPS] },
+          ? { invoke: false, abort: false, remoteJobs: [] }
+          : { invoke: true, abort: true, remoteJobs: [...REMOTE_JOB_CAPS] },
         detail: missing ? 'Optional transport plugin is not installed (mock)' : null,
       }));
   }
@@ -898,7 +1090,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     if (transportId === 'local') fail('INVALID_ARGUMENT', 'The local transport has no remote tasks', { transportId });
     const plugin = mockPlugins().find(({ transports }) => transports.includes(transportId));
     if (!plugin || plugin.state !== 'loaded') {
-      fail('BRIDGE_UNAVAILABLE', `Transport ${transportId} is not loaded`, { transportId }, true);
+      fail('REMOTE_UNAVAILABLE', `Transport ${transportId} is not loaded`, { transportId }, true);
     }
     const previous = transport;
     transport = transportId;
@@ -909,19 +1101,89 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     }
   }
 
-  function requireBridgeTask(taskId: string): WireSpanView {
-    checkBridgeId(taskId);
-    checkBridgeAuth();
+  /* ── M1-B05 · UD-10：遗留隔离引用两步清理（preview → 用户二次确认 → cleanup；mock 复刻 legacy_refs.rs） ── */
+
+  /** 本项目遗留命名空间下的引用（按 ID 排序）；只读 state.legacyRefs，不与活跃远端 remote_iso_gc 混用。 */
+  function legacyRefPreview(projectId: string): LegacyRefPreview[] {
+    return state.legacyRefs
+      .filter((ref) => ref.projectId === projectId && ref.refName.startsWith(LEGACY_ISO_REF_NAMESPACE))
+      .map((ref): LegacyRefPreview => {
+        const span = ref.spanId === null ? undefined : findSpan(ref.spanId)?.span;
+        const blockedReason = ref.currentSha === null ? 'already_cleaned'
+          : span && isActiveSpanState(span.state) ? 'span_active' : null;
+        return {
+          id: ref.refName,
+          projectId: ref.projectId,
+          state: ref.origin === 'recorded' ? ref.state : null,
+          origin: ref.origin,
+          baseSha: ref.baseSha,
+          currentSha: ref.currentSha,
+          createdAt: span?.queuedAt ?? null,
+          // mock 口径：引用未越过基线提交即视为已包含在 HEAD 中
+          mergedIntoHead: ref.currentSha !== null && ref.currentSha === ref.baseSha,
+          cleanable: blockedReason === null,
+          blockedReason,
+        };
+      })
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  /** 校验目标 → 比对预览（不可清理 / SHA 已变 → DECISION_STALE）→ 确认门（LegacyRefCleanup）→ 按 SHA 比较删除并写审批审计。 */
+  function legacyRefsCleanup(req: CommandReq<'legacy_refs_cleanup'>): WireCommandRes<'legacy_refs_cleanup'> {
+    const project = requireProject(req?.projectId);
+    const targets = Array.isArray(req.targets) ? req.targets : null;
+    if (targets === null || targets.length === 0 || targets.length > LEGACY_REFS_MAX_TARGETS) {
+      fail('INVALID_ARGUMENT', `Select 1..${LEGACY_REFS_MAX_TARGETS} legacy refs to clean up`);
+    }
+    const seen = new Set<string>();
+    for (const target of targets) {
+      const id = typeof target?.id === 'string' ? target.id : '';
+      if (id.length <= LEGACY_ISO_REF_NAMESPACE.length || !id.startsWith(LEGACY_ISO_REF_NAMESPACE) || seen.has(id)
+        || typeof target.expectedSha !== 'string' || !LEGACY_REF_SHA_RE.test(target.expectedSha)) {
+        fail('INVALID_ARGUMENT', 'Invalid legacy ref cleanup target', { id: id || null });
+      }
+      seen.add(id);
+    }
+    const rows = new Map(legacyRefPreview(project.id).map((row) => [row.id, row]));
+    const selected = targets.map((target) => {
+      const row = rows.get(target.id);
+      if (!row || !row.cleanable || row.currentSha !== target.expectedSha) {
+        fail('DECISION_STALE', 'The legacy ref changed after the preview; refresh the preview and review again', {
+          id: target.id, currentSha: row?.currentSha ?? null, blockedReason: row?.blockedReason ?? 'ref_missing',
+        });
+      }
+      return { id: target.id, expectedSha: target.expectedSha, mergedIntoHead: row.mergedIntoHead };
+    });
+    requireGate('legacy_ref_cleanup', { projectId: project.id, targets: selected }, req.confirm, LEGACY_REFS_CLEANUP_SUMMARY);
+    const report: WireCommandRes<'legacy_refs_cleanup'> = { deleted: [], skipped: [] };
+    for (const target of selected) {
+      const ref = state.legacyRefs.find((item) => item.projectId === project.id && item.refName === target.id);
+      if (!ref || ref.currentSha !== target.expectedSha) {
+        report.skipped.push(target.id);
+        continue;
+      }
+      Object.assign(ref, { state: 'gc_deleted', currentSha: null, reason: 'legacy_ref_cleanup' });
+      report.deleted.push(target.id);
+    }
+    approvals.record('legacy_ref.cleanup', project.id, 't2', 'succeeded', {
+      targets: selected, deleted: report.deleted, skipped: report.skipped,
+    });
+    return report;
+  }
+
+  function requireRemoteJob(taskId: string): WireSpanView {
+    checkRemoteId(taskId);
+    checkRemoteAuth();
     for (const turns of state.turns.values()) {
       for (const turn of turns) {
-        const span = turn.spans.find((item) => item.runner === transport && item.remoteTaskId === taskId);
+        const span = turn.spans.find((item) => item.runner === transport && item.remoteJobId === taskId);
         if (span) return span;
       }
     }
     return fail('NOT_FOUND', '远端任务不存在', { taskId });
   }
 
-  function taskSummary(span: WireSpanView, taskId: string): BridgeTaskSummary {
+  function taskSummary(span: WireSpanView, taskId: string): WireCommandRes<'remote_job_merge'> {
     return {
       taskId,
       state: span.remoteState ?? 'unknown',
@@ -1030,16 +1292,16 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       touch(span, { state: 'running', dispatchedAt: at, startedAt: at });
     });
 
-    // 远端（mac-bridge · --wait --json）：没有增量文本，只有 taskId 与终态（以 P-02 / P-15 为准）
-    if (span.runner === 'mac-bridge') {
+    // 远端传输（--wait --json）：没有增量文本，只有 taskId 与终态（以 P-02 / P-15 为准）
+    if (span.runner !== 'local') {
       const taskId = `${MOCK_TASK_PREFIX}${randomHex(6)}`;
       step(900, () => {
         emitLine(
           'stdout',
           { event: 'task.created', taskId, state: 'running' },
-          { kind: 'remoteTask', taskId, state: 'running' },
+          { kind: 'remoteJob', taskId, state: 'running' },
         );
-        touch(span, { remoteTaskId: taskId, remoteState: 'running' });
+        touch(span, { remoteJobId: taskId, remoteState: 'running' });
       });
       step(2400, () => {
         const text = remoteReply(ctx.resolved, ctx.prompt, ctx.historyTurns);
@@ -1152,9 +1414,35 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     changedRun = true;
     run.updatedAt = Date.now();
     run.rev += 1;
+    const timeline = runTimeline.get(run.id) ?? [initialRunEvent(run)];
+    if (timeline.at(-1)?.summary.state !== run.state) {
+      timeline.push({
+        seq: timeline.length + 1, kind: isTerminalOrchestrationState(run.state) ? 'run.finished' : 'run.changed',
+        schemaVersion: 1, createdAt: run.updatedAt, summary: { state: run.state },
+      });
+    }
+    runTimeline.set(run.id, timeline);
     syncMockTurn(run, runTurn(run));
+    if (recording.has(run.projectId) && isTerminalOrchestrationState(run.state) && !traces.has(run.id)) {
+      const id = run.workflowId ?? BUILTIN_WORKFLOW_ID;
+      const header = {
+        format: 'kordox-rollout/v1', redaction: 1, kordox: 'mock', synthetic: true, createdAt: run.createdAt,
+        template: { id, builtin: id === BUILTIN_WORKFLOW_ID, sha256: sha256Hex(canonical(run.workflowTemplate ?? id)) },
+        engine: run.workflowTemplate ? 'graph' : 'standard',
+        drivers: [{ id: 'codex', version: '1' }], modelAliases: [...new Set(run.route.map((r) => r.alias))],
+      };
+      traces.set(run.id, [
+        header,
+        { t: 'event', seq: 1, kind: 'run.started', schemaVersion: 1, payload: { receipt: { runId: run.id } } },
+        { t: 'event', seq: 2, kind: 'run.finished', schemaVersion: 1, payload: { state: run.state } },
+      ].map((line) => JSON.stringify(line)).join('\n') + '\n');
+    }
     emit('orch:run', run);
     sessionChanged(run.sessionId);
+  }
+
+  function initialRunEvent(run: OrchestrationRunView): import('../types').RunEventView {
+    return { seq: 1, kind: 'run.started', schemaVersion: 1, createdAt: run.createdAt, summary: {} };
   }
 
   function scheduleReport(run: OrchestrationRunView): void {
@@ -1240,7 +1528,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       step.endedAt = at;
     }
     for (const card of run.taskCards) {
-      if (['pending', 'running', 'reviewing', 'fused'].includes(card.execState)) {
+      if (['pending', 'running', 'verifying', 'reviewing', 'fused'].includes(card.execState)) {
         Object.assign(card, { execState: 'cancelled', updatedAt: at, rev: card.rev + 1 });
       }
     }
@@ -1253,7 +1541,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       if (!isActiveSpanState(span.state)) continue;
       finish({ span, turn, sessionId: run.sessionId }, {
         state: 'interrupted', errorCode: 'CANCELLED_BY_USER', errorMessage: reason ?? '用户取消了编排。',
-        remoteState: span.runner === 'mac-bridge' ? 'cancelled' : span.remoteState,
+        remoteState: span.runner !== 'local' ? 'cancelled' : span.remoteState,
       });
     }
   }
@@ -1278,7 +1566,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       if (card) Object.assign(card, { execState: 'failed', updatedAt: at, rev: card.rev + 1 });
       finish({ span, turn, sessionId: run.sessionId }, { state: 'interrupted', errorCode: 'CANCELLED_BY_USER', errorMessage: context });
     }
-    pauseMockRun(run, anchor.step, at, context, active.some(({ span }) => span.remoteTaskId !== null));
+    pauseMockRun(run, anchor.step, at, context, active.some(({ span }) => span.remoteJobId !== null));
     publishRun(run);
     audit('interrupt_subordinates', run, 'run', run.id, { spanCount: active.length });
   }
@@ -1311,6 +1599,14 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   }
 
   const discardedWorktrees = new Map<string, number>();
+  const approvals = approvalHistory();
+  const memory = createMemoryRulesMock(state.projects[0]?.id, fail, approvals);
+  const seatNetwork = createSeatNetworkMock(fail, approvals);
+  // `?audit=demo|broken`：审批审计演示夹具；缺省不播种（既有舞台与 m4-parity 的链头断言不受影响）
+  const tamperedSeq = auditFixture === null ? null : seedApprovalDemo(approvals);
+  const approvalAudit: ApprovalAuditView =
+    auditFixture === 'broken' && tamperedSeq !== null ? tamperedApprovalView(approvals, tamperedSeq) : approvals;
+  const receipts = new Map<string, { fingerprint: string; view: OrchestrationRunView }>();
   function projectWriteOwner(projectId: string) {
     return [...state.orchestrationRuns.values()].find((run) => run.projectId === projectId
       && run.execution === 'sandbox' && run.writeIsolation === 'write_lock' && !isTerminalOrchestrationState(run.state));
@@ -1325,10 +1621,136 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       }));
   }
 
+  /* ── 沙箱合入状态机（对齐 crates/arr-kernel/src/sandbox/merge.rs 与 storage/repo/sandbox_merges.rs） ── */
+
+  const sandboxMerges: MockSandboxMergeState = {
+    records: [], targets: new Map(), links: new Map(), staged: new Map(), heads: new Map(), failNextApply: false,
+  };
+  const MERGE_KEY_RE = /^[^\s\p{Cc}]{16,128}$/u;
+  const MERGE_SHA_RE = /^[0-9a-fA-F]{64}$/;
+  const MERGE_HEAD_RE = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
+  type MergeReason = 'sandbox_merge' | 'out_of_scope_merge';
+
+  function mergeStale(reason: string, interruptedMergeId?: string): never {
+    return fail('SANDBOX_MERGE_STALE', 'Sandbox merge needs a fresh review', { reason, interruptedMergeId });
+  }
+
+  /** 解析合入来源与目标（validate_selection → destination → merge_attempt → git_state）。 */
+  function mergeSelection(req: CommandReq<'sandbox_merge_preview'>) {
+    if (typeof req?.runId !== 'string' || typeof req.taskCardId !== 'string' || !req.taskCardId.trim() || req.attempt === 0) {
+      fail('INVALID_ARGUMENT', 'Invalid sandbox merge selection');
+    }
+    const run = requireRun(req.runId);
+    if (!isTerminalOrchestrationState(run.state)) fail('ORCH_INVALID_TRANSITION', '请等待会话结束');
+    if (run.execution !== 'sandbox') fail('SANDBOX_VIOLATION', 'Merge source is not a sandbox run');
+    const card = run.taskCards.find(({ id }) => id === req.taskCardId);
+    const attempt = req.attempt ?? card?.attempts;
+    const files = card?.outputs.filter((output) => output.attempt === attempt)
+      .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+    if (!card || attempt === undefined || !files?.length) fail('NOT_FOUND', 'Sandbox card or attempt was not found');
+    let targetPath: string;
+    let head: string;
+    if (req.targetWorktreeId !== undefined) {
+      const tree = projectWorktrees(run.projectId).find(({ id, discardedAt }) => id === req.targetWorktreeId && discardedAt === null);
+      if (!tree) fail('NOT_FOUND', 'Project worktree was not found');
+      if (!isTerminalOrchestrationState(tree.runState)) fail('ORCH_INVALID_TRANSITION', '请等待目标会话结束');
+      targetPath = tree.path;
+      head = sandboxMerges.heads.get(targetPath) ?? tree.baseSha;
+    } else {
+      targetPath = requireProject(run.projectId).rootPath;
+      head = sandboxMerges.heads.get(targetPath) ?? 'NON_GIT';
+    }
+    return { run, card, attempt, files, targetPath, head, targetWorktreeId: req.targetWorktreeId ?? null };
+  }
+  type MergeSelection = ReturnType<typeof mergeSelection>;
+
+  function interruptedMerge(sel: MergeSelection): MockSandboxMergeRecord | undefined {
+    return sandboxMerges.records.find((record) => record.state === 'applying' &&
+      (record.targetPath === sel.targetPath || (sel.targetWorktreeId !== null && record.targetWorktreeId === sel.targetWorktreeId)));
+  }
+
+  /** 确认凭据绑定的已审阅载荷（merge.rs `reviewed`）。 */
+  function mergeReviewed(sel: MergeSelection, outputsDigest: string, head: string, targetState: string) {
+    return { runId: sel.run.id, taskCardId: sel.card.id, resolvedAttempt: sel.attempt, targetWorktreeId: sel.targetWorktreeId,
+      expectedOutputsDigest: outputsDigest, expectedTargetHead: head, expectedTargetState: targetState };
+  }
+
+  function mergeGateDigest(reason: MergeReason, reviewed: unknown): string {
+    const tier = reason === 'out_of_scope_merge' ? 't3' : 't2';
+    return sha256Hex('kordox.confirm_gate.v1\x1f' + canonical({ reason, tier, payload: reviewed }));
+  }
+
+  /** Git 内部文件、符号链接 / 目录联接：只读列出，永不可经界面覆写。 */
+  function mergeNonOverridable(targetPath: string, relPath: string): boolean {
+    return relPath.split('/').some((part) => part.toLowerCase() === '.git')
+      || (sandboxMerges.links.get(targetPath)?.has(relPath) ?? false);
+  }
+
+  /** 服务端权威快照（merge.rs `snapshot`）：三摘要、越界 / 不可覆写路径与确认凭据。 */
+  function mergeSnapshot(sel: MergeSelection) {
+    const disk = sandboxMerges.targets.get(sel.targetPath);
+    const outOfScopePaths: string[] = [];
+    const nonOverridablePaths: string[] = [];
+    const states = sel.files.map(({ relPath, inScope }) => {
+      if (!inScope) outOfScopePaths.push(relPath);
+      if (mergeNonOverridable(sel.targetPath, relPath)) {
+        nonOverridablePaths.push(relPath);
+        return { relPath, exists: false, sha256: null };
+      }
+      const sha = disk?.get(relPath) ?? null;
+      return { relPath, exists: sha !== null, sha256: sha };
+    });
+    const outputsDigest = sha256Hex('kordox.merge.outputs.v1\x1f' + canonical(sel.files.map(
+      ({ relPath, changeKind, inScope, sha256, bytes }) => ({ relPath, changeKind, inScope, sha256, bytes }))));
+    const targetState = sha256Hex('kordox.merge.target.v1\x1f' + canonical(states));
+    const reason: MergeReason = outOfScopePaths.length > 0 ? 'out_of_scope_merge' : 'sandbox_merge';
+    const digest = mergeGateDigest(reason, mergeReviewed(sel, outputsDigest, sel.head, targetState));
+    return { outputsDigest, targetHead: sel.head, targetState, files: sel.files, outOfScopePaths, nonOverridablePaths,
+      confirm: { reason, digest } };
+  }
+
+  function latestMerge(sel: MergeSelection): WireCommandRes<'sandbox_merge_preview'>['alreadyApplied'] {
+    const record = sandboxMerges.records.filter(({ taskCardId, attempt, targetPath, state }) => taskCardId === sel.card.id
+      && attempt === sel.attempt && targetPath === sel.targetPath && state === 'applied').at(-1);
+    if (!record?.receipt) return null;
+    const { replayed: _replayed, ...receipt } = record.receipt;
+    return receipt;
+  }
+
   /** V1.2 · 跨端算力设备 / 本机算力共享：运行期加入或移除设备后推送最新 node_status。 */
   const deviceHandlers = createDeviceHandlers(state, devices, () => emit('node:status', state.nodes));
+  // BE-N4 / BE-N5：槽位席位 + 席位级网络策略（诊断按当前别名快照与已知设备判定）
+  const slotSeatHandlers = createSlotSeatHandlers(createSlotSeatsState(), {
+    fail,
+    approvals,
+    aliases: () => state.aliases.aliases,
+    deviceIds: () => ['local', ...devices.devices.map((device) => device.id), ...state.nodes.map((node) => node.id)],
+  });
 
-  const handlers: HandlerTable = {
+  const companionOnline = new URLSearchParams(options.search ?? '').get('companion') === 'online';
+  const pairedDevices = new Set(companionOnline ? ['demo-phone-1'] : []);
+  const companionStatus: WireCommandRes<'companion_status'> = {
+    gatewayEnabled: companionOnline,
+    tailnetWssEnabled: false,
+    keepAwakePinned: false,
+    listenPort: null,
+    relayEnabled: false,
+    relayKind: null,
+    relayUrl: null,
+    relayConsentedAt: null,
+    vapidPublicKey: null,
+    lanAvailable: companionOnline,
+    tailnetAvailable: false,
+    relayConnected: false,
+    keepAwakeReason: companionOnline ? 'active_session' : null,
+    sessionCount: companionOnline ? 1 : 0,
+    pendingCount: companionOnline ? 1 : 0,
+    pairing: null,
+    get pairedDeviceCount() { return pairedDevices.size; },
+  };
+  const emitCompanion = () => emit('companion:status', { ...companionStatus });
+
+  const handlers: HandlerTable & RemoteOps = {
     // 1–2
     app_info: () => ({
       version: '1.0.0',
@@ -1348,9 +1770,10 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     },
 
     // 3–4
-    settings_get: () => state.settings,
+    settings_get: () => ({ ...state.settings, features: featureSettings.get() }),
 
     settings_update: (req) => {
+      rejectFeatureSettingsPatch(req);
       const next: WireSettings = { ...state.settings };
       if (req.theme !== undefined) {
         if (!THEMES.includes(req.theme)) fail('INVALID_ARGUMENT', `theme 取值非法：${String(req.theme)}`);
@@ -1388,7 +1811,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         next.writeIsolation = req.writeIsolation;
       }
       state.settings = next;
-      return next;
+      return { ...next, features: featureSettings.get() };
     },
 
     // 5–9
@@ -1411,7 +1834,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         uiCollapsed: false,
         sortOrder: Math.max(-1, ...state.projects.map((p) => p.sortOrder)) + 1,
         createdAt: Date.now(),
-        bridgeProjectId: null,
+        remoteProjectId: null,
       };
       state.projects.push(project);
       state.files.set(project.id, fileSet(name));
@@ -1430,14 +1853,14 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         if (!Number.isInteger(req.sortOrder)) fail('INVALID_ARGUMENT', 'sortOrder 必须是整数');
         project.sortOrder = req.sortOrder;
       }
-      if (req.bridgeProjectId !== undefined) {
-        const value = req.bridgeProjectId;
-        if (value !== null && !BRIDGE_PROJECT_ID_RE.test(value)) {
-          fail('INVALID_ARGUMENT', `bridgeProjectId 格式非法（须匹配 ${BRIDGE_PROJECT_ID_RE.source}）`, {
-            bridgeProjectId: value,
+      if (req.remoteProjectId !== undefined) {
+        const value = req.remoteProjectId;
+        if (value !== null && !REMOTE_PROJECT_ID_RE.test(value)) {
+          fail('INVALID_ARGUMENT', `remoteProjectId 格式非法（须匹配 ${REMOTE_PROJECT_ID_RE.source}）`, {
+            remoteProjectId: value,
           });
         }
-        project.bridgeProjectId = value;
+        project.remoteProjectId = value;
       }
       return project;
     },
@@ -1465,6 +1888,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       state.projects = state.projects.filter((p) => p.id !== project.id);
       state.files.delete(project.id);
       state.isoRefs = state.isoRefs.filter(({ projectId }) => projectId !== project.id);
+      state.legacyRefs = state.legacyRefs.filter(({ projectId }) => projectId !== project.id);
     },
 
     project_files: (req) => {
@@ -1537,16 +1961,16 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       const prompt = typeof req.prompt === 'string' ? req.prompt : '';
       if (prompt.trim() === '') fail('INVALID_ARGUMENT', 'prompt 不能为空');
       const refs = normalizeRefs(project, req.refs ?? []);
-      const resolved = resolveTarget(state, req.target);
-      const remote = resolved.node.runner === 'mac-bridge';
+      const resolved = resolveTarget(state, req.target, req.confirm);
+      const remote = resolved.node.runner !== 'local';
 
       if (remote) {
         const status = state.nodes.find((n) => n.id === resolved.node.id);
         if (status?.online === false) {
           fail('REMOTE_NODE_OFFLINE', `${resolved.node.display} 当前离线（nodes list）`, { node: resolved.node.id }, true);
         }
-        if (project.bridgeProjectId === null) {
-          fail('BRIDGE_PROJECT_UNMAPPED', `项目「${project.name}」尚未关联 sync-console 项目 ID`, {
+        if (project.remoteProjectId === null) {
+          fail('INVALID_ARGUMENT', `项目「${project.name}」尚未关联远端项目 ID`, {
             projectId: project.id,
           });
         }
@@ -1596,7 +2020,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         transcriptLines: 0,
         transcriptSha256: null,
         parserCaps: parserCapsFor(resolved.executable.id),
-        remoteTaskId: null,
+        remoteJobId: null,
         remoteState: null,
         rev: 1,
         dispatchedAt: null,
@@ -1657,8 +2081,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         fail('RUN_NOT_ACTIVE', `span ${span.id} 当前状态为 ${span.state}，无法取消`, { spanId: span.id, state: span.state });
       }
       clearTimers(span.id);
-      const remote = span.runner === 'mac-bridge';
-      const remoteKnown = remote && span.remoteTaskId !== null;
+      const remote = span.runner !== 'local';
+      const remoteKnown = remote && span.remoteJobId !== null;
       appendLine(
         span,
         'meta',
@@ -1671,7 +2095,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         errorCode: 'CANCELLED_BY_USER',
         errorMessage:
           remote && !remoteKnown
-            ? '已终止本机进程；远端 taskId 尚未返回，无法定位远端任务，请到 sync-console 核对。'
+            ? '已终止本机进程；远端 taskId 尚未返回，无法定位远端任务，请在远端核对该任务。'
             : '已由用户取消。',
         remoteState: remote ? (remoteKnown ? 'cancelled' : null) : span.remoteState,
       });
@@ -1783,7 +2207,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         if (!known.includes(id)) fail('INVALID_ARGUMENT', `未知 executable：${id}`, { executable: id });
       }
       if (live) {
-        // U-01：live 请求显式点名本机禁用的 CLI（如 claude）→ 直接拒绝，不静默跳过，便于暴露前端回归
+        // 策略锁定：live 请求显式点名本机禁用的 CLI（如 claude）→ 直接拒绝，不静默跳过，便于暴露前端回归
         const locked = state.cli.find((c) => requested.includes(c.executable) && !c.localEnabled);
         if (locked) {
           fail(
@@ -1796,11 +2220,15 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       await sleep(live ? 1200 : 400);
       const probedAt = Date.now();
       const results: CliProbeResult[] = [];
+      const remoteTransports = remoteTransportsOf(state);
       for (const cli of state.cli) {
         if (!requested.includes(cli.executable)) continue;
-        if (!cli.localEnabled) continue; // U-01：本机禁用的 CLI 永不探测（连 --version 也不执行）
+        if (!cli.localEnabled) continue; // 策略锁定：本机禁用的 CLI 永不探测（连 --version 也不执行）
         cli.lastProbeAt = probedAt;
-        const authFailed = cli.executable === 'mac-bridge' && state.nodes.some((node) => node.detail === 'BRIDGE_AUTH_FAILED');
+        // 远端通道行：该传输下任一节点探活鉴权失败即判为鉴权失败
+        const channel = remoteTransports.has(cli.executable);
+        const authFailed =
+          channel && state.nodes.some((node) => node.runner === cli.executable && node.detail === 'REMOTE_AUTH_FAILED');
         const ok = cli.state === 'ready' && !authFailed;
         const timing = PROBE_DURATION_MS[cli.executable];
         results.push({
@@ -1813,23 +2241,25 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
           errorCode: ok
             ? null
             : authFailed
-              ? 'BRIDGE_AUTH_FAILED'
+              ? 'REMOTE_AUTH_FAILED'
             : cli.proxyEnv === 'missing'
               ? 'AGY_PROXY_PRECONDITION'
               : cli.state === 'missing'
                 ? 'EXECUTABLE_NOT_FOUND'
-                : cli.executable === 'mac-bridge'
-                  ? 'BRIDGE_UNAVAILABLE'
+                : channel
+                  ? 'REMOTE_UNAVAILABLE'
                   : 'PROCESS_EXIT_NONZERO',
-          detail: probeDetail(cli, live, ok),
+          detail: probeDetail(cli, live, ok, channel),
           durationMs: timing ? (live ? timing.live : timing.passive) : live ? 4200 : 180,
           probedAt,
         });
       }
       emit('cli:status', state.cli);
-      if (requested.includes('mac-bridge')) {
+      // 探测了远端通道行 → 同步刷新经这些传输接入的已启用节点的探活时间
+      const probedTransports = requested.filter((id) => remoteTransports.has(id));
+      if (probedTransports.length > 0) {
         for (const node of state.nodes) {
-          if (node.runner === 'mac-bridge' && node.enabled) node.lastProbeAt = probedAt;
+          if (node.enabled && probedTransports.includes(node.runner)) node.lastProbeAt = probedAt;
         }
         emit('node:status', state.nodes);
       }
@@ -1839,12 +2269,21 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     // V1.1 · 授权账本 / 策略引擎 / 声明式自定义 CLI / 发送前预检（lib.rs 中紧随 cli_probe 注册）
     consent_get: (req) => consentGet(m1, req?.scope),
 
-    consent_grant: (req) => consentGrant(m1, req),
+    consent_grant: (req) => {
+      const previous_value = consentGet(m1, req.scope);
+      const value = consentGrant(m1, req);
+      approvals.record('consent.decide', req.scope, 't1', 'succeeded', { previous_value, new_value: value });
+      return value;
+    },
 
     policy_get: () => m1.policy,
 
     policy_update: (req) => {
+      const previous_value = m1.policy;
+      requireGate('policy_change', { id: req.id, previous_value, rules: req.rules ?? null,
+        passthroughAllowlist: req.passthroughAllowlist ?? null }, req.confirm);
       const profile = policyUpdate(state, m1, req);
+      approvals.record('policy.update', req.id, 't2', 'succeeded', { previous_value, new_value: profile });
       // 与后端一致：策略变化后推送最新 cli_status（mock 另推 node_status：本机节点的 agents 随策略变化）
       emit('cli:status', state.cli);
       emit('node:status', state.nodes);
@@ -1871,6 +2310,19 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       return result;
     },
 
+    // M1-B10 · 可执行文件能力（lib.rs 中紧随 driver_probe）
+    exe_caps_list: () => exeCapsList(harness),
+    exe_caps_probe: async (req) => {
+      await sleep(260);
+      return exeCapsProbe(harness, req, Date.now());
+    },
+
+    // BE-N2 · 槽位席位（./n4SlotSeats.ts）；V1.2 BE-N5 · 席位级联网策略（./m4SeatNetwork.ts，含 T2/T3 确认与审计）
+    slot_seats_get: slotSeatHandlers.slot_seats_get,
+    slot_seats_set: slotSeatHandlers.slot_seats_set,
+    seat_network_get: seatNetwork.seat_network_get,
+    seat_network_set: seatNetwork.seat_network_set,
+
     preflight_check: (req) => preflightCheck(state, m1, req, (projectId) => projectWriteOwner(projectId)?.id ?? null),
 
     // V1.1 · 开放式自定义编排模板（lib.rs 中紧随 preflight_check 注册）
@@ -1882,20 +2334,40 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       workflowDelete(workflows, req?.id);
     },
 
-    // V1.2 · 外部传输插件状态 + 9 个中立远端任务命令（lib.rs 中紧随 workflow_delete；按 transportId 复用 bridge_* 状态机）
-    plugin_list: () => mockPlugins(),
-    remote_task_inspect: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_inspect(req)),
-    remote_task_diff: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_diff(req)),
-    remote_task_review: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_review(req)),
-    remote_task_merge: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_merge(req)),
-    remote_task_discard: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_discard(req)),
-    remote_task_cancel: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_task_cancel(req)),
-    remote_route_preview: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_route_preview(req)),
-    remote_legacy_sync_pause: ({ transportId, req }) =>
-      viaTransport(transportId, () => handlers.bridge_legacy_sync_pause(req)),
-    remote_iso_gc: ({ transportId, req }) => viaTransport(transportId, () => handlers.bridge_iso_gc(req)),
+    // M1-B11 · 卡级验证 / 收割发现 / 卡级工作树（lib.rs 中紧随 workflow_delete；决策类转交同一决策邮箱）
+    verify_profile_get: (req) => verifyProfileGet(harness, req),
+    verify_profile_trust: (req) => handlers.orch_decide({ ...req, choice: 'trust_and_run' }),
+    card_verifications_list: (req) => {
+      const run = [...state.orchestrationRuns.values()].find(({ taskCards }) => taskCards.some(({ id }) => id === req?.taskCardId));
+      return run ? cardVerificationsList(harness, run, req) : [];
+    },
+    card_verify_override: (req) => {
+      const run = requireRun(req?.runId);
+      cardVerifyOverride(run, req, Date.now());
+      approvals.record(req.mode === 'skip' ? 'verify.skip' : 'verify.mode_override', req.taskCardId,
+        req.mode === 'skip' ? 't2' : 't1', 'succeeded', { mode: req.mode }, req.requestId);
+      publishRun(run);
+    },
+    harvest_findings_list: (req) => harvestFindingsList(req),
+    harvest_findings_accept: (req) => handlers.orch_decide({ ...req, choice: 'accept_findings' }),
+    card_worktrees_list: (req) => cardWorktreesList(requireRun(req?.runId), req),
 
-    // V1.2 · 跨端算力设备 + 本机算力共享（lib.rs 中紧随 remote_iso_gc；./m4Devices.ts）
+    // V1.2 · 外部传输插件状态 + 8 个中立远端任务命令（lib.rs 中紧随 workflow_delete；按 transportId 驱动 RemoteOps 状态机）
+    plugin_list: () => mockPlugins(),
+    remote_job_inspect: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteInspect(req)),
+    remote_job_diff: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteDiff(req)),
+    remote_job_review: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteReview(req)),
+    remote_job_merge: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteMerge(req)),
+    remote_job_discard: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteDiscard(req)),
+    remote_job_cancel: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteCancel(req)),
+    remote_route_preview: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteRoutePreview(req)),
+    remote_iso_gc: ({ transportId, req }) => viaTransport(transportId, () => handlers.remoteIsoGc(req)),
+
+    // M1-B05 · UD-10 遗留隔离引用两步清理（lib.rs 中紧随 remote_iso_gc；标准 { req }，与传输无关）
+    legacy_refs_preview: (req) => legacyRefPreview(requireProject(req?.projectId).id),
+    legacy_refs_cleanup: (req) => legacyRefsCleanup(req),
+
+    // V1.2 · 跨端算力设备 + 本机算力共享（lib.rs 中紧随 legacy_refs_cleanup；./m4Devices.ts）
     device_list: deviceHandlers.device_list,
     device_add_ssh: deviceHandlers.device_add_ssh,
     device_pair_lan: deviceHandlers.device_pair_lan,
@@ -1906,11 +2378,11 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     // 23–24
     node_status: () => state.nodes,
 
-    bridge_task_cancel: (req) => {
+    remoteCancel: (req) => {
       const loc = requireSpan(req.spanId);
       const { span } = loc;
-      if (span.runner !== transport || span.remoteTaskId === null) {
-        fail('INVALID_ARGUMENT', `远端取消只适用于已拿到 remoteTaskId 的 ${transport} span`, {
+      if (span.runner !== transport || span.remoteJobId === null) {
+        fail('INVALID_ARGUMENT', `远端取消只适用于已拿到 remoteJobId 的 ${transport} span`, {
           spanId: span.id,
           transportId: transport,
         });
@@ -1967,7 +2439,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
           if (!pin) continue;
           const target = resolveTarget(state, {
             role, alias: pin.alias ?? undefined, effort: pin.effort ?? undefined, node: pin.node ?? undefined,
-          });
+          }, req.confirm);
           if (req.execution === 'sandbox' && role === 'codex' && target.node.runner !== 'local') {
             fail('EXECUTION_MODE_FORBIDDEN', 'Sandbox execution requires local Codex');
           }
@@ -2028,20 +2500,44 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     orch_get: ({ runId }) => requireRun(runId),
 
     orch_decide: (req) => {
+      if (!req.requestId?.trim() || Array.from(req.requestId).length > 128) fail('INVALID_ARGUMENT', 'Invalid approval request ID');
+      const fingerprint = canonical(req);
+      const receipt = receipts.get(req.requestId);
+      if (receipt) {
+        if (receipt.fingerprint !== fingerprint) fail('IDEMPOTENCY_CONFLICT', 'Request ID was used for a different decision');
+        approvals.record('decision.resolve', req.decisionId, 't1', 'replayed', {}, req.requestId);
+        return wire(receipt.view);
+      }
       const run = requireRun(req.runId);
       const decision = run.decisions.find(({ id }) => id === req.decisionId);
       if (run.state !== 'awaiting_decision' || decision?.state !== 'pending' || decision.rev !== req.rev) {
-        fail('DECISION_STALE', 'Decision ID or revision is stale');
+        fail('DECISION_STALE', 'Decision ID or revision is stale', { actorChannel: decision?.resolvedByChannel ?? null,
+          actorDeviceId: decision?.resolvedByDeviceId ?? null, resolvedAt: decision?.resolvedAt ?? null });
       }
       if (!decision.options.some(({ choice, disabledReason }) => choice === req.choice && disabledReason === null)) {
         fail('ORCH_INVALID_TRANSITION', 'Decision choice is unavailable');
       }
       if (Array.from(req.note ?? '').length > LIMITS.decisionNoteMaxChars) fail('INVALID_ARGUMENT', 'Decision note is too long');
       const at = Date.now();
-      Object.assign(decision, { state: 'resolved', choice: req.choice, note: req.note ?? null, resolvedAt: at, rev: decision.rev + 1 });
+      const gate = decision.options.some(o => o.choice === req.choice && o.requiresConfirm)
+        ? decisionGate(decision, req.choice) : null;
+      const gated = gate !== null;
+      if (gate) requireGate(gate.reason,
+        { decisionId: decision.id, rev: String(req.rev), choice: req.choice, effortMax: req.options?.effortMax ?? false, note: req.note ?? null },
+        req.confirm ?? req.options?.confirm, gate.summary, gate.extra);
+      if (req.choice === 'switch_seat') {
+        const adjustment = switchSeatAdjustment(decision);
+        if (adjustment) run.routeAdjustments = [...run.routeAdjustments, adjustment];
+      }
+      const resolved = () => {
+        receipts.set(req.requestId, { fingerprint, view: wire(run) });
+        approvals.record('decision.resolve', req.decisionId, gated ? 't2' : 't1', 'succeeded', { previous_value: 'pending', choice: req.choice }, req.requestId);
+        return run;
+      };
+      Object.assign(decision, { state: 'resolved', choice: req.choice, note: req.note ?? null, resolvedAt: at, resolvedByChannel: 'desktop', rev: decision.rev + 1 });
       if (req.choice === 'stop') {
         cancelMockRun(run, req.note);
-        return run;
+        return resolved();
       }
       run.state = run.resumeState ?? 'reporting';
       run.resumeState = null;
@@ -2083,7 +2579,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       publishRun(run);
       for (const span of turn.spans.slice(before)) emit('run:span', span);
       scheduleReport(run);
-      return run;
+      return resolved();
     },
 
     orch_cancel: (req) => {
@@ -2133,9 +2629,9 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       };
     },
 
-    bridge_iso_gc: (req) => {
+    remoteIsoGc: (req) => {
       if (typeof req.dryRun !== 'boolean') fail('INVALID_ARGUMENT', 'dryRun is required');
-      const report: WireCommandRes<'bridge_iso_gc'> = { scannedProjects: state.projects.length, deleted: [], kept: [], legacy: [], errors: [] };
+      const report: WireCommandRes<'remote_iso_gc'> = { scannedProjects: state.projects.length, deleted: [], kept: [], legacy: [], errors: [] };
       for (const ref of state.isoRefs) {
         if ((ref.state === 'gc_deleted' || ref.state === 'released') && ref.currentSha === null) continue;
         const span = ref.spanId === null ? null : findSpan(ref.spanId)?.span;
@@ -2144,7 +2640,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         const moved = ref.state === 'kept_moved' || ref.state === 'gc_deleted' || ref.state === 'released'
           || (ref.origin === 'recorded' && ref.currentSha !== null && ref.currentSha !== ref.baseSha);
         const terminal = span && !isActiveSpanState(span.state) &&
-          (ref.remoteTaskId === null || ['succeeded', 'failed', 'cancelled'].includes(ref.remoteState ?? ''));
+          (ref.remoteJobId === null || ['succeeded', 'failed', 'cancelled'].includes(ref.remoteState ?? ''));
         if (terminal && !moved && (ref.origin === 'recorded' || confirmed)) {
           report.deleted.push({ ...ref, state: 'gc_deleted', reason: req.dryRun ? 'would_delete' : 'deleted_with_cas' });
           if (!req.dryRun) Object.assign(ref, { state: 'gc_deleted', currentSha: null, reason: 'deleted_with_cas' });
@@ -2155,34 +2651,34 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       return report;
     },
 
-    bridge_task_discard: (req) => {
-      if (!req.confirmed) fail('BRIDGE_CONFIRM_REQUIRED', 'Explicit mock bridge task discard confirmation is required');
-      const report: WireCommandRes<'bridge_task_discard'> = { discarded: [], skipped: [], errors: [] };
+    remoteDiscard: (req) => {
+      if (!req.confirmed) fail('CONFIRMATION_REQUIRED', 'Explicit remote job discard confirmation is required (mock)', REMOTE_APPROVAL_DETAIL);
+      const report: WireCommandRes<'remote_job_discard'> = { discarded: [], skipped: [], errors: [] };
       for (const target of req.targets) {
         const ref = state.isoRefs.find(({ projectId, refName }) => projectId === target.projectId && refName === target.refName);
         const span = ref?.spanId ? findSpan(ref.spanId)?.span : undefined;
-        const { remoteTaskId } = target;
-        const reason = !BRIDGE_PROJECT_ID_RE.test(remoteTaskId) ? 'invalid_remote_task_id'
+        const { remoteJobId } = target;
+        const reason = !REMOTE_PROJECT_ID_RE.test(remoteJobId) ? 'invalid_remote_job_id'
           : !ref ? 'isolation_ref_not_registered'
           : !span || isActiveSpanState(span.state) ? 'span_not_terminal'
           : ref.state !== 'released' && ref.state !== 'gc_deleted' ? 'isolation_ref_not_released'
-          : ref.remoteTaskId !== remoteTaskId || span.remoteTaskId !== remoteTaskId ? 'remote_task_not_confirmed'
+          : ref.remoteJobId !== remoteJobId || span.remoteJobId !== remoteJobId ? 'remote_job_not_confirmed'
           : ref.remoteState === 'discarded' ? 'task_already_handled'
-          : !['succeeded', 'failed', 'cancelled'].includes(ref.remoteState ?? '') ? 'remote_task_not_confirmed'
+          : !['succeeded', 'failed', 'cancelled'].includes(ref.remoteState ?? '') ? 'remote_job_not_confirmed'
           : ref.currentSha !== null ? 'isolation_ref_still_in_use' : null;
         if (reason !== null || !ref || !span) {
-          report.skipped.push({ remoteTaskId, reason: reason ?? 'remote_task_not_confirmed' });
+          report.skipped.push({ remoteJobId, reason: reason ?? 'remote_job_not_confirmed' });
           continue;
         }
         ref.remoteState = 'discarded';
         touch(span, { remoteState: 'discarded' });
-        report.discarded.push(remoteTaskId);
+        report.discarded.push(remoteJobId);
       }
       return report;
     },
 
-    bridge_task_inspect: ({ taskId }) => {
-      const span = requireBridgeTask(taskId);
+    remoteInspect: ({ taskId }) => {
+      const span = requireRemoteJob(taskId);
       return {
         task: taskSummary(span, taskId),
         verification: { valid: true },
@@ -2191,8 +2687,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       };
     },
 
-    bridge_task_diff: ({ taskId }) => {
-      requireBridgeTask(taskId);
+    remoteDiff: ({ taskId }) => {
+      requireRemoteJob(taskId);
       return {
         stat: ' sample.txt | 1 +',
         patch: 'diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -0,0 +1 @@\n+sample\n',
@@ -2200,10 +2696,10 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       };
     },
 
-    bridge_route_preview: ({ projectId, agent = 'auto', node = 'auto' }) => {
-      for (const id of [projectId, agent, node]) checkBridgeId(id);
-      checkBridgeAuth();
-      if (!state.projects.some((project) => project.bridgeProjectId === projectId)) fail('NOT_FOUND', 'sync-console 项目不存在');
+    remoteRoutePreview: ({ projectId, agent = 'auto', node = 'auto' }) => {
+      for (const id of [projectId, agent, node]) checkRemoteId(id);
+      checkRemoteAuth();
+      if (!state.projects.some((project) => project.remoteProjectId === projectId)) fail('NOT_FOUND', '远端项目不存在');
       const requestedAgent = agent === 'auto' ? 'claude' : agent;
       const candidates = state.nodes.filter((item) => item.runner === transport && (node === 'auto' || node === item.id))
         .map((item) => {
@@ -2225,26 +2721,18 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       };
     },
 
-    bridge_task_review: ({ taskId, decision, reason, confirmed }) => {
-      if (confirmed !== true) fail('BRIDGE_CONFIRM_REQUIRED', '请先核对评审操作与任务');
-      const span = requireBridgeTask(taskId);
+    remoteReview: ({ taskId, decision, reason, confirmed }) => {
+      if (confirmed !== true) fail('CONFIRMATION_REQUIRED', '请先核对评审操作与任务', REMOTE_APPROVAL_DETAIL);
+      const span = requireRemoteJob(taskId);
       if (reason !== undefined && (utf8Bytes(reason) > 2000 || /\p{Cc}/u.test(reason))) {
-        fail('UNSAFE_ARGUMENT', 'Invalid bridge review reason');
+        fail('UNSAFE_ARGUMENT', 'Invalid remote review reason');
       }
-      const owned = state.isoRefs.find((ref) => ref.origin === 'recorded' && ref.spanId === span.id && ref.remoteTaskId === taskId);
+      const owned = state.isoRefs.find((ref) => ref.origin === 'recorded' && ref.spanId === span.id && ref.remoteJobId === taskId);
       const next = { approve: 'approved', return: 'needs_changes', reject: 'rejected' }[decision];
       if (!owned || span.remoteState !== 'review' || !next) fail('UNSAFE_ARGUMENT', '只能审批处于评审中的隔离任务');
       owned.remoteState = next;
       touch(span, { remoteState: next });
       return taskSummary(span, taskId);
-    },
-
-    bridge_legacy_sync_pause: ({ projectId, confirmed }) => {
-      if (confirmed !== true) fail('BRIDGE_CONFIRM_REQUIRED', '请先核对暂停操作与项目');
-      checkBridgeId(projectId);
-      checkBridgeAuth();
-      if (!state.projects.some((project) => project.bridgeProjectId === projectId)) fail('NOT_FOUND', 'sync-console 项目不存在');
-      state.legacySyncPaused.add(projectId);
     },
 
     orch_interrupt: ({ runId, scope }) => {
@@ -2276,42 +2764,318 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       projectId, activeRunId: projectWriteOwner(projectId)?.id ?? null,
     }),
     project_worktree_list: ({ projectId }) => projectWorktrees(projectId),
-    project_worktree_discard: ({ worktreeId, confirmed }) => {
-      if (confirmed !== true) fail('BRIDGE_CONFIRM_REQUIRED', '请确认丢弃隔离工作树');
+    project_worktree_discard: ({ worktreeId, confirm }) => {
       const run = requireRun(worktreeId);
       const tree = projectWorktrees(run.projectId).find(({ id }) => id === worktreeId);
       if (!tree) fail('NOT_FOUND', 'Project worktree was not found');
+      if (tree.discardedAt !== null) {
+        approvals.record('worktree.discard', worktreeId, 't2', 'replayed', {});
+        return;
+      }
       if (!isTerminalOrchestrationState(run.state)) fail('ORCH_INVALID_TRANSITION', '请等待会话结束');
-      if (tree.discardedAt === null) discardedWorktrees.set(worktreeId, Date.now());
+      requireGate('discard_worktree', tree, confirm);
+      discardedWorktrees.set(worktreeId, Date.now());
+      const seq = approvals.record('worktree.discard', worktreeId, 't2', 'succeeded', { previous_value: tree });
+      audit('project_worktree_discard', run, 'run', worktreeId, { approvalAuditSeq: seq });
     },
-    sandbox_merge_outputs: ({ runId, taskCardId, targetWorktreeId, attempt, confirmed }) => {
-      if (confirmed !== true) fail('BRIDGE_CONFIRM_REQUIRED', '请确认沙箱差异合入');
-      const run = requireRun(runId);
-      if (!isTerminalOrchestrationState(run.state)) fail('ORCH_INVALID_TRANSITION', '请等待会话结束');
-      if (run.execution !== 'sandbox') fail('SANDBOX_VIOLATION', '该编排没有沙箱产出');
+    sandbox_merge_outputs: (req) => {
+      // ① 形状校验先于任何状态读取（SandboxMergeReq::from_wire / validate）
+      for (const field of ['runId', 'taskCardId', 'expectedOutputsDigest', 'expectedTargetHead', 'expectedTargetState', 'idempotencyKey'] as const) {
+        if (typeof req?.[field] !== 'string') fail('INVALID_ARGUMENT', 'Invalid sandbox merge request');
+      }
+      if (!req.confirm) fail('CONFIRMATION_REQUIRED', 'Confirm the reviewed sandbox merge');
+      if (!MERGE_KEY_RE.test(req.idempotencyKey) || !MERGE_SHA_RE.test(req.expectedOutputsDigest)
+        || !MERGE_SHA_RE.test(req.expectedTargetState)
+        || !(req.expectedTargetHead === 'NON_GIT' || MERGE_HEAD_RE.test(req.expectedTargetHead))) {
+        fail('INVALID_ARGUMENT', 'Invalid sandbox merge key or expected digest');
+      }
+      const { reason } = req.confirm;
+      if (typeof req.confirm.digest !== 'string' || !MERGE_SHA_RE.test(req.confirm.digest)
+        || (reason !== 'sandbox_merge' && reason !== 'out_of_scope_merge')) {
+        fail('CONFIRM_DIGEST_MISMATCH', 'Invalid sandbox confirmation');
+      }
+      const approved = [...(req.approvedOutOfScopePaths ?? [])].sort();
+      const allowRemerge = req.allowRemerge === true;
+      const sel = mergeSelection(req);
+      const owner = projectWriteOwner(sel.run.projectId);
+      if (owner) fail('PROJECT_WRITE_LOCKED', '请先结束当前写入会话', { projectId: sel.run.projectId, activeRunId: owner.id });
+      // ② Guard：确认凭据绑定请求携带的三摘要（前端只能原样回传预览下发的 confirm）
+      const reviewed = mergeReviewed(sel, req.expectedOutputsDigest, req.expectedTargetHead, req.expectedTargetState);
+      if (req.confirm.digest !== mergeGateDigest(reason, reviewed)) fail('CONFIRM_DIGEST_MISMATCH', 'Confirm the reviewed sandbox merge');
+      const tier = reason === 'out_of_scope_merge' ? 't3' : 't2';
+      // ③ 幂等：同键同载荷按成功重放原回执（不重复写盘）；同键不同载荷冲突；写入中 / 已失败按 reason 区分
+      const payload = sha256Hex(canonical({ ...reviewed, sortedApprovedOutOfScopePaths: approved, allowRemerge }));
+      const prior = sandboxMerges.records.find(({ idempotencyKey }) => idempotencyKey === req.idempotencyKey);
+      if (prior) {
+        if (prior.payloadDigest !== payload) fail('IDEMPOTENCY_CONFLICT', 'Idempotency key belongs to another payload');
+        if (prior.state === 'applying') mergeStale('interrupted_applying', prior.mergeId);
+        if (prior.state === 'failed') mergeStale('previously_failed');
+        if (!prior.receipt) mergeStale('missing_receipt');
+        approvals.record('merge.apply', sel.card.id, tier, 'replayed', { mergeId: prior.mergeId }, req.idempotencyKey);
+        return { ...prior.receipt, replayed: true };
+      }
+      // ④ 同一目标：残留「写入中」记录 → 恢复保护；已合入且未允许再次合入 → 重复合入
+      const interrupted = interruptedMerge(sel);
+      if (interrupted) mergeStale('interrupted_applying', interrupted.mergeId);
+      if (!allowRemerge && latestMerge(sel)) {
+        fail('SANDBOX_MERGE_DUPLICATE', 'This attempt has already been merged into the target');
+      }
+      // ⑤ 重算三摘要：任一不一致即陈旧（含不提交 commit 直接改目标文件）
+      const current = mergeSnapshot(sel);
+      if (current.outputsDigest !== req.expectedOutputsDigest) mergeStale('outputs_digest');
+      if (current.targetHead !== req.expectedTargetHead) mergeStale('target_head');
+      if (current.targetState !== req.expectedTargetState) mergeStale('target_state');
+      // ⑥ 越界：存在不可覆写路径一律拒绝；审批路径必须与越界路径集合完全相等（子集 / 超集 / 重复都拒绝）
+      if (current.nonOverridablePaths.length > 0 || canonical([...current.outOfScopePaths].sort()) !== canonical(approved)) {
+        fail('SANDBOX_VIOLATION', 'Merge requires exact approval of all overridable out-of-scope paths');
+      }
+      if (current.confirm.reason !== reason || current.confirm.digest !== req.confirm.digest) {
+        fail('CONFIRM_DIGEST_MISMATCH', 'Invalid sandbox confirmation tier');
+      }
+      // ⑦ 预检：目标中已暂存的修改与产出重叠（只读预览无法提前发现）
+      const staged = sandboxMerges.staged.get(sel.targetPath);
+      const clash = sel.files.find(({ relPath }) => staged?.has(relPath));
+      if (clash) fail('MERGE_CONFLICT', `目标文件已更改或存在暂存修改，未合入：${clash.relPath}`);
+      // ⑧ 预留 applying → 写盘 → applied（写盘失败置 failed 并记失败审计）
+      const receipt: WireCommandRes<'sandbox_merge_outputs'> = {
+        mergeId: nextId('merge'), mergedFiles: sel.files.map(({ relPath }) => relPath), targetPath: sel.targetPath,
+        commitSha: null, replayed: false, forcedOutOfScope: current.outOfScopePaths,
+      };
+      const record: MockSandboxMergeRecord = {
+        mergeId: receipt.mergeId, idempotencyKey: req.idempotencyKey, payloadDigest: payload, state: 'applying',
+        runId: sel.run.id, taskCardId: sel.card.id, attempt: sel.attempt,
+        targetPath: sel.targetPath, targetWorktreeId: sel.targetWorktreeId, receipt: null,
+      };
+      sandboxMerges.records.push(record);
+      const detail = { mergeId: receipt.mergeId, targetPath: receipt.targetPath, forcedOutOfScope: receipt.forcedOutOfScope };
+      if (sandboxMerges.failNextApply) {
+        sandboxMerges.failNextApply = false;
+        record.state = 'failed';
+        approvals.record('merge.apply', sel.card.id, tier, 'rejected', { ...detail, error: 'MERGE_CONFLICT' }, req.idempotencyKey);
+        audit('sandbox_merge_outputs', sel.run, 'task_card', sel.card.id, { ...detail, error: 'MERGE_CONFLICT' });
+        fail('MERGE_CONFLICT', '写入目标文件失败，已撤销本次合入');
+      }
+      const disk = sandboxMerges.targets.get(sel.targetPath) ?? new Map<string, string>();
+      sandboxMerges.targets.set(sel.targetPath, disk);
+      for (const { relPath, changeKind, sha256 } of sel.files) {
+        if (changeKind === 'deleted' || sha256 === null) disk.delete(relPath);
+        else disk.set(relPath, sha256);
+      }
+      receipt.postMergeState = mergeSnapshot(sel).targetState;
+      receipt.shadowRef = `${sel.head === 'NON_GIT' ? 'file:' : 'refs/kordox/shadows/'}pre-merge/${receipt.mergeId}`;
+      record.state = 'applied';
+      record.receipt = receipt;
+      if (receipt.forcedOutOfScope.length > 0 && !(sel.card.riskFlags ?? []).includes('out_of_scope_forced')) {
+        sel.card.riskFlags = [...(sel.card.riskFlags ?? []), 'out_of_scope_forced'];
+      }
+      const seq = approvals.record('merge.apply', sel.card.id, tier, 'succeeded', detail, req.idempotencyKey);
+      audit('sandbox_merge_outputs', sel.run, 'task_card', sel.card.id,
+        { ...detail, attempt: sel.attempt, fileCount: receipt.mergedFiles.length, approvalAuditSeq: seq });
+      return receipt;
+    },
+    sandbox_merge_preview: (req) => {
+      const sel = mergeSelection(req);
+      const interruptedMergeId = interruptedMerge(sel)?.mergeId;
+      return { ...mergeSnapshot(sel), alreadyApplied: latestMerge(sel), ...(interruptedMergeId ? { interruptedMergeId } : {}) };
+    },
+    sandbox_merge_recover: (req) => {
+      if (typeof req?.mergeId !== 'string' || !req.mergeId.trim()) fail('INVALID_ARGUMENT', 'Invalid merge ID');
+      const row = sandboxMerges.records.find(({ mergeId }) => mergeId === req.mergeId);
+      if (!row) fail('NOT_FOUND', 'Sandbox merge was not found');
+      const run = requireRun(row.runId);
       const owner = projectWriteOwner(run.projectId);
       if (owner) fail('PROJECT_WRITE_LOCKED', '请先结束当前写入会话', { projectId: run.projectId, activeRunId: owner.id });
-      const card = run.taskCards.find(({ id }) => id === taskCardId);
-      const outputs = card?.outputs.filter((output) => output.attempt === (attempt ?? card.attempts));
-      if (!outputs?.length) fail('NOT_FOUND', 'Sandbox card or attempt was not found');
-      if (outputs.some(({ inScope }) => !inScope)) fail('SANDBOX_VIOLATION', '产出包含越界文件');
-      const tree = projectWorktrees(run.projectId).find(({ id, discardedAt }) => id === targetWorktreeId && discardedAt === null);
-      if (targetWorktreeId !== undefined && !tree) fail('NOT_FOUND', 'Project worktree was not found');
-      if (tree && !isTerminalOrchestrationState(tree.runState)) fail('ORCH_INVALID_TRANSITION', '请等待目标会话结束');
-      audit('sandbox_merge_outputs', run, 'task_card', taskCardId, { attempt: outputs[0].attempt, fileCount: outputs.length });
-      return { mergedFiles: outputs.map(({ relPath }) => relPath), targetPath: tree?.path ?? requireProject(run.projectId).rootPath, commitSha: null };
+      if (row.state !== 'applying') mergeStale('not_applying');
+      let observed: ReturnType<typeof mergeSnapshot> | undefined;
+      try {
+        observed = mergeSnapshot(mergeSelection({
+          runId: row.runId, taskCardId: row.taskCardId, attempt: row.attempt,
+          ...(row.targetWorktreeId !== null ? { targetWorktreeId: row.targetWorktreeId } : {}),
+        }));
+      } catch {
+        // Recovery is still possible when the source or target cannot be inspected.
+      }
+      const detail = {
+        operation: 'mark_interrupted_merge_failed', mergeId: row.mergeId, targetPath: row.targetPath,
+        targetHead: observed?.targetHead ?? null, targetState: observed?.targetState ?? null, filesystemModified: false,
+      };
+      requireGate('sandbox_merge', detail, req.confirm, '标记中断记录为失败，不修改目标文件。');
+      row.state = 'failed';
+      approvals.record('merge.recover', row.mergeId, 't2', 'succeeded', detail);
     },
-    bridge_task_merge: ({ taskId, confirmed }) => {
-      if (confirmed !== true) fail('BRIDGE_CONFIRM_REQUIRED', '请确认远端任务合入');
-      const span = requireBridgeTask(taskId);
-      const ref = state.isoRefs.find((ref) => ref.origin === 'recorded' && ref.spanId === span.id && ref.remoteTaskId === taskId);
+    approval_audit_list: (req) => approvalAudit.list(req),
+    approval_audit_verify: () => approvalAudit.verify(),
+    companion_status: () => ({ ...companionStatus }),
+    companion_gateway_set: ({ enabled }) => {
+      companionStatus.gatewayEnabled = enabled;
+      companionStatus.sessionCount = enabled && companionOnline && pairedDevices.has('demo-phone-1') ? 1 : 0;
+      companionStatus.lanAvailable = enabled && companionOnline;
+      companionStatus.tailnetAvailable = enabled && companionStatus.tailnetWssEnabled;
+      companionStatus.relayConnected = enabled && companionStatus.relayEnabled;
+      companionStatus.keepAwakeReason = !enabled ? null : companionStatus.sessionCount > 0
+        ? 'active_session' : companionStatus.keepAwakePinned ? 'pinned' : null;
+      if (!enabled) companionStatus.pairing = null;
+      emitCompanion();
+    },
+    companion_settings_set: (req) => {
+      const { relayConsent, ...settings } = req;
+      const sameRelay = req.relayKind === companionStatus.relayKind && req.relayUrl === companionStatus.relayUrl;
+      const consent = sameRelay ? companionStatus.relayConsentedAt : null;
+      if (req.relayEnabled && (!req.relayKind || !req.relayUrl?.startsWith('wss://') || (consent === null && !relayConsent))) {
+        fail('INVALID_ARGUMENT', 'Enabling the relay requires informed consent');
+      }
+      Object.assign(companionStatus, settings, {
+        relayConsentedAt: consent ?? (req.relayEnabled && relayConsent ? Date.now() : null),
+        relayConnected: companionStatus.gatewayEnabled && req.relayEnabled,
+        tailnetAvailable: companionStatus.gatewayEnabled && req.tailnetWssEnabled,
+      });
+      handlers.companion_gateway_set({ enabled: companionStatus.gatewayEnabled });
+    },
+    companion_pair_begin: () => {
+      if (!companionStatus.gatewayEnabled) fail('INVALID_ARGUMENT', 'Companion gateway is not enabled');
+      const pairingId = nextId('demo-phone');
+      const expiresAt = Date.now() + 120_000;
+      companionStatus.pairing = { pairingId, expiresAt, sas: '012345' };
+      emitCompanion();
+      return {
+        pairingId,
+        expiresAt,
+        qrPayload: JSON.stringify({
+          v: 1, id: pairingId, psk: 'A'.repeat(43), exp: expiresAt,
+          candidates: [{ proto: 'wss', url: 'wss://192.0.2.10/ccp' }],
+        }),
+      };
+    },
+    companion_pair_confirm: ({ pairingId, sasMatches }) => {
+      if (companionStatus.pairing?.pairingId !== pairingId) {
+        if (sasMatches) fail('INVALID_ARGUMENT', 'Pairing is not active');
+        return;
+      }
+      if (sasMatches && companionStatus.pairing.expiresAt <= Date.now()) {
+        fail('INVALID_ARGUMENT', 'Pairing expired');
+      }
+      if (sasMatches) pairedDevices.add(pairingId);
+      companionStatus.pairing = null;
+      emitCompanion();
+    },
+    companion_device_update: ({ requireWebauthnT2 }) => {
+      if (requireWebauthnT2 === false) fail('INVALID_ARGUMENT', 'WebAuthn is required');
+    },
+    companion_revoke: ({ deviceId, all }) => {
+      if (Number(Boolean(deviceId)) + Number(all === true) !== 1) {
+        fail('INVALID_ARGUMENT', 'Choose one device or all devices');
+      }
+      if (all) pairedDevices.clear();
+      else if (!deviceId || !pairedDevices.delete(deviceId)) return;
+      if (all || deviceId === 'demo-phone-1') {
+        companionStatus.sessionCount = 0;
+        companionStatus.keepAwakeReason = companionStatus.gatewayEnabled && companionStatus.keepAwakePinned ? 'pinned' : null;
+      }
+      emitCompanion();
+    },
+    companion_sessions_list: () => companionStatus.sessionCount > 0 ? [{
+      id: 'demo-phone-1-session', deviceId: 'demo-phone-1', path: 'lan',
+      createdAt: 0, lastRequestAt: 0,
+    }] : [],
+    merge_rollback: ({ mergeId, confirm }) => {
+      const record = sandboxMerges.records.find((row) => row.mergeId === mergeId && row.state === 'applied');
+      if (!record?.receipt) fail('NOT_FOUND', 'Applied merge not found');
+      requireGate('sandbox_merge', { mergeId }, confirm, 'Confirm merge rollback');
+      record.receipt = { ...record.receipt, rolledBackAt: record.receipt.rolledBackAt ?? Date.now() };
+    },
+    inbox_list: ({ segment }) => ({
+      cards: companionOnline && (segment === 'all' || segment === 'decide')
+        ? [{ runId: 'demo-run-1', queuedBehind: 0, externalApprovalOnly: false, segment: 'decide' }]
+        : [],
+      nextCursor: null,
+    }),
+    cli_state_import: ({ driverId, confirmed }) => {
+      if (confirmed !== true) fail('CONFIRMATION_REQUIRED', '请确认本次凭据导入');
+      const driver = m1.drivers.get(driverId);
+      const login = driver?.spec.state?.login;
+      if (!driver?.enabled || !login || typeof login === 'string' || !login.state_file.files.length) {
+        fail('EXECUTION_MODE_FORBIDDEN', '此驱动不支持凭据文件导入');
+      }
+    },
+    trace_record_enabled_get: ({ projectId }) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)) fail('INVALID_ARGUMENT', 'Invalid project ID');
+      return recording.has(projectId);
+    },
+    trace_record_enabled_set: ({ projectId, enabled }) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)) fail('INVALID_ARGUMENT', 'Invalid project ID');
+      requireProject(projectId);
+      if (enabled) recording.add(projectId);
+      else recording.delete(projectId);
+      return enabled;
+    },
+    trace_inspect: ({ projectId, runId }) => {
+      const trace = traces.get(runId);
+      if (!recording.has(projectId) || !trace || requireRun(runId).projectId !== projectId) {
+        fail('NOT_FOUND', 'Rollout trace not found');
+      }
+      return trace;
+    },
+    orch_wait_and_resume: ({ requestId, runId }) => {
+      if (!requestId || new TextEncoder().encode(requestId).length > 128 || /\p{Cc}/u.test(requestId)) {
+        fail('INVALID_ARGUMENT', 'Invalid wait-and-resume request ID');
+      }
+      const run = requireRun(runId);
+      const key = JSON.stringify([runId, requestId]);
+      if (waitRequests.has(key)) return run;
+      if (isTerminalOrchestrationState(run.state) || run.decisions.some((decision) => decision.state === 'pending')
+        || !run.decisions.some((decision) => decision.state === 'resolved' && decision.choice === 'wait_and_resume'
+          && (decision.kind === 'capacity_exhausted' || decision.kind === 'sandbox_unavailable'))) {
+        fail('DECISION_STALE', 'Run is not waiting to resume');
+      }
+      // Mock never performs a CLI or network probe; keep the run parked.
+      waitRequests.add(key);
+      return run;
+    },
+    run_events_page: ({ runId, afterSeq = 0, limit }) => {
+      if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(afterSeq) || afterSeq < 0) {
+        fail('INVALID_ARGUMENT', 'Invalid run events cursor or limit');
+      }
+      const run = state.orchestrationRuns.get(runId);
+      const timeline = runTimeline.get(runId) ?? (run ? [initialRunEvent(run)] : []);
+      const after = timeline.filter((event) => event.seq > afterSeq);
+      const items = after.slice(0, Math.min(limit, 200));
+      return { items, nextSeq: items.at(-1)?.seq ?? afterSeq, hasMore: after.length > items.length };
+    },
+    eval_report_read: ({ reportId = 'latest' }) => {
+      if (!/^[A-Za-z0-9_-]{1,96}$/.test(reportId)) fail('INVALID_ARGUMENT', 'Invalid local eval report');
+      if (reportId !== 'latest') fail('NOT_FOUND', 'Eval report not found');
+      const metrics = {
+        engineKnown: true, completedRuns: 4, reviewRounds: 6, decisions: 2, usageEvents: 8,
+        inputTokens: 4100, outputTokens: 900, totalTokens: 5000, costMicros: 12000, elapsedMs: 48000,
+        eventKinds: { 'run.finished': 4 }, unknownEventKinds: {}, unknownRowTypes: {}, newerSchemaEvents: 0,
+      };
+      return {
+        reportId, comparisonSetVersion: 'fixture-v1',
+        a: { ...metrics, passedRuns: 3, passRate: 0.75 },
+        b: { ...metrics, passedRuns: 4, passRate: 1 },
+      };
+    },
+    feature_setting_set: featureSettings.set,
+    merge_queue_get: mergeQueue.get,
+    merge_queue_apply: mergeQueue.apply,
+    evidence_report_get: createEvidenceMock(() => featureSettings.get().evidenceReport.enabled),
+    ...createRaceMock(fail, approvals),
+    routing_suggestion_accept: createRoutingMock(requireRun, fail, approvals),
+    ...createRaceReportMock(() => featureSettings.get().evidenceReport.enabled, fail),
+    ...memory.candidates,
+    ast_grep_probe: astGrepProbe,
+    ...memory.rules,
+    remoteMerge: ({ taskId, confirmed }) => {
+      if (confirmed !== true) fail('CONFIRMATION_REQUIRED', '请确认远端任务合入', REMOTE_APPROVAL_DETAIL);
+      const span = requireRemoteJob(taskId);
+      const ref = state.isoRefs.find((ref) => ref.origin === 'recorded' && ref.spanId === span.id && ref.remoteJobId === taskId);
       if (!ref || !['review', 'approved', 'merge_blocked'].includes(span.remoteState ?? '')) {
         fail('UNSAFE_ARGUMENT', '只能合入可合入的隔离任务');
       }
       Object.assign(ref, { currentSha: null, remoteState: 'done', state: 'released', reason: 'released_after_merge' });
       touch(span, { remoteState: 'done' });
       // The backend scopes by subject ID, not by the project recorded in the payload.
-      audit('bridge_task_merge', null, 'bridge_task', taskId, { projectId: ref.projectId, spanId: span.id, state: 'done' });
+      audit('remote_job_merge', null, 'remote_job', taskId, { projectId: ref.projectId, spanId: span.id, state: 'done' });
       return taskSummary(span, taskId);
     },
   };
@@ -2330,16 +3094,31 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     m1,
     workflows,
     devices,
-    handledCommands: Object.keys(handlers) as CommandName[],
+    sandboxMerges,
+    handledCommands: (Object.keys(handlers) as CommandName[]).filter(isNativeCommand),
 
     async invoke<C extends CommandName>(cmd: C, req: CommandReq<C>): Promise<WireCommandRes<C>> {
-      const handler = handlers[cmd] as Handler<C> | undefined;
+      const handler = (handlers as HandlerTable)[cmd] as Handler<C> | undefined;
       if (typeof handler !== 'function') {
         fail('NOT_IMPLEMENTED', `mock 未实现命令：${String(cmd)}`, { cmd });
       }
       await sleep(LATENCY_MS[cmd] ?? DEFAULT_LATENCY_MS);
-      const result = await handler(req);
-      return wire(result);
+      try {
+        return wire(await handler(req));
+      } catch (error) {
+        if (req && typeof req === 'object') {
+          const problem = error as AppErrorPayload;
+          if (cmd === 'orch_decide' && 'decisionId' in req)
+            approvals.record('decision.resolve', req.decisionId, 't1', problem.code === 'DECISION_STALE' ? 'stale' : 'rejected', problem, req.requestId);
+          else if (cmd === 'policy_update' && 'id' in req && typeof req.id === 'string') approvals.record('policy.update', req.id, 't2', 'rejected', problem);
+          else if (cmd === 'project_worktree_discard' && 'worktreeId' in req) approvals.record('worktree.discard', req.worktreeId, 't2', 'rejected', problem);
+          else if (cmd === 'sandbox_merge_recover' && 'mergeId' in req) approvals.record('merge.recover', req.mergeId, 't2', 'rejected', problem);
+          else if (cmd === 'consent_grant' && 'scope' in req && typeof req.scope === 'string') approvals.record('consent.decide', req.scope, 't1', 'rejected', problem);
+          else if (cmd === 'legacy_refs_cleanup' && 'projectId' in req && typeof req.projectId === 'string')
+            approvals.record('legacy_ref.cleanup', req.projectId, 't2', problem.code === 'DECISION_STALE' ? 'stale' : 'rejected', problem);
+        }
+        throw error;
+      }
     },
 
     listen(event: EventName, handler: (raw: unknown) => void): Promise<Unlisten> {

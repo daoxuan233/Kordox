@@ -7,7 +7,11 @@
 import { create } from 'zustand';
 import { useUiStore } from './ui';
 
-export type NodesTabRequest = 'pool' | 'aliases' | 'policy' | 'iso';
+/**
+ * 内置页签 id，或已注册的扩展页签 id（M1-F05 · 'nodes-modal.tab' 插槽；仅类型放宽，请求 / 消费语义不变）。
+ * `string & {}` 保留内置字面量的提示，同时接受任意扩展 id。
+ */
+export type NodesTabRequest = 'pool' | 'aliases' | 'policy' | 'iso' | (string & {});
 
 export interface NodesNavState {
   request: NodesTabRequest | null;

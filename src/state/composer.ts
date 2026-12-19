@@ -1,11 +1,13 @@
 /**
- * Composer 输入区 store（FE-05 · CP §8.3 / §8.4 · 定稿 §9.1 FE-05 · D-07 · U-01）。
+ * Composer 输入区 store（FE-05 · CP §8.3 / §8.4 · 定稿 §9.1 FE-05 · D-07）。
  *
  * 职责：
  *   - 按会话保存草稿（正文 + `@引用` 相对路径列表，去重）；切换会话不丢草稿（只在内存中，不写库）。
- *   - 目标选择：D-07 单一默认出口 = 中控 controller（hydrogen·low @ local-win）。只有 settings.debugDirectTarget
- *     为 true 时组件才允许切换到调试直连目标；选项固定为 controller / gemini（本机 agy）/ codex（本机 codex）/
- *     远端 Claude（保留 claude@mac-1 选择键），**没有任何本机 claude 选项（U-01）**。
+ *   - 目标选择：D-07 单一默认出口 = 中控 controller（取别名快照中 controller 角色的默认值）。只有
+ *     settings.debugDirectTarget 为 true 时组件才允许切换到调试直连目标：中控 / 审查（gemini · 本机 agy）/
+ *     执行（codex · 本机 codex）/ 规划（claude · 远端），以及按安全策略开放的本机规划（claude）。选项名称一律为中立槽位名
+ *     （Q5 = A），角色码与 executable 不变。是否列出逐工具判定（directTargets · 放置规则）；远端目标按工具
+ *     匹配任意非本机传输的节点（cliStatus · remoteNodesFor），不绑定特定传输或节点 ID。
  *   - 发送：前端先按 §6.7 的组装顺序估算本轮 UTF-8 字节（[本轮请求] + [引用文件]，历史由后端裁剪），超过
  *     maxPromptBytes（128 KiB，V-13）直接拦截、**不调用 run_start**；通过后调用 ipc.runStart，成功即清空草稿，
  *     并记下 { spanId, turnId } 作为乐观的「运行中」状态（run:span 尚未到达时主按钮也能切换为停止）。
@@ -34,7 +36,20 @@ import {
   type TurnView,
 } from '../ipc/types';
 import { useChatStore, utf8Length } from './chat';
-import { CLAUDE_REMOTE_NODE, CLAUDE_REMOTE_NODES, claudeRemoteNodes, summarizeCliPills, type ClaudeRemoteNode, type CliPillId, type CliPillTone } from './cliStatus';
+import {
+  REMOTE_AUTH_FAILED_DETAIL,
+  agentLabel,
+  localPill,
+  preferredRemoteNode,
+  remoteNodesFor,
+  remotePill,
+  remotePillId,
+  type CliPillId,
+  type CliPillTone,
+} from './cliStatus';
+import { readPlacementScope, watchPlacementScope, type PlacementSlot } from './orchestration';
+import { isPolicyLockReason, type LocalPlacementResolver } from './policy';
+import { placementOwner, sendWithPlacement } from './preflight';
 import { DEFAULT_SESSION_TITLE, useWorkspaceStore, type LoadStatus } from './projects';
 import { toast } from './toast';
 
@@ -73,12 +88,22 @@ export function deriveSessionTitle(prompt: string): string {
   return Array.from(prompt.replace(/\s+/g, ' ').trim()).slice(0, AUTO_TITLE_CHARS).join('');
 }
 
-/* ───────────────────────── 目标（D-07 / U-01） ───────────────────────── */
+/* ───────────────────────── 目标（D-07 · 逐工具放置判定） ───────────────────────── */
 
-export type DirectTargetId = 'controller' | 'gemini' | 'codex' | 'claude@mac-1' | 'claude@local';
+export type DirectTargetId = 'controller' | 'gemini' | 'codex' | 'claude@remote' | 'claude@local';
 
-/** V1.1：本机 Claude 直连目标（只在安全策略允许本机运行仅支持 Anthropic 的工具时出现）。 */
+/** 远端 Claude 直连目标：在可承载 claude 的远端节点中按可用性选择（不绑定传输或节点 ID）。 */
+export const REMOTE_CLAUDE_TARGET_ID = 'claude@remote' as const;
+/** 本机 Claude 直连目标（只在安全策略的放置规则明确允许本机运行 claude 时列出）。 */
 export const LOCAL_CLAUDE_TARGET_ID = 'claude@local' as const;
+
+/**
+ * 目标的列出条件（directTargets 逐工具判定；判定值 = 该目标 executable 的本机放置判定）：
+ * - always：始终列出（中控默认出口；远端目标的可用性由 evaluateTarget 按节点判定）；
+ * - unless-denied：放置规则未禁止即列出（策略未就绪时同样列出）；
+ * - when-allowed：放置规则明确允许才列出（策略未就绪时不列出）。
+ */
+export type TargetListing = 'always' | 'unless-denied' | 'when-allowed';
 
 export interface DirectTargetOption {
   id: DirectTargetId;
@@ -87,57 +112,98 @@ export interface DirectTargetOption {
   label: string;
   /** 执行范围说明。 */
   scope: string;
-  /** 就绪状态取自侧栏 CLI 胶囊的同名条目（cliStatus.summarizeCliPills）。 */
+  /** 目标实际调用的工具：本机放置规则逐工具判定，远端节点按该工具匹配。 */
+  executable: string;
+  /** 就绪状态来源的胶囊：本机 = localPill(executable)，远端 = remotePill(executable)（cliStatus）。 */
   pill: CliPillId;
-  /** 默认节点：远端 Claude 优先 mac-1；其余交给 role.default。 */
-  node: string | null;
+  listing: TargetListing;
   remote: boolean;
 }
 
 /**
- * 调试直连选择器的全部选项（定稿 §9.1 FE-05）。**不存在本机 claude 选项（U-01）**：
- * Claude 只以 `claude@mac-1` 选择键出现；实际节点由可用性和同厂商回落策略决定。
+ * 调试直连选择器的固定选项（定稿 §9.1 FE-05）。远端 Claude 的实际节点由可用性与同厂商回落策略决定；
+ * 本机 Claude 见 LOCAL_CLAUDE_TARGET，由 directTargets 按放置规则追加。
  */
 export const DIRECT_TARGETS: readonly DirectTargetOption[] = [
-  { id: 'controller', role: 'controller', label: '中控', scope: '中控 · 默认', pill: 'agy', node: null, remote: false },
-  { id: 'gemini', role: 'gemini', label: 'Gemini', scope: '本机 · agy', pill: 'agy', node: null, remote: false },
-  { id: 'codex', role: 'codex', label: 'Codex', scope: '本机 · codex', pill: 'codex', node: null, remote: false },
   {
-    id: 'claude@mac-1',
+    id: 'controller',
+    role: 'controller',
+    label: '中控',
+    scope: '中控 · 默认',
+    executable: 'agy',
+    pill: 'agy',
+    listing: 'always',
+    remote: false,
+  },
+  {
+    id: 'gemini',
+    role: 'gemini',
+    label: '审查',
+    scope: '本机 · agy',
+    executable: 'agy',
+    pill: 'agy',
+    listing: 'unless-denied',
+    remote: false,
+  },
+  {
+    id: 'codex',
+    role: 'codex',
+    label: '执行',
+    scope: '本机 · codex',
+    executable: 'codex',
+    pill: 'codex',
+    listing: 'unless-denied',
+    remote: false,
+  },
+  {
+    id: REMOTE_CLAUDE_TARGET_ID,
     role: 'claude',
-    label: 'Claude（远端）',
-    scope: '远端 · mac-1 / mac-2 · 消耗 Mac 额度 · 首包较慢',
-    pill: 'claude@mac-1',
-    node: CLAUDE_REMOTE_NODE,
+    label: '规划（远端）',
+    scope: '远端设备 · 按可用性选择节点 · 首包较慢',
+    executable: 'claude',
+    pill: remotePillId('claude'),
+    listing: 'always',
     remote: true,
   },
 ];
 
-/**
- * V1.1：本机 Claude（安全策略为标准模式或自定义允许时才加入选项列表；策略未就绪或不允许时不出现）。
- * 就绪状态取自 cli_status 的 claude 行（见 evaluateTarget）。
- */
+/** 本机 Claude（放置规则明确允许本机运行 claude 时才列出）；就绪状态取自 cli_status 的 claude 行（见 evaluateTarget）。 */
 export const LOCAL_CLAUDE_TARGET: DirectTargetOption = {
   id: LOCAL_CLAUDE_TARGET_ID,
   role: 'claude',
-  label: 'Claude（本机）',
+  label: '规划（本机）',
   scope: '本机 · claude · 按安全策略开放',
-  pill: 'claude@mac-1',
-  node: null,
+  executable: 'claude',
+  pill: 'claude',
+  listing: 'when-allowed',
   remote: false,
 };
 
-/** 当前可选的调试直连目标：策略允许本机 Anthropic 时追加本机 Claude。 */
-export function directTargets(allowLocalAnthropic: boolean | null | undefined): readonly DirectTargetOption[] {
-  return allowLocalAnthropic === true ? [...DIRECT_TARGETS, LOCAL_CLAUDE_TARGET] : DIRECT_TARGETS;
+const ALL_TARGETS: readonly DirectTargetOption[] = [...DIRECT_TARGETS, LOCAL_CLAUDE_TARGET];
+
+/** 某目标在给定放置判定下是否列出（纯函数；access 缺省 = 策略未就绪）。 */
+export function isTargetListed(
+  option: DirectTargetOption,
+  access: LocalPlacementResolver | null | undefined,
+): boolean {
+  if (option.listing === 'always') return true;
+  const allowed = access ? access(option.executable) : null;
+  return option.listing === 'when-allowed' ? allowed === true : allowed !== false;
 }
 
-/** D-07：M1 唯一默认出口。 */
+/**
+ * 当前可选的调试直连目标（逐工具判定，顺序固定）：access = 组件内 useLocalPlacementResolver() 的结果，
+ * 非 React 场景用 readLocalPlacementResolver()；缺省 = 策略未就绪。
+ */
+export function directTargets(access: LocalPlacementResolver | null | undefined): readonly DirectTargetOption[] {
+  return ALL_TARGETS.filter((option) => isTargetListed(option, access));
+}
+
+/** D-07：唯一默认出口。 */
 export const DEFAULT_TARGET: DirectTargetId = 'controller';
 
 export function targetOption(id: DirectTargetId): DirectTargetOption {
-  if (id === LOCAL_CLAUDE_TARGET_ID) return LOCAL_CLAUDE_TARGET;
-  return DIRECT_TARGETS.find((option) => option.id === id) ?? DIRECT_TARGETS[0];
+  return ALL_TARGETS.find((option) => option.id === id) ?? DIRECT_TARGETS[0];
 }
 
 /** 调试开关关闭时一律回到中控（store 中残留的直连选择不生效）。 */
@@ -145,18 +211,16 @@ export function effectiveTargetId(selected: DirectTargetId, debugDirectTarget: b
   return debugDirectTarget ? selected : DEFAULT_TARGET;
 }
 
-/** Claude 直连显式提交已选远端节点，别名 / effort 保持角色默认值。 */
-export function runTargetFor(
-  id: DirectTargetId,
-  remoteNode?: ClaudeRemoteNode | null,
-  localNode?: string | null,
-): RunTarget {
+/**
+ * 直连目标 → run_start 的 target（别名 / effort 保持角色默认值）：本机 Claude 显式提交本机节点；远端目标提交
+ * evaluateTarget 选出的远端节点（未选出时不带节点，由后端按角色默认路由）；其余只带角色。
+ */
+export function runTargetFor(id: DirectTargetId, remoteNode?: string | null, localNode?: string | null): RunTarget {
   const option = targetOption(id);
   // 本机 Claude：显式提交本机节点（策略允许时后端把本机节点加入 Claude 角色的可选节点）
-  if (id === LOCAL_CLAUDE_TARGET_ID) return { role: 'claude', node: localNode || FALLBACK_LOCAL_NODE };
-  if (!option.remote) return { role: option.role };
-  const node = CLAUDE_REMOTE_NODES.find((item) => item === remoteNode) ?? CLAUDE_REMOTE_NODE;
-  return { role: option.role, node };
+  if (id === LOCAL_CLAUDE_TARGET_ID) return { role: option.role, node: localNode || FALLBACK_LOCAL_NODE };
+  if (option.remote && remoteNode) return { role: option.role, node: remoteNode };
+  return { role: option.role };
 }
 
 /** 目标胶囊展示用的「别名 · effort · 节点 · executable」。 */
@@ -167,16 +231,16 @@ export interface TargetProfile {
   executable: string;
 }
 
-/** §7.2 roles.*.default 的回落值（aliases_snapshot 不可用时使用；以快照为准）。 */
-export const FALLBACK_PROFILES: Readonly<Record<Role, TargetProfile>> = {
-  controller: { alias: 'hydrogen', effort: 'low', node: 'local-win', executable: 'agy' },
-  gemini: { alias: 'neon', effort: 'high', node: 'local-win', executable: 'agy' },
-  codex: { alias: 'sol', effort: 'high', node: 'local-win', executable: 'codex' },
-  claude: { alias: 'opus', effort: 'xhigh', node: CLAUDE_REMOTE_NODE, executable: 'claude' },
-};
+/** 本机节点的回落 ID（别名快照不可用时；与本机 runner 及放置规则中的本机设备 ID 同为 local）。 */
+export const FALLBACK_LOCAL_NODE = 'local';
 
-/** 本机节点的回落 ID（别名快照不可用时）。 */
-export const FALLBACK_LOCAL_NODE = 'local-win';
+/** §7.2 roles.*.default 的回落值（aliases_snapshot 不可用时使用；以快照为准，节点一律回落本机）。 */
+export const FALLBACK_PROFILES: Readonly<Record<Role, TargetProfile>> = {
+  controller: { alias: 'hydrogen', effort: 'low', node: FALLBACK_LOCAL_NODE, executable: 'agy' },
+  gemini: { alias: 'neon', effort: 'high', node: FALLBACK_LOCAL_NODE, executable: 'agy' },
+  codex: { alias: 'sol', effort: 'high', node: FALLBACK_LOCAL_NODE, executable: 'codex' },
+  claude: { alias: 'opus', effort: 'xhigh', node: FALLBACK_LOCAL_NODE, executable: 'claude' },
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -187,13 +251,6 @@ export function localNodeFromSnapshot(snapshot: AliasSnapshot | null | undefined
   const nodes = isRecord(snapshot) && Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
   const local = nodes.find((node) => isRecord(node) && node.runner === 'local' && node.enabled === true);
   return typeof local?.id === 'string' ? local.id : FALLBACK_LOCAL_NODE;
-}
-
-/** 远端节点 ID → 设备 ID（mac-bridge 节点的 bridgeNode；缺失时即节点 ID）。 */
-export function deviceIdForNode(snapshot: AliasSnapshot | null | undefined, nodeId: string): string {
-  const nodes = isRecord(snapshot) && Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
-  const node = nodes.find((item) => isRecord(item) && item.id === nodeId);
-  return typeof node?.bridgeNode === 'string' && node.bridgeNode !== '' ? node.bridgeNode : nodeId;
 }
 
 /** 从别名快照取各角色默认的 alias / effort / node 与 executable；形状不符的条目保留回落值。 */
@@ -213,8 +270,6 @@ export function profilesFromSnapshot(snapshot: AliasSnapshot | null | undefined)
       executable: typeof alias?.executable === 'string' ? alias.executable : FALLBACK_PROFILES[role.id].executable,
     };
   }
-  // U-01：默认显示远端节点，不随配置漂移到本机。
-  out.claude = { ...out.claude, node: CLAUDE_REMOTE_NODE };
   return out;
 }
 
@@ -361,13 +416,16 @@ export interface TargetContext {
   nodes: readonly NodeStatus[] | null;
   cliError?: AppError | null;
   nodesError?: AppError | null;
-  bridgeFallbackAuto?: boolean;
-  /** 当前会话所属项目（远端 Claude 需要 bridgeProjectId）。 */
+  /** 同厂商自动回落是否开启（别名快照 AliasSnapshot.remoteFallbackAuto 的投影；缺省 = 未知）。 */
+  remoteFallbackAuto?: boolean;
+  /** 当前会话所属项目（远端目标需要项目的远端映射 ID · Project.remoteProjectId）。 */
   project: Project | null;
-  /** V1.1：当前安全策略是否允许本机运行仅支持 Anthropic 的工具（null = 未就绪，按不允许处理）。 */
-  allowLocalAnthropic?: boolean | null;
-  /** V1.1：本机 Claude 直连提交的本机节点（展示用）。 */
+  /** 逐工具的本机放置判定（组件内 useLocalPlacementResolver()）；缺省 = 策略未就绪。 */
+  localAccess?: LocalPlacementResolver | null;
+  /** 本机目标提交的本机节点（展示用）。 */
   localNode?: string | null;
+  /** 远端目标的首选节点（通常为角色默认节点 profiles[role].node）；它不可承载该工具时按节点池顺序选择。 */
+  preferredRemoteNode?: string | null;
 }
 
 export interface TargetStatus {
@@ -379,91 +437,19 @@ export interface TargetStatus {
   disabled: boolean;
   /** 置灰原因（disabled 时必有）。 */
   reason: string | null;
-  /** 置灰原因是「项目未关联 sync-console 项目 ID」：可就地关联。 */
+  /** 置灰原因是「项目未关联远端项目 ID」：可就地关联。 */
   needsLink: boolean;
-  /** 不置灰但需要提醒的事项（如 mac-1 尚未探活）。 */
+  /** 不置灰但需要提醒的事项（如所选远端节点尚未探活、已回落到同厂商备选节点）。 */
   note: string | null;
-  remoteNode?: ClaudeRemoteNode | null;
+  /** 远端目标选出的节点（发送时经 runTargetFor 提交）。 */
+  remoteNode?: string | null;
   /** 胶囊上展示的节点（本机 Claude = 本机节点）；缺省按 remoteNode / 角色默认节点展示。 */
   displayNode?: string | null;
 }
 
-/** V1.1：本机 Claude 的可用性（安全策略 + cli_status 的 claude 行）。 */
-function evaluateLocalClaude(ctx: TargetContext): TargetStatus {
-  const base: TargetStatus = {
-    id: LOCAL_CLAUDE_TARGET_ID,
-    tone: 'idle',
-    stateLabel: '未探测',
-    detail: '本机 Claude（按安全策略开放）',
-    disabled: false,
-    reason: null,
-    needsLink: false,
-    note: null,
-    displayNode: ctx.localNode ?? FALLBACK_LOCAL_NODE,
-  };
-  if (ctx.allowLocalAnthropic !== true) {
-    const reason = '当前安全策略未允许本机运行 Claude，可在「设备与模型 → 安全策略」中开启';
-    return { ...base, stateLabel: '未开放', detail: reason, disabled: true, reason };
-  }
-  if (ctx.cliError) return { ...base, tone: 'warn', stateLabel: '状态未知', detail: '本机工具状态读取失败' };
-  if (ctx.cli === null) return { ...base, stateLabel: '读取中…' };
-  const entry = ctx.cli.find((item) => item.executable === 'claude');
-  if (!entry) return { ...base, stateLabel: '未记录', note: '尚未检测本机 claude：发送时由后端校验' };
-  const lines = [
-    `${entry.display}（claude）`,
-    `路径：${entry.resolvedPath ?? '未记录'}`,
-    `版本：${entry.version ?? '未记录'}`,
-  ];
-  if (entry.detail) lines.push(entry.detail);
-  const detail = lines.join('\n');
-  if (entry.localEnabled === false && entry.disabledReason !== 'U-01') {
-    const reason = '本机 claude 已停用';
-    return { ...base, detail, disabled: true, reason, stateLabel: '已停用' };
-  }
-  const running = Math.max(0, entry.runningSpans);
-  switch (entry.state) {
-    case 'ready':
-      return running > 0
-        ? { ...base, detail, tone: 'run', stateLabel: `运行 ${running}` }
-        : { ...base, detail, tone: 'ok', stateLabel: '就绪' };
-    case 'missing':
-      return { ...base, detail, tone: 'err', stateLabel: '未找到', disabled: true, reason: '本机未找到 claude，请先安装并登录' };
-    case 'error':
-      return { ...base, detail, tone: 'err', stateLabel: '异常' };
-    default:
-      return { ...base, detail, note: '本机 claude 尚未体检：可先在「设备与模型」中免费体检' };
-  }
-}
-
-function remoteBlock(ctx: TargetContext, selectedNode: ClaudeRemoteNode | null): { reason: string; needsLink: boolean } | null {
-  if (ctx.nodesError) {
-    return { reason: `节点状态读取失败（${ctx.nodesError.code}），无法确认远端 Mac 是否在线`, needsLink: false };
-  }
-  if (ctx.nodes === null) return { reason: '正在读取远端 Mac 节点状态…', needsLink: false };
-  if (ctx.nodes.some((node) => node.runner === 'mac-bridge' && node.detail === 'BRIDGE_AUTH_FAILED')) {
-    return { reason: 'BRIDGE_AUTH_FAILED：请重新登录 sync-console 并到算力池复检', needsLink: false };
-  }
-  if (selectedNode === null) {
-    return { reason: ctx.bridgeFallbackAuto === false ? 'mac-1 离线或未启用，且配置已关闭自动回落'
-      : 'mac-1 离线或未启用，且没有可用的同厂商备选节点', needsLink: false };
-  }
-  const bridge = ctx.cli?.find((c) => c.executable === 'mac-bridge') ?? null;
-  if (bridge && (bridge.state === 'missing' || bridge.state === 'error')) {
-    return { reason: 'mac-bridge 传输异常：请先在算力池一键复检', needsLink: false };
-  }
-  if (ctx.project === null) return { reason: '会话未关联项目，无法映射 sync-console 项目', needsLink: false };
-  if (ctx.project.bridgeProjectId === null) {
-    return { reason: '当前项目未关联 sync-console 项目 ID（未自动映射）', needsLink: true };
-  }
-  return null;
-}
-
-export function evaluateTarget(id: DirectTargetId, ctx: TargetContext): TargetStatus {
-  if (id === LOCAL_CLAUDE_TARGET_ID) return evaluateLocalClaude(ctx);
-  const option = targetOption(id);
-  const pills = summarizeCliPills(ctx.cli, ctx.nodes, { cli: ctx.cliError ?? null, nodes: ctx.nodesError ?? null });
-  const pill = pills.find((p) => p.id === option.pill) ?? pills[0];
-  const status: TargetStatus = {
+/** 由胶囊状态构造的结果骨架（未置灰）。 */
+function targetStatus(id: DirectTargetId, pill: { tone: CliPillTone; stateLabel: string; detail: string }): TargetStatus {
+  return {
     id,
     tone: pill.tone,
     stateLabel: pill.stateLabel,
@@ -473,20 +459,139 @@ export function evaluateTarget(id: DirectTargetId, ctx: TargetContext): TargetSt
     needsLink: false,
     note: null,
   };
-  if (!option.remote) return status;
-  const pool = claudeRemoteNodes(ctx.nodes);
-  const primary = pool.find((node) => node.id === CLAUDE_REMOTE_NODE && node.enabled);
-  const backup = ctx.bridgeFallbackAuto === true
-    ? pool.find((node) => node.id !== CLAUDE_REMOTE_NODE && node.enabled && node.online === true) : undefined;
-  const node = primary?.online === true ? primary : backup ?? (primary?.online === null ? primary : undefined);
-  const block = remoteBlock(ctx, node?.id ?? null);
-  if (block) return { ...status, disabled: true, reason: block.reason, needsLink: block.needsLink };
+}
+
+/**
+ * 本机目标（listing = always / unless-denied）：就绪状态取本机胶囊；放置规则禁止该工具时置灰（中控默认出口除外，
+ * 由后端裁决）。其余就绪问题不置灰，由后端报告具体错误码。
+ */
+function evaluateLocal(id: DirectTargetId, option: DirectTargetOption, ctx: TargetContext): TargetStatus {
+  const status = targetStatus(id, localPill(option.executable, ctx.cli, ctx.cliError ?? null));
+  if (option.listing !== 'always' && ctx.localAccess?.(option.executable) === false) {
+    const reason = `当前安全策略不允许本机运行 ${option.executable}，可在「设备与模型 → 安全策略」中调整`;
+    return { ...status, tone: 'idle', stateLabel: '未开放', detail: reason, disabled: true, reason };
+  }
+  return status;
+}
+
+/** 按策略开放的本机目标（listing = when-allowed）：须放置规则明确允许，再看 cli_status 中该工具的行。 */
+function evaluateOptInLocal(id: DirectTargetId, option: DirectTargetOption, ctx: TargetContext): TargetStatus {
+  const executable = option.executable;
+  const name = agentLabel(executable);
+  const base: TargetStatus = {
+    ...targetStatus(id, { tone: 'idle', stateLabel: '未探测', detail: `本机 ${name}（按安全策略开放）` }),
+    displayNode: ctx.localNode ?? FALLBACK_LOCAL_NODE,
+  };
+  if (ctx.localAccess?.(executable) !== true) {
+    const reason = `当前安全策略未允许本机运行 ${name}，可在「设备与模型 → 安全策略」中开启`;
+    return { ...base, stateLabel: '未开放', detail: reason, disabled: true, reason };
+  }
+  if (ctx.cliError) return { ...base, tone: 'warn', stateLabel: '状态未知', detail: '本机工具状态读取失败' };
+  if (ctx.cli === null) return { ...base, stateLabel: '读取中…' };
+  const entry = ctx.cli.find((item) => item.executable === executable);
+  if (!entry) return { ...base, stateLabel: '未记录', note: `尚未检测本机 ${executable}：发送时由后端校验` };
+  const lines = [
+    `${entry.display}（${executable}）`,
+    `路径：${entry.resolvedPath ?? '未记录'}`,
+    `版本：${entry.version ?? '未记录'}`,
+  ];
+  if (entry.detail) lines.push(entry.detail);
+  const detail = lines.join('\n');
+  // 策略已允许而后端仍带策略锁定原因（旧推送）时视为已解除，与 nodes.isLocallyLocked 同口径
+  if (entry.localEnabled === false && !isPolicyLockReason(entry.disabledReason)) {
+    return { ...base, detail, disabled: true, reason: `本机 ${executable} 已停用`, stateLabel: '已停用' };
+  }
+  const running = Math.max(0, entry.runningSpans);
+  switch (entry.state) {
+    case 'ready':
+      return running > 0
+        ? { ...base, detail, tone: 'run', stateLabel: `运行 ${running}` }
+        : { ...base, detail, tone: 'ok', stateLabel: '就绪' };
+    case 'missing':
+      return {
+        ...base,
+        detail,
+        tone: 'err',
+        stateLabel: '未找到',
+        disabled: true,
+        reason: `本机未找到 ${executable}，请先安装并登录`,
+      };
+    case 'error':
+      return { ...base, detail, tone: 'err', stateLabel: '异常' };
+    default:
+      return { ...base, detail, note: `本机 ${executable} 尚未体检：可先在「设备与模型」中免费体检` };
+  }
+}
+
+function remoteBlock(
+  ctx: TargetContext,
+  option: DirectTargetOption,
+  pool: readonly NodeStatus[],
+  preferred: NodeStatus | null,
+  selected: NodeStatus | null,
+): { reason: string; needsLink: boolean } | null {
+  if (ctx.nodesError) {
+    return { reason: `节点状态读取失败（${ctx.nodesError.code}），无法确认远端设备是否在线`, needsLink: false };
+  }
+  if (ctx.nodes === null) return { reason: '正在读取远端设备状态…', needsLink: false };
+  if (pool.some((node) => node.detail === REMOTE_AUTH_FAILED_DETAIL)) {
+    return { reason: `${REMOTE_AUTH_FAILED_DETAIL}：请重新登录远端传输服务并到算力池复检`, needsLink: false };
+  }
+  if (pool.length === 0) {
+    return { reason: `没有可承载 ${agentLabel(option.executable)} 的远端设备，请先在「设备与模型」中添加`, needsLink: false };
+  }
+  if (selected === null) {
+    const name = preferred?.id ?? '首选远端设备';
+    return {
+      reason: ctx.remoteFallbackAuto === false
+        ? `${name} 离线或未启用，且配置已关闭自动回落`
+        : `${name} 离线或未启用，且没有可用的同厂商备选节点`,
+      needsLink: false,
+    };
+  }
+  const channel = ctx.cli?.find((c) => c.executable === selected.runner) ?? null;
+  if (channel && (channel.state === 'missing' || channel.state === 'error')) {
+    return { reason: '远端传输异常：请先在算力池一键复检', needsLink: false };
+  }
+  if (ctx.project === null) return { reason: '会话未关联项目，无法映射远端项目', needsLink: false };
+  if (ctx.project.remoteProjectId === null) {
+    return { reason: '当前项目未关联远端项目 ID（未自动映射）', needsLink: true };
+  }
+  return null;
+}
+
+/**
+ * 远端目标：在可承载该工具的远端节点（任意非本机传输）中选择——首选节点在线即用；首选未探活时照常选用并提醒；
+ * 首选不可用且开启同厂商自动回落时改用其他在线节点。
+ */
+function evaluateRemote(id: DirectTargetId, option: DirectTargetOption, ctx: TargetContext): TargetStatus {
+  const status = targetStatus(id, remotePill(option.executable, ctx.cli, ctx.nodes, ctx.nodesError ?? null));
+  const pool = remoteNodesFor(ctx.nodes, option.executable);
+  const preferred = preferredRemoteNode(ctx.nodes, option.executable, ctx.preferredRemoteNode ?? null);
+  const primary = preferred?.enabled ? preferred : null;
+  const backup = ctx.remoteFallbackAuto === true
+    ? (pool.find((node) => node.id !== preferred?.id && node.enabled && node.online === true) ?? null)
+    : null;
+  const selected = primary?.online === true ? primary : (backup ?? (primary?.online === null ? primary : null));
+  const block = remoteBlock(ctx, option, pool, preferred, selected);
+  if (block || selected === null) {
+    return { ...status, disabled: true, reason: block?.reason ?? null, needsLink: block?.needsLink ?? false };
+  }
   return {
     ...status,
-    remoteNode: node?.id,
-    note: node?.online === null ? `${node.id} 尚未探活：发送时由后端校验在线状态`
-      : node?.id === 'mac-2' ? 'mac-1 不可用，使用同厂商 mac-2' : null,
+    remoteNode: selected.id,
+    note: selected.online === null
+      ? `${selected.id} 尚未探活：发送时由后端校验在线状态`
+      : preferred !== null && selected.id !== preferred.id
+        ? `${preferred.id} 不可用，使用同厂商 ${selected.id}`
+        : null,
   };
+}
+
+export function evaluateTarget(id: DirectTargetId, ctx: TargetContext): TargetStatus {
+  const option = targetOption(id);
+  if (option.remote) return evaluateRemote(id, option, ctx);
+  return option.listing === 'when-allowed' ? evaluateOptInLocal(id, option, ctx) : evaluateLocal(id, option, ctx);
 }
 
 /* ───────────────────────── 运行中 span ───────────────────────── */
@@ -547,6 +652,8 @@ export interface ComposerSnapshot {
   cancelling: Record<string, true>;
   /** sessionId → 最近一次发送失败。 */
   errors: Record<string, AppError>;
+  /** run_start 收到放置规则确认挑战时的待确认状态（Composer 用 PlacementConfirmPanel 展示，M1-F04-A）。 */
+  placement: PlacementSlot | null;
   profiles: Record<Role, TargetProfile>;
   maxPromptBytes: number;
   aliasesStatus: LoadStatus;
@@ -555,8 +662,9 @@ export interface ComposerSnapshot {
 export interface SendInput {
   sessionId: string;
   target: DirectTargetId;
-  remoteNode?: ClaudeRemoteNode | null;
-  /** V1.1：本机 Claude 直连提交的本机节点。 */
+  /** 远端目标提交的节点（evaluateTarget 的 remoteNode）。 */
+  remoteNode?: string | null;
+  /** 本机 Claude 直连提交的本机节点。 */
   localNode?: string | null;
   /** 目标不可用时的原因（组件按节点状态与项目映射计算）；非空即拦截。 */
   blockedReason?: string | null;
@@ -569,6 +677,8 @@ export type SendOutcome =
   | { status: 'skipped'; reason: 'empty' | 'busy' }
   | { status: 'blocked'; reason: 'too-large'; bytes: number; maxBytes: number }
   | { status: 'blocked'; reason: 'target-unavailable'; message: string }
+  /** 放置规则要求确认：已挂到 store.placement，等待用户在 ConfirmGate 中确认（草稿保留）。 */
+  | { status: 'confirm' }
   | { status: 'failed'; error: AppError };
 
 export type CancelOutcome = 'requested' | 'skipped' | 'not-active' | 'failed';
@@ -602,6 +712,7 @@ export function initialComposerSnapshot(): ComposerSnapshot {
     pending: {},
     cancelling: {},
     errors: {},
+    placement: null,
     profiles: { ...FALLBACK_PROFILES },
     maxPromptBytes: LIMITS.maxPromptBytes,
     aliasesStatus: 'idle',
@@ -626,6 +737,8 @@ function attempt<T>(fn: () => Promise<T>): Promise<T> {
 
 let aliasesPromise: Promise<void> | null = null;
 const cancelTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** store.placement 槽位的所有权：新的发送取代旧流程，旧会话迟到的响应既不覆盖也不清除新会话的确认状态。 */
+const placementSlot = placementOwner();
 
 function clearCancelTimer(spanId: string): void {
   const timer = cancelTimers.get(spanId);
@@ -721,13 +834,14 @@ export const useComposerStore = create<ComposerStore>()((set, get) => {
 
       const refs = [...draft.refs];
       const firstTurn = isFirstTurn(sessionId);
-      set((s) => ({ sending: { ...s.sending, [sessionId]: true }, errors: omit(s.errors, sessionId) }));
-      try {
-        const res = await ipc.runStart({ sessionId, prompt, refs, target: runTargetFor(target, remoteNode, localNode) });
+      set((s) => ({ sending: { ...s.sending, [sessionId]: true }, errors: omit(s.errors, sessionId), placement: null }));
+
+      const sent = (res: Awaited<ReturnType<typeof ipc.runStart>> | null | undefined, followUp: boolean): SendOutcome => {
         const spanId = typeof res?.spanId === 'string' ? res.spanId : null;
         const turnId = typeof res?.turnId === 'string' ? res.turnId : '';
         set((s) => ({
-          drafts: omit(s.drafts, sessionId),
+          // 确认后重发成功：草稿仍是本次发送的内容才清空（确认期间的新编辑保留）
+          drafts: followUp && s.drafts[sessionId] !== draft ? s.drafts : omit(s.drafts, sessionId),
           sending: omit(s.sending, sessionId),
           pending: spanId === null ? s.pending : { ...s.pending, [sessionId]: { spanId, turnId, at: Date.now() } },
         }));
@@ -736,11 +850,30 @@ export const useComposerStore = create<ComposerStore>()((set, get) => {
         if (chat.sessionId === sessionId && chat.status === 'ready') void chat.refresh();
         if (firstTurn) scheduleAutoTitle(sessionId, prompt);
         return { status: 'sent', spanId: spanId ?? '', turnId };
-      } catch (error) {
-        const appError = toAppError(error);
+      };
+      const failed = (appError: AppError): SendOutcome => {
         set((s) => ({ sending: omit(s.sending, sessionId), errors: { ...s.errors, [sessionId]: appError } }));
         return { status: 'failed', error: appError };
-      }
+      };
+
+      // 首发即冻结请求并登记作用域；放置规则要求确认时挂到 placement，确认后只用冻结副本附服务端 confirm 重发
+      const first = await sendWithPlacement(
+        { sessionId, prompt, refs, target: runTargetFor(target, remoteNode, localNode) },
+        {
+          // 同步抛错同样由 sendWithPlacement 的 try 接住，按失败呈现
+          send: (req) => ipc.runStart(req),
+          scope: readPlacementScope,
+          watch: watchPlacementScope,
+          owner: placementSlot,
+          publish: (state) => set({ placement: state ? { sessionId, state } : null }),
+          onSent: (res) => void sent(res, true),
+          onFailed: failed,
+        },
+      );
+      if (first.kind === 'sent') return sent(first.value, false);
+      if (first.kind === 'failed') return failed(first.error);
+      set((s) => ({ sending: omit(s.sending, sessionId) }));
+      return { status: 'confirm' };
     },
 
     cancel: async (spanId) => {
@@ -815,5 +948,6 @@ export function resetComposerStore(): void {
   for (const timer of cancelTimers.values()) clearTimeout(timer);
   cancelTimers.clear();
   aliasesPromise = null;
+  placementSlot.revoke(); // 在途 / 挂起的放置流程随之失效，之后不再写入重置后的 store
   useComposerStore.setState(initialComposerSnapshot());
 }

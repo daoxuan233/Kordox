@@ -59,11 +59,11 @@ for (const file of uiFiles) {
   const raw = fs.readFileSync(file, 'utf8');
   if (file.endsWith(path.join('common', 'confirmationCopy.ts'))) continue;
   if (file.endsWith(path.join('chat', 'DecisionCard.tsx'))) continue;
-  // Strip block and line comments; allow the regex guard in isBlockedBridgeActionLabel (orchMeta.ts).
+  // Strip block and line comments; allow the regex guard in the action label guard (orchMeta.ts).
   const codeOnly = raw
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split(/\r?\n/)
-    .filter((line) => !/^\s*\/\//.test(line) && !/isBlockedBridgeActionLabel|\/--confirm/.test(line))
+    .filter((line) => !/^\s*\/\//.test(line) && !/isBlocked\w+ActionLabel|\/--confirm/.test(line))
     .join('\n');
   if (/--confirm/.test(codeOnly)) confirmFlagHits.push(path.relative(root, file));
 }

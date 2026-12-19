@@ -10,7 +10,7 @@
 import { create } from 'zustand';
 import { ipc } from '../ipc/client';
 import { toAppError, type AppError } from '../ipc/errors';
-import { BUILTIN_WORKFLOW_ID, type WorkflowTemplateSpec } from '../ipc/types';
+import { BUILTIN_WORKFLOW_ID, type WorkflowSaveTemplate, type WorkflowTemplateSpec } from '../ipc/types';
 
 export type WorkflowsStatus = 'idle' | 'loading' | 'ready' | 'error';
 export type WorkflowResult = { ok: true; value: WorkflowTemplateSpec } | { ok: false; error: AppError };
@@ -23,7 +23,8 @@ export interface WorkflowsStore {
   load(options?: { force?: boolean }): Promise<void>;
   selectWorkflow(id: string): void;
   cloneWorkflow(sourceId: string, name: string): Promise<WorkflowResult>;
-  saveWorkflow(template: WorkflowTemplateSpec): Promise<WorkflowResult>;
+  /** 保存模板（含模板级评审多样性 smdp；缺省时后端沿用默认值）。 */
+  saveWorkflow(template: WorkflowSaveTemplate): Promise<WorkflowResult>;
   deleteWorkflow(id: string): Promise<AppError | null>;
 }
 

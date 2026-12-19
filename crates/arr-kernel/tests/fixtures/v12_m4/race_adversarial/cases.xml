@@ -1,0 +1,8 @@
+  <testsuite name="AUTHOR">
+    <testcase file=".kordox/race/tests/AUTHOR/a.b.txt" classname="AUTHOR.bounds" name="zero"/>
+    <testcase file="AUTHOR/a.b.txt" classname="AUTHOR.bounds" name="one">ONE</testcase>
+    <testcase classname="AUTHOR.bounds" name="two">TWO</testcase>
+    <testcase classname="AUTHOR.bounds" name="unstable">FLAKY</testcase>
+    <testcase classname="AUTHOR.bounds" name="bad expectation">SELF</testcase>
+    <testcase classname="AUTHOR.bounds" name="collection"><error/></testcase>
+  </testsuite>

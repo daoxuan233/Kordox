@@ -1,0 +1,27 @@
+[
+  {
+    "path_glob": "crates/arr-kernel/migrations/000[1-6]_*.sql",
+    "reason": "Applied migration history must stay immutable for existing databases.",
+    "expires": "never"
+  },
+  {
+    "path_glob": "crates/arr-kernel/migrations/0009_v12_m1_remote_rename.sql",
+    "reason": "M1-UD-12: the rename migration must name the retired columns, table and wire codes that it migrates.",
+    "expires": "never"
+  },
+  {
+    "path_glob": "**/tests/fixtures/legacy/**",
+    "reason": "Read-only historical inputs verify migration and checkpoint compatibility.",
+    "expires": "never"
+  },
+  {
+    "path_glob": "crates/arr-types/src/lib.rs",
+    "reason": "Historical runner IDs must remain readable and cannot be registered as active transports.",
+    "expires": "never"
+  },
+  {
+    "path_glob": "scripts/check-oss-hygiene.mjs",
+    "reason": "The scanner defines the forbidden patterns as literals.",
+    "expires": "never"
+  }
+]

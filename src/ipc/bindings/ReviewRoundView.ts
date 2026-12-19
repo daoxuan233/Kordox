@@ -3,5 +3,6 @@ import type { ReviewGate } from "./ReviewGate";
 import type { ReviewPoint } from "./ReviewPoint";
 import type { ReviewVerdict } from "./ReviewVerdict";
 import type { Role } from "./Role";
+import type { WorkflowSlot } from "./WorkflowSlot";
 
-export type ReviewRoundView = { id: string, gate: ReviewGate, round: number, reviewerRole: Role, reviewerStepId: string, subjectStepId: string | null, taskCardId: string | null, verdict: ReviewVerdict | null, points: Array<ReviewPoint>, authorizedByDecisionId: string | null, createdAt: number, decidedAt: number | null, };
+export type ReviewRoundView = { id: string, gate: ReviewGate, round: number, reviewerRole: Role, reviewerSlot?: WorkflowSlot, reviewerStepId: string, subjectStepId: string | null, taskCardId: string | null, verdict: ReviewVerdict | null, points: Array<ReviewPoint>, authorizedByDecisionId: string | null, createdAt: number, decidedAt: number | null, };

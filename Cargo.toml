@@ -1,23 +1,53 @@
 [workspace]
 members = [
+    "crates/arr-types",
     "crates/arr-cnp",
+    "crates/arr-ccp",
+    "crates/arr-kernel-api",
     "crates/arr-drivers",
-    "crates/arr-core",
+    "crates/modules/arr-mod-gates",
+    "crates/modules/arr-mod-isolation",
+    "crates/arr-node-wire",
+    "crates/arr-kernel",
+    "crates/modules/arr-mod-context",
+    "crates/modules/arr-mod-smdp",
     "crates/asnode",
+    "crates/kordox-ctx-mcp",
     "src-tauri",
     "tools/fake-cli",
+    "crates/modules/arr-mod-companion",
+    "tools/companion-test-gateway",
+    "crates/arr-sandbox",
+    "tools/kordox-eval",
+    "crates/modules/arr-mod-contracts",
+    "crates/modules/arr-mod-memory",
 ]
 default-members = [
+    "crates/arr-types",
     "crates/arr-cnp",
+    "crates/arr-ccp",
+    "crates/arr-kernel-api",
     "crates/arr-drivers",
-    "crates/arr-core",
+    "crates/modules/arr-mod-gates",
+    "crates/modules/arr-mod-isolation",
+    "crates/arr-node-wire",
+    "crates/arr-kernel",
+    "crates/modules/arr-mod-context",
+    "crates/modules/arr-mod-smdp",
     "crates/asnode",
+    "crates/kordox-ctx-mcp",
     "src-tauri",
     "tools/fake-cli",
+    "crates/modules/arr-mod-companion",
+    "tools/companion-test-gateway",
+    "crates/arr-sandbox",
+    "tools/kordox-eval",
+    "crates/modules/arr-mod-contracts",
 ]
 resolver = "3"
 
 [workspace.package]
+version = "0.2.1-public"
 edition = "2021"
 rust-version = "1.94.1"
 license = "Apache-2.0"

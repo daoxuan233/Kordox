@@ -4,6 +4,7 @@
  * - 后端选择：只有 DEV 且 VITE_IPC_MOCK=1 才会加载 mock；否则走 Tauri 适配器，缺少运行时报 CLIENT_IPC_UNAVAILABLE，
  *   绝不静默回落到 mock（生产产物侧由 vite.config.ts 构建护栏 + scripts/fe-assert-no-mock.mjs 断言，FA-12）。
  * - mock 的失败以后端序列化形状 reject，经 client.ts 统一转换为 AppError。
+ * - 审批审计演示夹具（F06 R1 m4）：缺省不播种；`?audit=demo` 播种示例链；`?audit=broken` 返回断链样本。
  * 注：FE-00 写入白名单只允许在 src/ipc/mock/** 下新建文件，因此单测暂放于此。
  */
 
@@ -11,8 +12,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getBackend, getIpcMode, ipc, resetIpcBackend } from '../../client';
 import { AppError } from '../../errors';
 import { eventHubStats, resetEventHub, subscribe, unwrapEnvelope } from '../../events';
-import { COMMANDS, IPC_VERSION, type SpanView } from '../../types';
-import { createMockBackend, parseMockParams, type MockBackend } from '../index';
+import { COMMANDS, IPC_VERSION, type ApprovalAuditRecord, type SpanView } from '../../types';
+import { MOCK_LOCAL_NODE, MOCK_REMOTE_NODE_A, MOCK_REMOTE_TRANSPORT } from '../fixtures';
+import { createMockBackend, parseAuditParam, parseMockParams, type MockBackend } from '../index';
 
 const created: MockBackend[] = [];
 
@@ -41,6 +43,24 @@ afterEach(() => {
 });
 
 describe('IPC 后端选择与 mock 隔离', () => {
+  it('passes primitive trace arguments directly to Tauri, not inside req', async () => {
+    vi.stubEnv('VITE_IPC_MOCK', '');
+    const invoke = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce('trace');
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    try {
+      expect(await ipc.traceRecordEnabledGet('a')).toBe(false);
+      expect(await ipc.traceRecordEnabledSet('a', true)).toBe(true);
+      expect(await ipc.traceInspect('a', 'run')).toBe('trace');
+      expect(invoke.mock.calls.map((args) => args.slice(0, 2))).toEqual([
+        ['trace_record_enabled_get', { projectId: 'a' }],
+        ['trace_record_enabled_set', { projectId: 'a', enabled: true }],
+        ['trace_inspect', { projectId: 'a', runId: 'run' }],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('未启用 VITE_IPC_MOCK：走 Tauri 适配器，缺少运行时报 CLIENT_IPC_UNAVAILABLE，不回落到 mock', async () => {
     vi.stubEnv('VITE_IPC_MOCK', '');
     expect(getIpcMode()).toBe('tauri');
@@ -66,7 +86,7 @@ describe('IPC 后端选择与 mock 隔离', () => {
     expect((backend as MockBackend).state.readyMarks).toEqual([120]);
   });
 
-  it('mock 的错误负载经 client 统一转换为 AppError（u01-locked：伪造快照下由 L5 拒绝本机 Claude）', async () => {
+  it('mock 的放置规则错误经 client 转换为 AppError，并保留规则 ID', async () => {
     vi.stubEnv('VITE_IPC_MOCK', '1');
     window.history.replaceState(null, '', '/?stage=u01-locked');
     expect((await getBackend()).devHints?.stage).toBe('u01-locked');
@@ -76,11 +96,12 @@ describe('IPC 后端选择与 mock 隔离', () => {
         sessionId: 's-mock-2',
         prompt: 'hi',
         refs: [],
-        target: { role: 'claude', node: 'local-win' },
+        target: { role: 'claude', node: MOCK_LOCAL_NODE },
       })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AppError);
-    expect((error as AppError).code).toBe('LOCAL_ANTHROPIC_FORBIDDEN');
+    expect((error as AppError).code).toBe('PLACEMENT_RULE_DENIED');
+    expect((error as AppError).detail).toEqual({ ruleId: 'migrated-local-anthropic' });
     expect((error as AppError).origin).toBe('backend');
   });
 
@@ -107,10 +128,41 @@ describe('IPC 后端选择与 mock 隔离', () => {
 });
 
 describe('mock 后端', () => {
-  it('实现全部 77 个命令', () => {
+  it('实现全部 123 个原生命令', () => {
     const backend = mockBackend();
-    expect(COMMANDS).toHaveLength(77);
+    expect(COMMANDS).toHaveLength(123);
     expect([...backend.handledCommands].sort()).toEqual([...COMMANDS].sort());
+  });
+
+  it('reads a typed local eval comparison and distinguishes missing and invalid ids', async () => {
+    vi.stubEnv('VITE_IPC_MOCK', '1');
+    const view = await ipc.evalReportRead({});
+    expect(view.a.passRate).toBe(0.75);
+    expect(view.b?.totalTokens).toBe(5000);
+    await expect(ipc.evalReportRead({ reportId: 'missing' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(ipc.evalReportRead({ reportId: '../test' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('records only terminal updates with project opt-in and preserves traces on opt-out', async () => {
+    vi.stubEnv('VITE_IPC_MOCK', '1');
+    const [a, b] = await ipc.projectList();
+    expect(await ipc.traceRecordEnabledGet(a.id)).toBe(false);
+    expect(await ipc.traceRecordEnabledSet(a.id, true)).toBe(true);
+    expect(await ipc.traceRecordEnabledGet(b.id)).toBe(false);
+    const { runId } = await ipc.orchStart({
+      sessionId: 's-mock-2', prompt: 'fixture', refs: [], mode: 'auto', pins: {}, execution: 'plan_only',
+    });
+    await expect(ipc.traceInspect(a.id, runId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await ipc.orchCancel({ runId });
+    const text = await ipc.traceInspect(a.id, runId);
+    expect(text).toContain('kordox-rollout/v1');
+    expect(text).toContain('run.finished');
+    await ipc.traceRecordEnabledSet(b.id, true);
+    await expect(ipc.traceInspect(b.id, runId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await ipc.traceRecordEnabledSet(a.id, false)).toBe(false);
+    await expect(ipc.traceInspect(a.id, runId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await ipc.traceRecordEnabledSet(a.id, true);
+    expect(await ipc.traceInspect(a.id, runId)).toBe(text);
   });
 
   it('URL 参数解析：新增的三个舞台与容错回落', () => {
@@ -156,7 +208,7 @@ describe('mock 后端', () => {
     const done = mine[mine.length - 1];
     expect(done).toMatchObject({
       runner: 'local',
-      execNode: 'local-win',
+      execNode: 'local',
       executable: 'agy',
       modelAlias: 'hydrogen',
       cliModel: 'gemini-4-hydrogen-low',
@@ -175,14 +227,14 @@ describe('mock 后端', () => {
     expect(detail.turns[0].replyText).toBe(done.finalText);
   });
 
-  it('U-01：本机 Claude 不可解析；Claude 默认经 mac-1 远端；被动探针永不探测本机 claude', async () => {
+  it('放置规则：本机 Claude 不可解析；Claude 默认经 remote-mac-a 远端；被动探针永不探测本机 claude', async () => {
     const backend = mockBackend('?stage=chat');
     await expect(
       backend.invoke('run_start', {
         sessionId: 's-mock-2',
         prompt: 'hi',
         refs: [],
-        target: { role: 'claude', node: 'local-win' },
+        target: { role: 'claude', node: MOCK_LOCAL_NODE },
       }),
     ).rejects.toMatchObject({ code: 'NODE_UNAVAILABLE' });
     await expect(
@@ -192,29 +244,32 @@ describe('mock 后端', () => {
     const preview = await backend.invoke('aliases_preview', { role: 'claude' });
     expect(preview.program).toBe('node');
     expect(preview.args).toEqual(
-      expect.arrayContaining(['--agent', 'claude', '--node', 'mac-1', '<promptFile>', '<bridgeProject>']),
+      expect.arrayContaining(['--agent', 'claude', '--node', 'remote-mac-a', '<promptFile>', '<remoteProject>']),
     );
+    expect(MOCK_REMOTE_NODE_A).toBe('remote-mac-a');
     expect(preview.args).not.toContain('--confirm');
 
     const probes = await backend.invoke('cli_probe', {
       live: false,
-      executables: ['agy', 'codex', 'claude', 'mac-bridge'],
+      executables: ['agy', 'codex', 'claude', MOCK_REMOTE_TRANSPORT],
     });
-    expect(probes.map((p) => p.executable)).toEqual(['agy', 'codex', 'mac-bridge']);
+    expect(probes.map((p) => p.executable)).toEqual(['agy', 'codex', 'ssh']);
   });
 
-  it('remote-unknown：bridge_task_cancel 只允许 remoteTaskId 非空且 remoteState 可取消的远端 span', async () => {
+  it('remote-unknown：remote_job_cancel 只允许 remoteJobId 非空且 remoteState 可取消的远端 span', async () => {
     const backend = mockBackend('?stage=remote-unknown');
-    await expect(backend.invoke('bridge_task_cancel', { spanId: 'sp-mock-1' })).rejects.toMatchObject({
+    const transportId = backend.state.aliases.runners.find(({ id, enabled }) => enabled && id !== 'local')!.id;
+    const cancel = (spanId: string) => backend.invoke('remote_job_cancel', { transportId, req: { spanId } });
+    await expect(cancel('sp-mock-1')).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
 
     const spans = await collectSpans(backend);
-    await backend.invoke('bridge_task_cancel', { spanId: 'sp-mock-5' });
+    await cancel('sp-mock-5');
     await vi.waitFor(() => expect(spans[spans.length - 1]?.remoteState).toBe('cancelled'));
     expect(spans[spans.length - 1]).toMatchObject({ state: 'failed', errorCode: 'PROCESS_TIMEOUT' });
 
-    await expect(backend.invoke('bridge_task_cancel', { spanId: 'sp-mock-5' })).rejects.toMatchObject({
+    await expect(cancel('sp-mock-5')).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
   });
@@ -231,5 +286,96 @@ describe('mock 后端', () => {
     await expect(backend.invoke('run_cancel', { spanId: 'sp-mock-5' })).rejects.toMatchObject({
       code: 'RUN_NOT_ACTIVE',
     });
+  });
+});
+
+describe('审批审计演示夹具（F06 R1 m4 · ?audit=demo / ?audit=broken）', () => {
+  /** 一次取回全部审批记录（mock 单页上限 500 条；按 seq 倒序）。 */
+  const listAll = (backend: MockBackend): Promise<ApprovalAuditRecord[]> =>
+    backend.invoke('approval_audit_list', { limit: 500 });
+  const detailOf = (row: ApprovalAuditRecord): Record<string, unknown> =>
+    typeof row.entry.detail === 'object' && row.entry.detail !== null ? (row.entry.detail as Record<string, unknown>) : {};
+
+  it('parseAuditParam：只识别 demo / broken（忽略大小写与首尾空白），缺省或无法识别 → null', () => {
+    expect(parseAuditParam('')).toBeNull();
+    expect(parseAuditParam('?stage=chat')).toBeNull();
+    expect(parseAuditParam('?audit=demo')).toBe('demo');
+    expect(parseAuditParam('?audit=%20Broken%20')).toBe('broken');
+    expect(parseAuditParam('?audit=nope')).toBeNull();
+  });
+
+  it('缺省（不带 ?audit=demo）：不播种审批记录，只有创世记录，链完整', async () => {
+    for (const search of ['', '?stage=chat', '?stage=chat&audit=nope']) {
+      const backend = mockBackend(search);
+      const rows = await listAll(backend);
+      expect(rows.map((row) => [row.seq, row.entry.action])).toEqual([[1, 'audit_chain_initialized']]);
+      expect(await backend.invoke('approval_audit_verify', undefined)).toEqual({
+        checked: 1,
+        head_seq: 1,
+        head_hash: rows[0].entry_hash,
+        first_broken_seq: null,
+      });
+    }
+  });
+
+  it('?audit=demo：播种覆盖各动作 / 结果的示例链（连同创世记录共 24 条，多于一页 20 条），哈希链完整', async () => {
+    const backend = mockBackend('?stage=chat&audit=demo');
+    const rows = await listAll(backend);
+    expect(rows).toHaveLength(24);
+    expect(rows.map((row) => row.seq)).toEqual(Array.from({ length: 24 }, (_, i) => 24 - i));
+    for (let i = 0; i < rows.length - 1; i += 1) expect(rows[i].prev_hash).toBe(rows[i + 1].entry_hash);
+    expect(rows.map((row) => row.entry.action)).toEqual(
+      expect.arrayContaining([
+        'audit_chain_initialized',
+        'consent.decide',
+        'policy.update',
+        'placement.confirm',
+        'decision.resolve',
+        'merge.apply',
+        'worktree.discard',
+      ]),
+    );
+    expect(new Set(rows.map((row) => row.entry.outcome))).toEqual(
+      new Set(['succeeded', 'rejected', 'replayed', 'stale', 'forbidden']),
+    );
+    expect(rows.some((row) => 'tampered' in detailOf(row))).toBe(false);
+
+    // 分页：第一页 20 条，以最后一条的 seq 作 beforeSeq 取到剩余 4 条
+    const firstPage = await backend.invoke('approval_audit_list', { limit: 20 });
+    expect(firstPage).toHaveLength(20);
+    const rest = await backend.invoke('approval_audit_list', { beforeSeq: firstPage[19].seq, limit: 20 });
+    expect(rest.map((row) => row.seq)).toEqual([4, 3, 2, 1]);
+
+    expect(await backend.invoke('approval_audit_verify', undefined)).toEqual({
+      checked: 24,
+      head_seq: 24,
+      head_hash: rows[0].entry_hash,
+      first_broken_seq: null,
+    });
+  });
+
+  it('?audit=broken：同一示例链中一条记录落链后被改写（哈希未重算），verify 在该序号报告断链', async () => {
+    const backend = mockBackend('?stage=chat&audit=broken');
+    const rows = await listAll(backend);
+    expect(rows).toHaveLength(24);
+    const tampered = rows.filter((row) => 'tampered' in detailOf(row));
+    expect(tampered).toHaveLength(1);
+    const [broken] = tampered;
+    expect(broken.entry).toMatchObject({ action: 'merge.apply', outcome: 'rejected' });
+    expect(detailOf(broken)).toMatchObject({ code: 'SANDBOX_MERGE_STALE' });
+
+    const previous = rows.find((row) => row.seq === broken.seq - 1);
+    expect(previous).toBeDefined();
+    expect(await backend.invoke('approval_audit_verify', undefined)).toEqual({
+      checked: broken.seq,
+      head_seq: broken.seq - 1,
+      head_hash: previous!.entry_hash,
+      first_broken_seq: broken.seq,
+    });
+
+    // 只改写断链记录的内容：其余记录与 demo 示例链逐条对应
+    const demo = await listAll(mockBackend('?stage=chat&audit=demo'));
+    expect(rows.filter((row) => row.seq !== broken.seq).map((row) => [row.seq, row.entry.action, row.entry.outcome]))
+      .toEqual(demo.filter((row) => row.seq !== broken.seq).map((row) => [row.seq, row.entry.action, row.entry.outcome]));
   });
 });

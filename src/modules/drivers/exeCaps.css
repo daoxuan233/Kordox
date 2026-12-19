@@ -1,0 +1,147 @@
+/* drivers · 能力实测页签：能力徽章、载体 / 联网执行方式与席位联网授权（颜色一律取设计令牌） */
+
+.xc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.xc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--text-primary);
+}
+
+.xc-head .cap-chips {
+  margin-left: auto;
+}
+
+.cap-chip-key {
+  font-weight: 700;
+}
+
+.cap-chip-value {
+  font-weight: 500;
+}
+
+/* 能力事实按列排布：载体与联网执行方式在前 */
+.xc-facts {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  column-gap: 16px;
+  font-size: 12px;
+}
+
+.xc-facts .xc-uncontrolled {
+  color: var(--st-err);
+  font-weight: 600;
+}
+
+.xc-net {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px dashed var(--border-hairline);
+  border-radius: 6px;
+}
+
+.xc-net legend {
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.xc-net-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+}
+
+.xc-level-hint {
+  margin: 0;
+}
+
+.xc-level-hint[data-tier='t3'] {
+  color: var(--st-err);
+}
+
+.xc-level-hint[data-tier='t2'] {
+  color: var(--st-warn);
+}
+
+.xc-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xc-hosts textarea {
+  inline-size: 100%;
+  min-block-size: 72px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.xc-hosts textarea[aria-invalid='true'] {
+  border-color: var(--st-err);
+}
+
+.xc-hosts textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.xc-warn {
+  margin: 0;
+  color: var(--st-warn);
+  font-size: 11.5px;
+}
+
+.xc-error {
+  margin: 0;
+  color: var(--st-err);
+  font-size: 11.5px;
+}
+
+.xc-host-list {
+  max-block-size: 120px;
+  margin: 0;
+  padding-left: 18px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.xc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -105,10 +105,10 @@ export function ProjectFilesPanel({ project }: { project: Project }) {
         <code className="files-path" title={project.rootPath}>
           {project.rootPath}
         </code>
-        {project.bridgeProjectId && (
-          <span className="pill-badge files-bridge" title="sync-console 项目 ID（远端 Claude 运行时使用）">
+        {project.remoteProjectId && (
+          <span className="pill-badge files-remote" title="远端项目 ID（远端设备运行时使用）">
             <Icon icon={GitBranch} size="xs" />
-            {project.bridgeProjectId}
+            {project.remoteProjectId}
           </span>
         )}
       </div>

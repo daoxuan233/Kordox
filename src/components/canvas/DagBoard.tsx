@@ -16,6 +16,9 @@
  *   - replay：回放静态帧（步骤 = 当前帧），只做静态高亮。
  * - 有 run 时连线的短路态按所展示 run 的启动快照（run.review，Q-M2-03）；门禁开关读写 useReviewStore（下次编排生效，
  *   与快照不同时开关上标注「下次生效」）。总闸关闭时点击分项门禁会先打开总闸再启用该门。
+ * - 带风险通过（M0-F03 · F03 R1 m7）：实时跟随时派发模块的摘要取 canvasModel.taskCardDigest；任一任务卡
+ *   riskFlags 非空，模块卡头同步渲染与任务卡 / 决策卡同款的「带风险通过」徽标（chat/RiskPassBadge 轻量模块，
+ *   既有 `.pill-badge.warn.risk-pass-badge` 样式，悬停列出风险条目）。
  * - SVG 不带任何 fill / stroke 属性，颜色全部来自 canvas.css 的 CSS 变量（FA-01）。
  */
 
@@ -34,6 +37,8 @@ import {
 } from '../../ipc/types';
 import type { CliPill } from '../../state/cliStatus';
 import { useReviewStore } from '../../state/review';
+// M1-F05（M0·F07 R1 m5）：徽标从轻量独立模块引用，不再经 TaskFlowCard 把沙箱预览 / 合入依赖带入画布 chunk
+import { RiskPassBadge } from '../chat/RiskPassBadge';
 import {
   CANVAS_NODE_ORDER,
   DAG_ZONES,
@@ -61,7 +66,7 @@ import {
   r3Progress,
   r3SwitchText,
   stepText,
-  taskCardSummary,
+  taskCardDigest,
   toneOfPill,
   type CanvasNodeId,
   type CanvasNodeSpec,
@@ -109,11 +114,27 @@ interface DagNodeProps {
   livePorts: ReadonlySet<string>;
   bay?: RoleBay | null;
   desc?: string | null;
+  /** 带风险通过的风险标记（非空时卡头显示「带风险通过」徽标，M0-F03 · F03 R1 m7）。 */
+  riskFlags?: readonly string[];
   onConfigure?: (role: Role) => void;
   children?: ReactNode;
 }
 
-function DagNode({ spec, pill, running, dimmed, selected, livePorts, bay, desc, onConfigure, children }: DagNodeProps) {
+const NO_RISK_FLAGS: readonly string[] = [];
+
+function DagNode({
+  spec,
+  pill,
+  running,
+  dimmed,
+  selected,
+  livePorts,
+  bay,
+  desc,
+  riskFlags = NO_RISK_FLAGS,
+  onConfigure,
+  children,
+}: DagNodeProps) {
   const titleId = useId();
   const role = spec.role;
   let configure: (() => void) | null = null;
@@ -127,11 +148,14 @@ function DagNode({ spec, pill, running, dimmed, selected, livePorts, bay, desc, 
   if (dimmed) classes.push('dimmed');
   if (selected) classes.push('selected');
   if (configure) classes.push('is-configurable');
+  const riskPass = riskFlags.length > 0;
+  if (riskPass) classes.push('has-risk');
   return (
     <article
       className={classes.join(' ')}
       data-node={spec.id}
       data-running={running ? 'true' : 'false'}
+      data-risk-pass={riskPass ? 'true' : undefined}
       style={rectStyle(spec.rect)}
       aria-labelledby={titleId}
       onClick={
@@ -160,6 +184,7 @@ function DagNode({ spec, pill, running, dimmed, selected, livePorts, bay, desc, 
           {spec.modId}
         </span>
         <span className="node-strip-end">
+          <RiskPassBadge flags={riskFlags} />
           <span
             className={badgeClass(pill.tone)}
             data-node-state={spec.id}
@@ -380,6 +405,8 @@ export function DagBoard({
   }, [shownSteps]);
 
   const pending = live && shownRun ? pendingDecision(shownRun) : null;
+  // 派发模块：实时跟随时显示任务卡摘要与「带风险通过」状态（只读 run.taskCards）
+  const cardDigest = live && shownRun ? taskCardDigest(shownRun) : null;
   const r3: R3Progress = shownRun
     ? r3Progress(shownRun, shownSteps)
     : { on: gateEffective(review, 'r3'), round: 0, limit: review.r3Limit };
@@ -514,7 +541,8 @@ export function DagBoard({
                   pill={pillFor(id)}
                   running={running}
                   livePorts={livePorts}
-                  desc={live && shownRun ? taskCardSummary(shownRun) : spec.desc}
+                  desc={cardDigest ? cardDigest.text : spec.desc}
+                  riskFlags={cardDigest?.riskFlags}
                 />
               );
             }

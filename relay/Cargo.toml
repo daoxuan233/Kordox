@@ -1,0 +1,22 @@
+[package]
+name = "kordox-relay"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-ALv2"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "kordox-relay"
+
+[dependencies]
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ring = "0.17"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

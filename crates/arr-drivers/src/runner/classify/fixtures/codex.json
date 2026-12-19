@@ -1,0 +1,96 @@
+[
+  {
+    "name": "weekly_limit",
+    "lines": [
+      {"type":"turn.failed","error":{"message":"You have reached the weekly usage limit. Try again at 2026-12-14T00:00:00+08:00."}}
+    ],
+    "failure_at": 0,
+    "text_source": "terminal",
+    "expected": {"class":"quota_exhausted","retry_after_ms":null,"reset_at_ms":1797177600000,"window":"weekly","rule_id":"codex_exec_json.v1.weekly_reset_at"}
+  },
+  {
+    "name": "retry_after_429",
+    "lines": [
+      {"type":"turn.failed","error":{"http_status":429,"retry_after_ms":1250,"message":"429"}}
+    ],
+    "failure_at": 0,
+    "text_source": "terminal",
+    "expected": {"class":"rate_limited","retry_after_ms":1250,"reset_at_ms":null,"window":null,"rule_id":"structured.v1.http_429"}
+  },
+  {
+    "name": "quota_without_reset_structured_code_beats_http_status_and_text",
+    "lines": [
+      {"type":"turn.failed","error":{"http_status":429,"provider_code":"quota_exhausted","window":"daily","message":"Unexpected status 429 Too Many Requests; retry after 12s."}}
+    ],
+    "failure_at": 0,
+    "text_source": "terminal",
+    "expected": {"class":"quota_exhausted","retry_after_ms":null,"reset_at_ms":null,"window":"daily","rule_id":"structured.v1.quota_exhausted"}
+  },
+  {
+    "name": "mixed_tool_output_then_unrelated_failure",
+    "lines": [
+      {"type":"item.completed","item":{"type":"command_execution","exit_code":429,"aggregated_output":"429\nrate limit","error":{"http_status":429}}},
+      {"type":"item.completed","item":{"type":"command_execution","aggregated_output":"You have reached the weekly usage limit. Try again at 1797177600."}},
+      {"type":"step_update","message":"Unexpected status 429 Too Many Requests; retry after 10s."},
+      {"type":"turn.failed","error":{"provider_code":"tool_error","message":"Synthetic tool failure"}}
+    ],
+    "failure_at": 3,
+    "text_source": "terminal",
+    "expected": {"class":"tool_error","retry_after_ms":null,"reset_at_ms":null,"window":null,"rule_id":"structured.v1.tool_error"}
+  },
+  {
+    "name": "bare_429",
+    "lines": [{"type":"turn.failed","error":{"message":"429"}}],
+    "failure_at": 0,
+    "text_source": "terminal",
+    "expected": {"class":"unknown","retry_after_ms":null,"reset_at_ms":null,"window":null,"rule_id":null}
+  },
+  {
+    "name": "no_legacy_evidence",
+    "lines": [],
+    "failure_at": null,
+    "expected": {"class":"unknown","retry_after_ms":null,"reset_at_ms":null,"window":null,"rule_id":null}
+  },
+  {
+    "name": "diagnostic_then_success",
+    "lines": [
+      {"type":"error","message":"You have reached the weekly usage limit. Try again at 1797177600."},
+      {"type":"turn.completed"},
+      {"type":"error","message":"Unexpected status 429 Too Many Requests; retry after 10s."},
+      {"type":"turn.failed","error":{"http_status":429}}
+    ],
+    "failure_at": null,
+    "expected": null
+  },
+  {
+    "name": "failed_turn_uses_latest_nonempty_diagnostic",
+    "lines": [
+      {"type":"error","message":"Unexpected status 429 Too Many Requests; retry after 10s."},
+      {"type":"error","message":"You have reached the weekly usage limit. Try again at 1797177600000."},
+      {"type":"error","message":"","http_status":429},
+      {"type":"error"},
+      {"type":"turn.failed","error":{"message":""}},
+      {"type":"error","message":"Unexpected status 429 Too Many Requests; retry after 10s."},
+      {"type":"turn.failed","error":{"http_status":429}}
+    ],
+    "failure_at": 4,
+    "text_source": "pending_diagnostic",
+    "expected": {"class":"quota_exhausted","retry_after_ms":null,"reset_at_ms":1797177600000,"window":"weekly","rule_id":"codex_exec_json.v1.weekly_reset_at"}
+  },
+  {
+    "name": "failed_turn_prefers_terminal_text",
+    "lines": [
+      {"type":"error","message":"You have reached the weekly usage limit. Try again at 1797177600."},
+      {"type":"turn.failed","error":{"message":"Unexpected status 429 Too Many Requests; retry after 12s."}}
+    ],
+    "failure_at": 1,
+    "text_source": "terminal",
+    "expected": {"class":"rate_limited","retry_after_ms":12000,"reset_at_ms":null,"window":null,"rule_id":"codex_exec_json.v1.retry_after"}
+  },
+  {
+    "name": "diagnostic_without_terminal",
+    "lines": [{"type":"error","message":"Unexpected status 429 Too Many Requests; retry after 10s."}],
+    "failure_at": null,
+    "expected": null
+  }
+]

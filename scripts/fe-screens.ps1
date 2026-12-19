@@ -64,6 +64,23 @@
   open | collapsed (?sidebar=).
 .PARAMETER Drawers
   closed | artifact | files (?drawer=).
+.PARAMETER RequireDomMarker
+  Optional <attribute>=<value> (M2-F01), e.g. data-companion-capsule=visible. Without it nothing changes
+  (dump-dom readiness probe + --screenshot, same exit codes). With it, every matrix capture runs in ONE new Edge
+  instance with ONE fresh temporary profile and ONE tab driven over the DevTools protocol (loopback, random
+  port): the viewport is set to the capture size, the URL is loaded once, and the same page is polled (bounded by
+  -TimeoutSec) until it is ready (-ReadyMarker) AND an element whose attribute equals the value is really
+  visible in that viewport; only then is Page.captureScreenshot taken from that same page, and the probe is
+  repeated right after the screenshot. Get-Dom / Wait-PageReady are not used as evidence in this mode.
+  Visibility: start from the element's getBoundingClientRect() intersected with the viewport, then walk
+  parentElement and intersect, per axis, with the clip box (padding box, scrollbars excluded) of every ancestor
+  whose overflow-x / overflow-y is hidden, clip, scroll or auto. display:none, visibility:hidden|collapse or
+  opacity:0 on the element or on any ancestor means invisible. The final clipWidth and clipHeight must both be
+  > 0, and elementFromPoint at the centre of the intersection or at one of the spread sample points must
+  return the element itself or one of its descendants (hitting an ancestor does not count).
+  Missing / hidden / zero intersection / all samples covered / timeout: no PNG is kept, the capture counts as
+  failed (exit 1, with or without -Strict). Intersection size, clip boxes, samples and the verdict are recorded
+  per capture in manifest.json (marker.*).
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fe-screens.ps1 -FirstFrame
@@ -75,12 +92,15 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fe-screens.ps1 -Matrix all -OutDir docs\V1.0\verify-logs\M2-FE-06 -Strict
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fe-screens.ps1 -Matrix m2 -Stages empty-illustrations -Widths 1100
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fe-screens.ps1 -Stages chat,board -Themes dark,light -Widths 1100,1440 -ExtraQuery companion=online -RequireDomMarker data-companion-capsule=visible -Strict
 
 .NOTES
   Exit codes: 0 = all captures written (and, with -Strict, all ready with the expected theme and,
                   where the page reports it, data-fonts="loaded");
               1 = a capture failed, or -Strict and some page was not ready / showed another theme /
-                  reported bundled fonts as missing or timed out;
+                  reported bundled fonts as missing or timed out, or (-RequireDomMarker) the marker element
+                  was missing / hidden / clipped away / covered / not visible before the timeout;
               2 = preflight error (Edge missing, BaseUrl unreachable, bad arguments).
 #>
 [CmdletBinding()]
@@ -100,6 +120,7 @@ param(
   [int]$TimeoutSec = 120,
   [string]$ReadyMarker = 'data-screen-ready="true"',
   [string]$Matrix = '',
+  [string]$RequireDomMarker = '',
   [switch]$FirstFrame,
   [switch]$SkipReadyCheck,
   [switch]$HideScrollbars,
@@ -216,6 +237,144 @@ function Get-EdgeArgs([string]$ProfileDir, [int]$Width, [int]$ViewHeight, [int]$
   return , $list
 }
 
+# ---- M2-F01 (-RequireDomMarker): one Edge instance / one profile / one tab driven over DevTools ----
+
+function Stop-EdgeTree($Proc) {
+  if ($null -eq $Proc) { return }
+  try {
+    if (-not $Proc.HasExited) {
+      $kill = New-Object System.Diagnostics.ProcessStartInfo
+      $kill.FileName = 'taskkill.exe'
+      $kill.Arguments = "/PID $($Proc.Id) /T /F"
+      $kill.UseShellExecute = $false
+      $kill.CreateNoWindow = $true
+      $kill.RedirectStandardOutput = $true
+      $kill.RedirectStandardError = $true
+      [void][System.Diagnostics.Process]::Start($kill).WaitForExit(10000)
+    }
+  } catch {
+    try { $Proc.Kill() } catch { }
+  }
+  try { [void]$Proc.WaitForExit(10000) } catch { }
+}
+
+# Starts headless Edge on about:blank with a fresh profile and a random loopback DevTools port, then returns the
+# browser process, the profile directory and the WebSocket URL of its only page target.
+function Start-EdgeDevTools([string]$ProfileDir, [int]$Width, [int]$ViewHeight) {
+  $edgeArgs = (Get-EdgeArgs $ProfileDir $Width $ViewHeight 0) + @('--remote-debugging-port=0', 'about:blank')
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $Edge
+  $psi.Arguments = (($edgeArgs | ForEach-Object { ConvertTo-CommandLineArg $_ }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  # Drain the pipes so the browser never blocks on a full buffer (results are not needed).
+  [void]$proc.StandardOutput.ReadToEndAsync()
+  [void]$proc.StandardError.ReadToEndAsync()
+  $portFile = Join-Path $ProfileDir 'DevToolsActivePort'
+  $deadline = [DateTime]::UtcNow.AddSeconds([Math]::Min($TimeoutSec, 60))
+  $port = 0
+  while ($port -le 0) {
+    if ($proc.HasExited) { throw "Edge exited with $($proc.ExitCode) before opening the DevTools port" }
+    if ([DateTime]::UtcNow -gt $deadline) {
+      Stop-EdgeTree $proc
+      throw 'Edge did not open a DevTools port in time'
+    }
+    if (Test-Path -LiteralPath $portFile) {
+      try {
+        $first = @(Get-Content -LiteralPath $portFile -ErrorAction Stop)[0]
+        if ($first -match '^\d+$') { $port = [int]$first }
+      } catch { }
+    }
+    if ($port -le 0) { Start-Sleep -Milliseconds 100 }
+  }
+  $wsUrl = $null
+  while (-not $wsUrl) {
+    if ([DateTime]::UtcNow -gt $deadline) {
+      Stop-EdgeTree $proc
+      throw 'Edge DevTools did not list a page target in time'
+    }
+    try {
+      $client = New-Object System.Net.WebClient
+      $client.Proxy = $null
+      $targets = $client.DownloadString("http://127.0.0.1:$port/json/list") | ConvertFrom-Json
+      $page = @($targets | Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl })[0]
+      if ($null -ne $page) { $wsUrl = [string]$page.webSocketDebuggerUrl }
+    } catch { }
+    if (-not $wsUrl) { Start-Sleep -Milliseconds 100 }
+  }
+  return [pscustomobject]@{ Process = $proc; Port = $port; WsUrl = $wsUrl }
+}
+
+function Connect-DevTools([string]$WsUrl) {
+  $socket = New-Object System.Net.WebSockets.ClientWebSocket
+  $cts = New-Object System.Threading.CancellationTokenSource (15000)
+  # [void]: on PowerShell 5.1 GetResult() of these tasks emits a VoidTaskResult object into the pipeline.
+  [void]$socket.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
+  return [pscustomobject]@{ Socket = $socket; NextId = 0 }
+}
+
+function Close-DevTools($Session) {
+  if ($null -eq $Session) { return }
+  try {
+    $cts = New-Object System.Threading.CancellationTokenSource (3000)
+    [void]$Session.Socket.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'done', $cts.Token).GetAwaiter().GetResult()
+  } catch { }
+  try { $Session.Socket.Dispose() } catch { }
+}
+
+function Receive-DevToolsMessage($Session, [DateTime]$Deadline) {
+  $buffer = New-Object byte[] 65536
+  $stream = New-Object System.IO.MemoryStream
+  try {
+    do {
+      $remaining = [int][Math]::Ceiling(($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+      if ($remaining -le 0) { throw 'DevTools response timed out' }
+      $cts = New-Object System.Threading.CancellationTokenSource ($remaining)
+      $segment = New-Object System.ArraySegment[byte] -ArgumentList @(, $buffer)
+      $result = $Session.Socket.ReceiveAsync($segment, $cts.Token).GetAwaiter().GetResult()
+      if ($result.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) { throw 'DevTools socket closed' }
+      $stream.Write($buffer, 0, $result.Count)
+    } while (-not $result.EndOfMessage)
+    return [System.Text.Encoding]::UTF8.GetString($stream.ToArray())
+  } finally {
+    $stream.Dispose()
+  }
+}
+
+# Sends one DevTools command and returns the raw JSON text of its response. No domain is enabled, so the page
+# target does not stream events; any message that is not the response to this id is skipped.
+function Invoke-DevTools($Session, [string]$Method, [hashtable]$Params, [int]$TimeoutMs = 30000) {
+  $Session.NextId = $Session.NextId + 1
+  $id = $Session.NextId
+  $payload = [ordered]@{ id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+  $segment = New-Object System.ArraySegment[byte] -ArgumentList @(, $bytes)
+  $cts = New-Object System.Threading.CancellationTokenSource (15000)
+  [void]$Session.Socket.SendAsync($segment, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ($true) {
+    $text = Receive-DevToolsMessage $Session $deadline
+    if ($text -notmatch ('^\{"id":' + $id + '[,}]')) { continue }
+    if ($text -match '^\{"id":\d+,"error":') { throw "DevTools $Method failed: $text" }
+    return $text
+  }
+}
+
+# Evaluates a JS expression that returns a JSON string and returns the parsed object.
+function Invoke-DevToolsJson($Session, [string]$Expression) {
+  $raw = Invoke-DevTools $Session 'Runtime.evaluate' @{ expression = $Expression; returnByValue = $true } 15000
+  $outer = $raw | ConvertFrom-Json
+  if ($outer.result.PSObject.Properties['exceptionDetails'] -and $outer.result.exceptionDetails) {
+    throw "page probe threw: $($outer.result.exceptionDetails.text)"
+  }
+  $value = $outer.result.result.value
+  if ($null -eq $value) { return $null }
+  return ([string]$value | ConvertFrom-Json)
+}
+
 function Get-DomInfo([string]$Dom) {
   $htmlTheme = $null
   $htmlPref = $null
@@ -293,6 +452,147 @@ function Save-Screenshot([string]$Url, [int]$Width, [int]$ViewHeight, [int]$Budg
     $tail = ([string]$result.Stderr).Trim()
     if ($tail.Length -gt 400) { $tail = $tail.Substring($tail.Length - 400) }
     throw "Edge exited with $($result.ExitCode) but did not write $Png. stderr: $tail"
+  }
+}
+
+# M2-F01 same-page visibility probe (runs inside the page that is screenshotted). Arguments: attribute name,
+# attribute value, ready marker string. Returns a JSON string: readiness / theme / font diagnostics plus the
+# marker element's rect, the per-ancestor clip boxes, the final intersection, the elementFromPoint samples and
+# the verdict. Clip box = padding box without scrollbars (clientLeft/Top + clientWidth/Height).
+$MarkerProbeJs = @'
+function (attr, value, readyMarker) {
+  var doc = document, root = doc.documentElement;
+  var out = { ready: root.outerHTML.indexOf(readyMarker) !== -1, htmlTheme: root.getAttribute('data-theme'),
+    htmlPref: root.getAttribute('data-theme-pref'), appState: null, firstPaint: null, firstPaintVia: null,
+    fonts: null, viewport: { width: window.innerWidth, height: window.innerHeight }, found: false,
+    hidden: null, rect: null, clips: [], clipX: 0, clipY: 0, clipWidth: 0, clipHeight: 0, samples: [],
+    hits: 0, visible: false };
+  var pick = function (name) { var el = doc.querySelector('[' + name + ']'); return el ? el.getAttribute(name) : null; };
+  out.appState = pick('data-app-state');
+  out.firstPaint = pick('data-first-paint');
+  out.firstPaintVia = pick('data-first-paint-via');
+  out.fonts = pick('data-fonts');
+  var nodes = doc.querySelectorAll('[' + attr + ']'), target = null;
+  for (var i = 0; i < nodes.length; i++) { if (nodes[i].getAttribute(attr) === value) { target = nodes[i]; break; } }
+  if (!target) return JSON.stringify(out);
+  out.found = true;
+  var r = target.getBoundingClientRect();
+  out.rect = { x: r.left, y: r.top, width: r.width, height: r.height };
+  var left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+  var right = Math.min(r.right, out.viewport.width), bottom = Math.min(r.bottom, out.viewport.height);
+  var clipping = /^(hidden|clip|scroll|auto)$/;
+  for (var el = target; el && el.nodeType === 1; el = el.parentElement) {
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none') { out.hidden = 'display:none'; break; }
+    if (cs.visibility === 'hidden' || cs.visibility === 'collapse') { out.hidden = 'visibility:' + cs.visibility; break; }
+    if (parseFloat(cs.opacity) === 0) { out.hidden = 'opacity:0'; break; }
+    if (el === target) continue;
+    var cx = clipping.test(cs.overflowX), cy = clipping.test(cs.overflowY);
+    if (!cx && !cy) continue;
+    var b = el.getBoundingClientRect();
+    var bl = b.left + el.clientLeft, bt = b.top + el.clientTop;
+    var br = bl + el.clientWidth, bb = bt + el.clientHeight;
+    if (cx) { left = Math.max(left, bl); right = Math.min(right, br); }
+    if (cy) { top = Math.max(top, bt); bottom = Math.min(bottom, bb); }
+    out.clips.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || '').slice(0, 60),
+      overflowX: cs.overflowX, overflowY: cs.overflowY, x: bl, y: bt, width: br - bl, height: bb - bt });
+  }
+  out.clipX = left; out.clipY = top;
+  out.clipWidth = Math.max(0, right - left); out.clipHeight = Math.max(0, bottom - top);
+  if (out.hidden === null && out.clipWidth > 0 && out.clipHeight > 0) {
+    var fx = [0.5, 0.15, 0.85, 0.15, 0.85, 0.5, 0.5, 0.15, 0.85], fy = [0.5, 0.2, 0.2, 0.8, 0.8, 0.2, 0.8, 0.5, 0.5];
+    for (var k = 0; k < fx.length; k++) {
+      var px = left + out.clipWidth * fx[k], py = top + out.clipHeight * fy[k];
+      var hit = doc.elementFromPoint(px, py);
+      var ok = !!hit && (hit === target || target.contains(hit));
+      if (ok) out.hits++;
+      out.samples.push({ x: Math.round(px * 10) / 10, y: Math.round(py * 10) / 10, hit: ok,
+        at: hit ? hit.tagName.toLowerCase() : null });
+    }
+  }
+  out.visible = out.hidden === null && out.clipWidth > 0 && out.clipHeight > 0 && out.hits > 0;
+  return JSON.stringify(out);
+}
+'@
+
+function Get-MarkerVerdict($Probe) {
+  if ($null -eq $Probe) { return 'no probe result' }
+  if (-not $Probe.ready) { return 'page not ready' }
+  if (-not $Probe.found) { return 'marker element missing' }
+  if ($Probe.hidden) { return "hidden ($($Probe.hidden))" }
+  if ($Probe.clipWidth -le 0 -or $Probe.clipHeight -le 0) { return 'zero clip intersection' }
+  if ($Probe.hits -le 0) { return 'all samples covered' }
+  return 'visible'
+}
+
+# Navigates once, waits (bounded by -TimeoutSec) until the page is ready and the marker is visible in the
+# screenshot viewport, captures with Page.captureScreenshot from the same page and re-probes afterwards.
+# Returns the visibility record; a PNG is kept only when both probes say visible.
+function Save-MarkedScreenshot([string]$Url, [int]$Width, [int]$ViewHeight, [string]$Png) {
+  if (Test-Path -LiteralPath $Png) { Remove-Item -LiteralPath $Png -Force }
+  $record = [ordered]@{
+    required    = $RequireDomMarker
+    sameSession = $true
+    devtools    = 'Runtime.evaluate + Page.captureScreenshot (one Edge, one profile, one tab)'
+    visible     = $false
+    reason      = $null
+    waitedMs    = 0
+    polls       = 0
+    probe       = $null
+    postProbe   = $null
+    captured    = $false
+  }
+  $expression = '(' + $MarkerProbeJs + ')(' + (ConvertTo-Json $markerAttr) + ',' + (ConvertTo-Json $markerValue) + ',' +
+    (ConvertTo-Json $ReadyMarker) + ')'
+  $dir = New-TempProfile
+  # Not $edge: PowerShell names are case-insensitive and a local $edge would hide the script's $Edge path.
+  $browser = $null
+  $session = $null
+  $started = [DateTime]::UtcNow
+  try {
+    $browser = Start-EdgeDevTools $dir $Width $ViewHeight
+    $session = Connect-DevTools $browser.WsUrl
+    [void](Invoke-DevTools $session 'Emulation.setDeviceMetricsOverride' @{
+        width = $Width; height = $ViewHeight; deviceScaleFactor = 1; mobile = $false
+      })
+    [void](Invoke-DevTools $session 'Page.navigate' @{ url = $Url })
+    $deadline = $started.AddSeconds($TimeoutSec)
+    $probe = $null
+    while ($true) {
+      $record.polls = $record.polls + 1
+      try { $probe = Invoke-DevToolsJson $session $expression } catch { $probe = $null }
+      if ($null -ne $probe -and $probe.ready -and $probe.visible -and $probe.fonts -ne 'timeout') { break }
+      if ([DateTime]::UtcNow -gt $deadline) { break }
+      Start-Sleep -Milliseconds 250
+    }
+    $record.waitedMs = [int]([DateTime]::UtcNow - $started).TotalMilliseconds
+    $record.probe = $probe
+    $verdict = Get-MarkerVerdict $probe
+    if ($verdict -ne 'visible') {
+      $record.reason = "$verdict (after $($record.waitedMs) ms)"
+      return [pscustomobject]$record
+    }
+    $shot = Invoke-DevTools $session 'Page.captureScreenshot' @{ format = 'png'; captureBeyondViewport = $false } 60000
+    $m = [regex]::Match($shot, '"data":"([A-Za-z0-9+/=]+)"')
+    if (-not $m.Success) { throw 'Page.captureScreenshot returned no image data' }
+    [System.IO.File]::WriteAllBytes($Png, [Convert]::FromBase64String($m.Groups[1].Value))
+    $post = $null
+    try { $post = Invoke-DevToolsJson $session $expression } catch { $post = $null }
+    $record.postProbe = $post
+    $postVerdict = Get-MarkerVerdict $post
+    if ($postVerdict -ne 'visible') {
+      Remove-Item -LiteralPath $Png -Force -ErrorAction SilentlyContinue
+      $record.reason = "post-capture probe: $postVerdict"
+      return [pscustomobject]$record
+    }
+    $record.visible = $true
+    $record.captured = $true
+    $record.reason = 'visible'
+    return [pscustomobject]$record
+  } finally {
+    Close-DevTools $session
+    if ($null -ne $browser) { Stop-EdgeTree $browser.Process }
+    Remove-TempProfile $dir
   }
 }
 
@@ -434,6 +734,23 @@ $failed = 0
 $notReady = 0
 $mismatch = 0
 $fontIssues = 0
+# M2-F01: -RequireDomMarker <attribute>=<value> -> same-page visibility gate before every matrix screenshot.
+$markerFailed = 0
+$markerAttr = ''
+$markerValue = ''
+if ($RequireDomMarker) {
+  $markerSpec = $RequireDomMarker.Trim()
+  $eq = $markerSpec.IndexOf('=')
+  if ($eq -gt 0) {
+    $markerAttr = $markerSpec.Substring(0, $eq).Trim()
+    $markerValue = $markerSpec.Substring($eq + 1).Trim().Trim([char[]]@([char]34, [char]39))
+  }
+  if ($markerAttr -notmatch '^[A-Za-z_][A-Za-z0-9_.:-]*$') {
+    Write-Info "invalid -RequireDomMarker '$RequireDomMarker' (expected <attribute>=<value>, e.g. data-companion-capsule=visible)"
+    exit 2
+  }
+  Write-Info "require visible [$markerAttr=`"$markerValue`"] in the screenshotted page (DevTools, one tab per capture)"
+}
 
 function Add-Capture([System.Collections.IDictionary]$Entry) {
   $captures.Add((New-Object -TypeName PSObject -Property $Entry))
@@ -481,7 +798,7 @@ foreach ($stage in $stageList) {
           }
           try {
             $budget = $BudgetMs
-            if (-not $SkipReadyCheck) {
+            if (-not $SkipReadyCheck -and -not $RequireDomMarker) {
               $probe = Wait-PageReady $url $width $viewHeight
               $budget = $probe.Budget
               $entry.ready = $probe.Ready
@@ -508,7 +825,45 @@ foreach ($stage in $stageList) {
                 Write-Warning "$name rendered data-theme=$($entry.htmlTheme), expected $theme"
               }
             }
-            Save-Screenshot $url $width $viewHeight $budget $png
+            if ($RequireDomMarker) {
+              # Readiness, theme, fonts and marker visibility all come from the screenshotted page itself.
+              $mark = Save-MarkedScreenshot $url $width $viewHeight $png
+              $entry['marker'] = $mark
+              $entry.attempts = $mark.polls
+              $entry.budgetMs = $mark.waitedMs
+              if ($null -ne $mark.probe) {
+                $entry.ready = [bool]$mark.probe.ready
+                $entry.htmlTheme = $mark.probe.htmlTheme
+                $entry.htmlPref = $mark.probe.htmlPref
+                $entry.appState = $mark.probe.appState
+                $entry.firstPaint = $mark.probe.firstPaint
+                $entry.firstPaintVia = $mark.probe.firstPaintVia
+                $entry.fonts = $mark.probe.fonts
+              }
+              if (-not $SkipReadyCheck) {
+                if (-not $entry.ready) {
+                  $notReady++
+                  Write-Warning "$name was not ready in the screenshotted page after $($mark.waitedMs) ms"
+                }
+                if ($entry.fonts -and $entry.fonts -ne 'loaded') {
+                  $fontIssues++
+                  Write-Warning "$name reported data-fonts=$($entry.fonts) (bundled IBM Plex fonts not confirmed)"
+                }
+                if ($theme -ne 'system' -and $entry.htmlTheme -and $entry.htmlTheme -ne $theme) {
+                  $mismatch++
+                  Write-Warning "$name rendered data-theme=$($entry.htmlTheme), expected $theme"
+                }
+              }
+              if (-not $mark.captured) {
+                $markerFailed++
+                throw "-RequireDomMarker $RequireDomMarker not visible in the screenshotted page: $($mark.reason)"
+              }
+              $p = $mark.probe
+              Write-Info ('  marker visible: clip {0:0.#}x{1:0.#} at ({2:0.#},{3:0.#}), {4}/{5} samples hit, {6} clip box(es), {7} ms' -f `
+                  $p.clipWidth, $p.clipHeight, $p.clipX, $p.clipY, $p.hits, @($p.samples).Count, @($p.clips).Count, $mark.waitedMs)
+            } else {
+              Save-Screenshot $url $width $viewHeight $budget $png
+            }
             $size = Get-PngSize $png
             $entry.file = [System.IO.Path]::GetFileName($png)
             if ($null -ne $size) {
@@ -629,6 +984,7 @@ $counts = [ordered]@{
   failed       = $failed
   hashMismatch = $hashMismatch
 }
+if ($RequireDomMarker) { $counts['markerFailed'] = $markerFailed }
 
 $manifest = [ordered]@{
   generatedAt = (Get-Date).ToString('o')
@@ -644,8 +1000,9 @@ $manifest = [ordered]@{
   counts      = $counts
   captures    = $captures
 }
+if ($RequireDomMarker) { $manifest['requireDomMarker'] = $RequireDomMarker }
 $manifestPath = Join-Path $outDirFull 'manifest.json'
-$manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+$manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
 $total = $captures.Count
 Write-Info ('done: {0} capture(s) of {1} expected (matrix {2}: m1 {3}, m2 {4}, extra {5}), failed {6}, not ready {7}, theme mismatch {8}, fonts not loaded {9}, hash mismatch {10}' -f `
@@ -655,6 +1012,12 @@ if ($getFileHashCmd) {
   Write-Info ('manifest sha256: {0}' -f (& $getFileHashCmd -Algorithm SHA256 -LiteralPath $manifestPath).Hash.ToLowerInvariant())
 }
 
+if ($RequireDomMarker) {
+  Write-Info ('marker [{0}]: {1} capture(s) not visible in the screenshotted page' -f $RequireDomMarker, $markerFailed)
+}
+
 if ($failed -gt 0) { exit 1 }
+# M2-F01: a capture whose marker is missing / hidden / clipped / covered / timed out keeps no PNG and is a failure.
+if ($RequireDomMarker -and $markerFailed -gt 0) { exit 1 }
 if ($Strict -and ($notReady -gt 0 -or $mismatch -gt 0 -or $fontIssues -gt 0)) { exit 1 }
 exit 0

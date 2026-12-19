@@ -7,7 +7,6 @@ param(
     [switch]$SkipBuild,
     [switch]$RunReleaseChecks,
     [switch]$RunLiveCanary,
-    [switch]$RunBridgeLive,
     [switch]$RunScreens
 )
 
@@ -200,7 +199,7 @@ function Invoke-ReleaseChecks {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/measure-startup.ps1" -Exe $artifacts.Exe 2>&1 |
                 ForEach-Object ToString | Tee-Object -FilePath $startupLog
             if ($LASTEXITCODE) { return }
-            $rows = @(Select-String -LiteralPath $startupLog -Pattern '^round=([1-5]) pid=\d+ ready_ms=(\d+) passive_bridge_recorded_ms=\d+$')
+            $rows = @(Select-String -LiteralPath $startupLog -Pattern '^round=([1-5]) pid=\d+ ready_ms=(\d+) [a-z_]+_recorded_ms=\d+$')
             $roundIds = @($rows | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Unique)
             if ($rows.Count -ne 5 -or $roundIds.Count -ne 5) { throw 'Expected five measured cold starts.' }
             $ready = @($rows | ForEach-Object { [long]$_.Matches[0].Groups[2].Value } | Sort-Object)
@@ -215,7 +214,7 @@ function Invoke-ReleaseChecks {
 Push-Location $root
 Start-Transcript -Path (Join-Path $logs 'm4-verify.log') | Out-Null
 try {
-    Write-Host "RUN_ID=$runId SKIP_BUILD=$SkipBuild RUN_RELEASE_CHECKS=$RunReleaseChecks RUN_LIVE_CANARY=$RunLiveCanary RUN_BRIDGE_LIVE=$RunBridgeLive RUN_SCREENS=$RunScreens"
+    Write-Host "RUN_ID=$runId SKIP_BUILD=$SkipBuild RUN_RELEASE_CHECKS=$RunReleaseChecks RUN_LIVE_CANARY=$RunLiveCanary RUN_SCREENS=$RunScreens"
     git rev-parse HEAD
     Assert-Quiescent
     if (!(Test-Path -LiteralPath 'node_modules/.bin/tauri.cmd')) {
@@ -259,17 +258,6 @@ try {
     if ($RunLiveCanary) {
         Gate 'live_codex_workspace_write_canary' {
             cargo test --locked --test live_codex_sandbox -- --ignored --nocapture
-        }
-    }
-    if ($RunBridgeLive) {
-        Gate 'bridge_gated_live_opus_high (Mac-1/Mac-2 dual node)' {
-            $env:ARR_LIVE_BRIDGE = '1'
-            $env:ARR_LIVE_BRIDGE_PROJECT_ROOT = 'D:\ysp\DaoX\cv\project\mcp-bastion'
-            try { cargo test --locked --test bridge_integration bridge_gated_live_opus_high -- --ignored --exact --nocapture }
-            finally {
-                Remove-Item Env:ARR_LIVE_BRIDGE -ErrorAction SilentlyContinue
-                Remove-Item Env:ARR_LIVE_BRIDGE_PROJECT_ROOT -ErrorAction SilentlyContinue
-            }
         }
     }
     if ($RunScreens) {

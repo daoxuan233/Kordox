@@ -1,0 +1,85 @@
+/* smdp · 顶栏模型独立性胶囊（随胶囊懒加载 chunk 加载；颜色只来自设计 token） */
+
+.smdp-capsule {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.smdp-capsule-status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.smdp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.smdp-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.smdp-pill:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.smdp-capsule.tone-warn .smdp-pill {
+  border-color: var(--st-warn);
+  background: var(--st-warn-soft);
+  color: var(--text-primary);
+}
+
+.smdp-capsule.tone-ok .smdp-pill {
+  border-color: var(--st-ok);
+  background: var(--st-ok-soft);
+  color: var(--text-primary);
+}
+
+.smdp-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  gap: 8px;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.smdp-popover[hidden] {
+  display: none;
+}
+
+.smdp-popover p {
+  margin: 0;
+}
+
+.smdp-popover .smdp-muted {
+  color: var(--text-secondary);
+}
+
+.smdp-popover .btn-sm {
+  justify-self: start;
+}

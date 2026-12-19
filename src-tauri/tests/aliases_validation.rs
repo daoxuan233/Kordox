@@ -49,67 +49,82 @@ fn load_without_errors(bytes: &[u8]) -> (AliasConfig, Vec<AliasIssue>) {
 }
 
 #[test]
-fn frozen_baseline_matches_final_plan_and_validates() {
+fn neutral_baseline_fixture_validates() {
     assert_schema_valid(BASELINE.as_bytes());
     let (_, issues) = load_without_errors(BASELINE.as_bytes());
     assert!(!issues.iter().any(|issue| issue.rule == "V-15"));
 }
 
 #[test]
-fn bundled_config_validates_and_preserves_u01_locks() {
+fn executable_reads_agents_md_uses_the_verified_level_schema() {
+    let mut raw: Value = serde_json::from_str(BASELINE).assert_value();
+    raw["executables"]["codex"]["readsAgentsMd"] = json!("live");
+    let bytes = serde_json::to_vec(&raw).assert_value();
+    assert_schema_valid(&bytes);
+    let (config, issues) = load_without_errors(&bytes);
+    assert_eq!(
+        config.executables["codex"].reads_agents_md,
+        Some(VerifiedLevel::Live)
+    );
+    assert!(!issues.iter().any(|issue| issue.rule == "V-15"));
+    raw["executables"]["codex"]["readsAgentsMd"] = json!(true);
+    let schema: Value = serde_json::from_str(SCHEMA).assert_value();
+    assert!(!jsonschema::draft202012::new(&schema)
+        .assert_value()
+        .is_valid(&raw));
+}
+
+#[test]
+fn bundled_config_supports_the_configured_local_providers() {
     assert_schema_valid(BUNDLED);
     let (config, _) = load_without_errors(BUNDLED);
-    assert!(!config.policies.allow_local_anthropic);
-    assert!(!config.executables["claude"].local_enabled);
-    for (id, node) in &config.nodes {
-        if node.runner == "local" {
-            assert!(
-                !node
-                    .providers
-                    .iter()
-                    .any(|id| id.eq_ignore_ascii_case("anthropic")),
-                "local node {id} advertises Anthropic"
-            );
-        }
-    }
-    for node in &config.roles["claude"].nodes {
-        assert_ne!(config.nodes[node].runner, "local", "Claude allows {node}");
-    }
+    assert!(config.executables["claude"].local_enabled);
+    assert_eq!(config.roles["claude"].default.node, "local");
+    assert!(config.nodes["local"]
+        .providers
+        .iter()
+        .any(|id| id == "anthropic"));
+}
+
+#[test]
+fn undefined_policy_fields_are_rejected_by_schema_and_loader() {
+    let mut config: Value = serde_json::from_slice(BUNDLED).assert_value();
+    config["policies"]["unexpectedOption"] = json!(true);
+    let schema: Value = serde_json::from_str(SCHEMA).assert_value();
+    assert!(!jsonschema::draft202012::new(&schema)
+        .assert_value()
+        .is_valid(&config));
+    assert!(serde_json::from_value::<AliasConfig>(config.clone()).is_err());
+    let issues = load_config(&serde_json::to_vec(&config).assert_value())
+        .err()
+        .assert_value();
+    assert!(issues.iter().any(
+        |issue| issue.path == "/policies/unexpectedOption" && issue.level == IssueLevel::Error
+    ));
 }
 
 #[test]
 fn d2_evidence_backfill_validates_resolves_and_previews() {
     let temp = tempfile::tempdir().assert_value();
     let program = dunce::canonicalize(env::current_exe().assert_value()).assert_value();
-    let script = temp.path().join("simulated-bridge");
-    fs::write(&script, "").assert_value();
 
     let mut raw: Value = serde_json::from_str(BASELINE).assert_value();
     let evidence = [
-        ("hydrogen", "low", "local"),
-        ("opus", "xhigh", "mac-bridge@mac-1"),
-        ("sol", "xhigh", "local"),
+        ("hydrogen", "low", "node:local"),
+        ("opus", "xhigh", "node:remote-a"),
+        ("sol", "xhigh", "node:local"),
     ];
     for (alias, effort, via) in evidence {
         raw["aliases"][alias]["efforts"][effort]["verified"] = json!("live");
         raw["aliases"][alias]["efforts"][effort]["verifiedVia"] = json!(via);
     }
-    raw["roles"]["codex"]["default"] = json!({"alias":"sol","effort":"xhigh","node":"local-win"});
+    raw["roles"]["codex"]["default"] = json!({"alias":"sol","effort":"xhigh","node":"local"});
     raw["routing"]["tiers"]["L2"]["codex"] = json!({"alias":"sol","effort":"xhigh"});
 
     // Use local files for command discovery; the test does not launch a CLI.
     raw["executables"]["agy"]["command"] = json!(program);
     raw["executables"]["codex"]["command"] = json!(program);
-    let bridge = &mut raw["runners"]["mac-bridge"];
-    bridge["command"] = json!(program);
-    bridge["scriptPath"] = json!(script);
-    bridge["timeoutSec"] = json!(1980);
-    bridge["probe"]["timeoutSec"] = json!(45);
-    bridge["probe"]["verified"] = json!("live");
-    bridge["invoke"]["verified"] = json!("live");
-    let create_args = bridge["invoke"]["createArgs"].as_array_mut().assert_value();
-    let len = create_args.len();
-    create_args.swap(len - 2, len - 1);
+    raw["runners"]["test-remote"]["timeoutSec"] = json!(1980);
 
     let path = temp.path().join("model-aliases.json");
     fs::write(&path, serde_json::to_vec(&raw).assert_value()).assert_value();
@@ -139,7 +154,7 @@ fn d2_evidence_backfill_validates_resolves_and_previews() {
             "opus",
             Effort::Xhigh,
             "claude-opus-5-5",
-            RunnerKind::MacBridge,
+            RunnerKind::from("test-remote"),
         ),
         (
             Role::Codex,
@@ -172,7 +187,7 @@ fn d2_evidence_backfill_validates_resolves_and_previews() {
             .chain(&warnings)
             .any(|warning| warning.contains("pending verification")
                 || warning.contains("not been tested live")));
-        if runner == RunnerKind::MacBridge {
+        if runner == RunnerKind::from("test-remote") {
             assert_eq!(resolved.timeout, Duration::from_secs(1980));
             assert_eq!(preview.prompt_delivery, "file-ref");
         }
@@ -232,14 +247,14 @@ fn strip_floor_is_case_insensitive_and_json_only_extends_it() {
         "patterns": ["*_api_key", "TEAM_*_TOKEN"],
         "names": ["anthropic_auth_token", "EXTRA_SECRET"]
     });
-    config["runners"]["mac-bridge"]["env"]["set"] = json!({"TEAM_a_token": "secret"});
+    config["runners"]["test-remote"]["env"]["set"] = json!({"TEAM_a_token": "secret"});
     match load_config(&serde_json::to_vec(&config).assert_value()) {
         Err(issues) => assert!(issues
             .iter()
-            .any(|issue| issue.rule == "V-18" && issue.path == "/runners/mac-bridge/env/set")),
+            .any(|issue| issue.rule == "V-18" && issue.path == "/runners/test-remote/env/set")),
         Ok(_) => panic!("additional strip patterns must be enforced"),
     }
-    config["runners"]["mac-bridge"]["env"]["set"] = json!({});
+    config["runners"]["test-remote"]["env"]["set"] = json!({});
     config["notes"] = json!("a root note");
     config["roles"]["notes"] = json!("a map note");
     config["executables"]["agy"]["invoke"]["prompt"]["notes"] = json!("a nested note");

@@ -32,7 +32,7 @@ import { resetAliasesStore, useAliasesStore } from '../../../state/aliases';
 import { bootOnce, resetBoot } from '../../../state/boot';
 import { resetChatStore, useChatStore } from '../../../state/chat';
 import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
-import { resetComposerStore } from '../../../state/composer';
+import { REMOTE_CLAUDE_TARGET_ID, resetComposerStore } from '../../../state/composer';
 import { resetOrchestrationStore } from '../../../state/orchestration';
 import { useProjectWriteLockStore } from '../../../state/projectWriteLock';
 import { resetWorkspaceStore, useWorkspaceStore } from '../../../state/projects';
@@ -78,7 +78,7 @@ const PROJECT: Project = {
   uiCollapsed: false,
   sortOrder: 0,
   createdAt: 0,
-  bridgeProjectId: 'arr-m1',
+  remoteProjectId: 'arr-m1',
 };
 
 const SESSION: SessionSummary = {
@@ -110,11 +110,12 @@ function cliEntry(executable: string): CliStatus {
   };
 }
 
+/** 中立的远端节点样本（经缺省远端传输 ssh 接入，承载 claude）。 */
 function nodeStatus(overrides: Partial<NodeStatus> = {}): NodeStatus {
   return {
-    id: 'mac-1',
-    display: 'mac-1',
-    runner: 'mac-bridge',
+    id: 'remote-mac-a',
+    display: 'remote-mac-a',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: ['claude'],
@@ -126,7 +127,7 @@ function nodeStatus(overrides: Partial<NodeStatus> = {}): NodeStatus {
   };
 }
 
-const LOCAL_NODE = nodeStatus({ id: 'local-win', display: 'Local Win', runner: 'local', agents: ['agy', 'codex'] });
+const LOCAL_NODE = nodeStatus({ id: 'local', display: 'Local', runner: 'local', agents: ['agy', 'codex'] });
 
 /** M2 后端的设置（恒带 review / routeMode / routePins）。 */
 function m2Settings(debugDirectTarget: boolean, overrides: Partial<Settings> = {}): Settings {
@@ -177,7 +178,6 @@ const CODEX_EXECUTABLE: ExecutableView = {
   enabled: true,
   localEnabled: true,
   localDisabledReason: null,
-  bridgeAgent: null,
   supportsProviders: ['openai'],
 };
 
@@ -194,7 +194,7 @@ function aliasSnapshot(sandboxWrite: VerifiedLevel | null): AliasSnapshot {
     sourceSha256: 'a'.repeat(64),
     loadedAt: 0,
     issues: [],
-    policies: { allowLocalAnthropic: false, envStripPatterns: [], envStripNames: [] },
+    policies: { envStripPatterns: [], envStripNames: [] },
     limits: {
       maxPromptBytes: LIMITS.maxPromptBytes,
       defaultTimeoutSec: 1920,
@@ -208,8 +208,8 @@ function aliasSnapshot(sandboxWrite: VerifiedLevel | null): AliasSnapshot {
         providers: ['openai'],
         aliases: ['sol'],
         efforts: ['high'],
-        nodes: ['local-win'],
-        default: { alias: 'sol', effort: 'high', node: 'local-win' },
+        nodes: ['local'],
+        default: { alias: 'sol', effort: 'high', node: 'local' },
         available: true,
         unavailableReason: null,
       },
@@ -238,10 +238,10 @@ function preview(level: 'L1' | 'L2' | 'L3', scoreX10: number, claudeAdjustment: 
   return {
     triage: { level, scoreX10, reasons: ['命中 架构 +2.1'], band: 'clear', llmReviewed: false, llmSpanId: null },
     route: [
-      { role: 'controller', alias: 'hydrogen', effort: 'low', node: 'local-win', runner: 'local', source: 'default', adjustment: null },
-      { role: 'claude', alias: 'opus', effort: 'high', node: 'mac-1', runner: 'mac-bridge', source: 'tier', adjustment: claudeAdjustment },
-      { role: 'gemini', alias: 'carbon', effort: 'high', node: 'local-win', runner: 'local', source: 'tier', adjustment: null },
-      { role: 'codex', alias: 'sol', effort: 'high', node: 'local-win', runner: 'local', source: 'tier', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'controller', alias: 'hydrogen', effort: 'low', node: 'local', runner: 'local', source: 'default', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'claude', alias: 'opus', effort: 'high', node: 'remote-mac-a', runner: 'ssh', source: 'tier', adjustment: claudeAdjustment },
+      { slot: null, seat: null, adjustments: [], role: 'gemini', alias: 'carbon', effort: 'high', node: 'local', runner: 'local', source: 'tier', adjustment: null },
+      { slot: null, seat: null, adjustments: [], role: 'codex', alias: 'sol', effort: 'high', node: 'local', runner: 'local', source: 'tier', adjustment: null },
     ],
     issues: [],
   };
@@ -264,7 +264,7 @@ function renderComposer({ settings = m2Settings(false), extra = null }: RenderOp
   useChatStore.setState({ sessionId: SESSION.id, status: 'ready', turns: [], latestSpans: {} });
   useCliStatusStore.setState({
     status: 'ready',
-    cli: [cliEntry('agy'), cliEntry('codex'), cliEntry('mac-bridge')],
+    cli: [cliEntry('agy'), cliEntry('codex'), cliEntry('ssh')],
     nodes: [LOCAL_NODE, nodeStatus()],
     cliError: null,
     nodesError: null,
@@ -501,14 +501,14 @@ describe('M2 Composer · 中控实时评估条（orch_triage_preview）', () => 
     expect(bar.getAttribute('data-status')).toBe('ready');
     expect(screen.getByTestId('composer-triage-level').textContent).toBe('L2 标准（6.8/10）');
     expect(screen.getByTestId('composer-triage-route').textContent).toBe(
-      'Claude (opus·high) + Gemini (carbon·high) + Codex (sol·high)',
+      '规划 (opus·high) + 审查 (carbon·high) + 执行 (sol·high)',
     );
     const meter = bar.querySelector('[role="meter"]');
     expect(meter?.getAttribute('aria-valuetext')).toBe('6.8/10');
     expect(meter?.getAttribute('aria-valuenow')).toBe('6.8');
     const warns = screen.getByTestId('composer-triage-warns');
     expect(warns.textContent).toContain('⚠');
-    expect(warns.textContent).toContain('Claude 回落');
+    expect(warns.textContent).toContain('规划 回落');
     expect(warns.textContent).toContain(ADJUSTMENT);
 
     // 清空草稿：不发请求，评估条回到 idle
@@ -758,9 +758,10 @@ describe('M2 Composer · 发送方式（编排 / 中控直答）与路由模式'
     fireEvent.click(radio('快速直答'));
     fireEvent.click(screen.getByRole('button', { name: /调试直连目标/ }));
     const options = within(screen.getByRole('listbox', { name: '调试直连目标' })).getAllByRole('option');
-    expect(options.map((o) => o.getAttribute('data-target'))).toEqual(['controller', 'gemini', 'codex', 'claude@mac-1']);
+    expect(options.map((o) => o.getAttribute('data-target'))).toEqual(['controller', 'gemini', 'codex', REMOTE_CLAUDE_TARGET_ID]);
+    expect(REMOTE_CLAUDE_TARGET_ID).toBe('claude@remote');
     fireEvent.click(options[2]);
-    expect(screen.getByTestId('composer-target').textContent).toContain('Codex');
+    expect(screen.getByTestId('composer-target').textContent).toContain('直连执行');
 
     type('评估导出接口');
     fireEvent.keyDown(textbox(), { key: 'Enter' });
@@ -786,7 +787,7 @@ describe('M2 Composer · 发送方式（编排 / 中控直答）与路由模式'
   });
 
   it('路由「手动」：写入 settings_update{routeMode}，显示 pin 摘要芯片与画布配置提示，可一键跳到编排画布；orch_start 携带 mode / pins', async () => {
-    const pins = { claude: { alias: 'opus', effort: 'high' as const, node: 'mac-1' } };
+    const pins = { claude: { alias: 'opus', effort: 'high' as const, node: 'remote-mac-a' } };
     fake.ipc.settingsUpdate.mockImplementation(async (patch: Partial<Settings>) => ({
       ...m2Settings(false, { routePins: pins }),
       ...patch,
@@ -800,7 +801,7 @@ describe('M2 Composer · 发送方式（编排 / 中控直答）与路由模式'
     expect(radio('手动').getAttribute('aria-checked')).toBe('true');
     expect(fake.ipc.settingsUpdate).toHaveBeenCalledWith({ routeMode: 'manual' });
     const summary = screen.getByTestId('composer-pins');
-    expect(within(summary).getByText('Claude · opus·high @ mac-1')).toBeTruthy();
+    expect(within(summary).getByText('规划 · opus·high @ remote-mac-a')).toBeTruthy();
     expect(within(summary).getByText('具体节点 / 别名参数请在「编排画布」节点抽屉中配置')).toBeTruthy();
 
     await waitFor(() => expect(screen.getByTestId('composer-route-mode').className).not.toContain('is-saving'));

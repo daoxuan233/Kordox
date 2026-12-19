@@ -144,7 +144,7 @@ async fn registration_canonicalizes_and_restores_the_original_row() {
     assert_eq!(project.name, "CaseProject");
 
     let updated = f.update(&project.id, json!({
-        "name": "Renamed", "uiCollapsed": true, "sortOrder": -5, "bridgeProjectId": "sync:case_01.test-v2"
+        "name": "Renamed", "uiCollapsed": true, "sortOrder": -5, "remoteProjectId": "sync:case_01.test-v2"
     })).await.assert_value();
     assert_eq!(updated.name, "Renamed");
     assert!(updated.ui_collapsed);
@@ -177,7 +177,7 @@ async fn registration_canonicalizes_and_restores_the_original_row() {
     assert_eq!(restored.id, project.id);
     assert_eq!(restored.created_at, project.created_at);
     assert_eq!(restored.name, "CaseProject");
-    assert_eq!(restored.bridge_project_id, updated.bridge_project_id);
+    assert_eq!(restored.remote_project_id, updated.remote_project_id);
     assert_eq!(f.storage.list_projects(true).await.assert_value().len(), 1);
     assert_eq!(f.service.list(&f.storage).await.assert_value().len(), 1);
 }
@@ -214,7 +214,7 @@ async fn registration_matches_windows_case_variants_even_when_sqlite_does_not() 
 }
 
 #[tokio::test]
-async fn project_update_preserves_bridge_patch_tristate_and_validates_the_entire_id() {
+async fn project_update_preserves_remote_patch_tristate_and_validates_the_entire_id() {
     let f = Fixture::new();
     let id = f.register(&f.root).await.assert_value().id;
     let valid = format!("Az0._:-{}", "a".repeat(121));
@@ -227,25 +227,25 @@ async fn project_update_preserves_bridge_patch_tristate_and_validates_the_entire
         &"x".repeat(129),
     ] {
         assert_eq!(
-            error_code(f.update(&id, json!({"bridgeProjectId": invalid})).await),
+            error_code(f.update(&id, json!({"remoteProjectId": invalid})).await),
             ErrorCode::InvalidArgument
         );
     }
     let added = f
-        .update(&id, json!({"bridgeProjectId": valid}))
+        .update(&id, json!({"remoteProjectId": valid}))
         .await
         .assert_value();
-    assert_eq!(added.bridge_project_id.as_deref(), Some(valid.as_str()));
+    assert_eq!(added.remote_project_id.as_deref(), Some(valid.as_str()));
     let omitted = f
         .update(&id, json!({"uiCollapsed": true}))
         .await
         .assert_value();
-    assert_eq!(omitted.bridge_project_id, added.bridge_project_id);
+    assert_eq!(omitted.remote_project_id, added.remote_project_id);
     let cleared = f
-        .update(&id, json!({"bridgeProjectId": null}))
+        .update(&id, json!({"remoteProjectId": null}))
         .await
         .assert_value();
-    assert!(cleared.bridge_project_id.is_none());
+    assert!(cleared.remote_project_id.is_none());
 }
 
 #[tokio::test]
@@ -409,6 +409,8 @@ async fn sessions_are_filtered_by_both_archives_and_detail_orders_turns() {
         span_ids.push(
             f.storage
                 .create_span(NewSpan {
+                    slot: None,
+                    seat: None,
                     turn_id: turn_id.clone(),
                     parent_span_id: None,
                     role: Role::Controller,

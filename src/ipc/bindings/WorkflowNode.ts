@@ -3,4 +3,4 @@ import type { NodeBinding } from "./NodeBinding";
 import type { WorkflowNodeKind } from "./WorkflowNodeKind";
 import type { WriteScope } from "./WriteScope";
 
-export type WorkflowNode = { id: string, label: string, kind: WorkflowNodeKind, roleSlot: string | null, writePermission: WriteScope, promptTemplate: string, binding: NodeBinding | null, x: number, y: number, };
+export type WorkflowNode = { id: string, label: string, kind: WorkflowNodeKind, slot: string | null, writePermission: WriteScope, promptTemplate: string, binding: NodeBinding | null, x: number, y: number, };

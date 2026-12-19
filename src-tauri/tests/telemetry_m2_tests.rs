@@ -154,7 +154,7 @@ fn span(
          executable,model_alias,cli_model,effort,exec_node,runner,aliases_revision,
          parser_caps_json,state,queued_at,dispatched_at,started_at,ended_at)
          SELECT ?1,session_id,id,?3,'gemini','google','agy','alias','model','medium',
-         'local-win','local','v1',?4,?5,0,?6,?7,?8 FROM turns WHERE id=?2",
+         'local','local','v1',?4,?5,0,?6,?7,?8 FROM turns WHERE id=?2",
         params![
             id,
             turn,

@@ -12,14 +12,30 @@
  *
  * 数据：run 从 useOrchestrationStore 订阅（orch:run 按 rev 合并）；store 未命中时按需 loadRun(runId)
  * （chat.ts 的快照落定时也会对状态不一致的 run 触发 loadRun，二者由 store 的 pending 表去重）。
+ *
+ * M1-F01（入口 JS 预算）：DecisionCard 与 ProposalCompareCard 经 React.lazy 拆成独立 chunk（挂载判定
+ * hasProposalData 在 orchMeta.ts，不把卡片本体拉回入口）。运行中的编排、首个决策卡或提案数据到达时即预取；
+ * chunk 未就绪时显示同壳骨架屏（role="status" + aria-busy="true"，复用入口内的卡片外壳样式，避免对话流跳动）。
  */
 
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type LazyExoticComponent,
+} from 'react';
 import { LayoutDashboard, Pause, Square, TriangleAlert, Workflow } from 'lucide-react';
 import { Icon } from '../Icon';
 import {
   isActiveSpanState,
   isTerminalOrchestrationState,
+  type DecisionView,
   type OrchInterruptReq,
   type OrchTurnRef,
   type OrchestrationRunView,
@@ -31,10 +47,12 @@ import { useOrchestrationStore } from '../../state/orchestration';
 import { useUiStore } from '../../state/ui';
 import { toAppError } from '../../ipc/errors';
 import { toast } from '../../state/toast';
-import { BridgeConfirmation } from '../common/BridgeConfirmation';
+import { ConfirmGate } from '../common/ConfirmGate';
 import { confirmationCopy } from '../common/confirmationCopy';
+import { ErrorBoundary } from '../common/ErrorBoundary';
+import { lazyChunk } from '../common/lazyChunk';
+import type { DecisionCard as DecisionCardPanel } from './DecisionCard';
 import { ReplayExport } from '../drawer/ReplayExport';
-import { DecisionCard } from './DecisionCard';
 import { MarkdownView } from './MarkdownView';
 import {
   ORCH_STATE_LABEL,
@@ -43,6 +61,7 @@ import {
   ctrlHeadline,
   findCard,
   gateSummary,
+  hasProposalData,
   orchStateTone,
   outputTally,
   phaseLine,
@@ -53,10 +72,89 @@ import {
   triageFact,
   triageHeadline,
 } from './orchMeta';
-import { ProposalCompareCard, hasProposalData } from './ProposalCompareCard';
 import { TaskFlowCard } from './TaskFlowCard';
 import { TraceAccordion } from './TraceAccordion';
 import { UserTurnCard } from './UserTurnCard';
+
+/* ───────────────────────── 懒加载卡片（M1-F01） ───────────────────────── */
+
+const decisionCardChunk = lazyChunk(() => import('./DecisionCard'));
+const proposalCardChunk = lazyChunk(() => import('./ProposalCompareCard'));
+
+/**
+ * 决策卡分包加载或渲染失败只降级该卡（卡片级错误边界，不冒泡到主工作区）。React.lazy 会永久缓存失败结果，
+ * 因此加载失败时换上一个新的懒加载实例（lazyChunk 已清空失败缓存，新实例会重新发起导入）；
+ * 加载成功后实例保持不变，已渲染的决策卡不会被重新挂载。
+ */
+function lazyDecisionCard(): LazyExoticComponent<typeof DecisionCardPanel> {
+  const attempt: LazyExoticComponent<typeof DecisionCardPanel> = lazy(() =>
+    decisionCardChunk.load().then(
+      (mod) => ({ default: mod.DecisionCard }),
+      (error: unknown) => {
+        if (DecisionCard === attempt) DecisionCard = lazyDecisionCard();
+        throw error;
+      },
+    ),
+  );
+  return attempt;
+}
+let DecisionCard = lazyDecisionCard();
+
+/** 在渲染时读取当前的懒加载实例：错误边界「重试渲染」重新挂载本组件，即换用加载失败后新建的实例。 */
+function DecisionCardSlot(props: ComponentProps<typeof DecisionCardPanel>) {
+  return <DecisionCard {...props} />;
+}
+const ProposalCompareCard = lazy(() =>
+  proposalCardChunk.load().then((mod) => ({ default: mod.ProposalCompareCard })),
+);
+
+/** 预取决策卡 chunk（幂等，失败静默）。 */
+export function preloadDecisionCard(): void {
+  decisionCardChunk.preload();
+}
+
+/** 预取双提案对比卡 chunk（幂等，失败静默）。 */
+export function preloadProposalCompareCard(): void {
+  proposalCardChunk.preload();
+}
+
+/**
+ * 决策卡骨架：沿用 .decision-card 外壳（chat.css，入口内）与入口骨架块；`.decision-card.is-loading` 设有 min-height，
+ * 高度贴近回执态卡片，chunk 到达替换为真卡片时不跳动（M1-F01 R1 m5）。
+ */
+function DecisionCardSkeleton({ decision }: { decision: DecisionView }) {
+  return (
+    <article
+      className={`decision-card kind-${decision.kind} state-${decision.state} is-loading`}
+      role="status"
+      aria-busy="true"
+      data-decision-skeleton={decision.id}
+    >
+      <span className="sr-only">正在加载决策卡…</span>
+      <div className="dc-head" aria-hidden="true">
+        <span className="skeleton-block sq" />
+        <span className="skeleton-block line" />
+      </div>
+      <span className="skeleton-block ts-card" aria-hidden="true" />
+    </article>
+  );
+}
+
+/**
+ * 双提案对比卡骨架：沿用 .proposal-compare 外壳与折叠头（卡片缺省折叠）；`.proposal-compare.is-loading` 设有
+ * min-height，占住折叠态卡片的高度（M1-F01 R1 m5）。
+ */
+function ProposalCompareSkeleton() {
+  return (
+    <section className="proposal-compare is-loading" role="status" aria-busy="true" data-proposal-skeleton="true">
+      <span className="sr-only">正在加载双提案对比…</span>
+      <div className="pc-toggle" aria-hidden="true">
+        <span className="skeleton-block sq" />
+        <span className="skeleton-block line" />
+      </div>
+    </section>
+  );
+}
 
 function FactStrip({ run }: { run: OrchestrationRunView }) {
   const adjustments = routeAdjustments(run);
@@ -112,7 +210,7 @@ function RunInterruptControls({ run, spans }: { run: OrchestrationRunView; spans
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const subordinateHint = '仅中止 Codex / Gemini 子进程，保留 Claude 规划与已落盘文件，暂停等待决策';
+  const subordinateHint = '仅中止执行 / 审查席位的子进程，保留规划席位与已落盘文件，暂停等待决策';
   // Backend matches live subordinate spans, even during planning or an earlier decision.
   const hasSubordinates = run.steps.some((step) => {
     if (!step.spanId || (step.role !== 'codex' && step.role !== 'gemini') || step.state !== 'running') return false;
@@ -161,10 +259,12 @@ function RunInterruptControls({ run, spans }: { run: OrchestrationRunView; spans
         </button>
       </div>
       {armed && (
-        <BridgeConfirmation
+        <ConfirmGate
           action="中控全停"
           target={run.id}
           impact="将停止整个编排，已落盘的有效产出保留。"
+          risk="正在运行的全部步骤会立即中止，未完成的步骤不会自动恢复。"
+          danger
           busy={busy}
           onCancel={() => setArmed(false)}
           onConfirm={() => interrupt('whole_run')}
@@ -202,6 +302,16 @@ export const OrchestrationTurn = memo(function OrchestrationTurn({ turn, orchest
   const report = terminal ? reportText(turn, run, spans) : null;
   const progress = run ? stepProgress(run) : null;
   const decisions = useMemo(() => (run ? sortDecisions(run.decisions) : []), [run]);
+  const showProposal = run !== null && hasProposalData(run);
+
+  // M1-F01：运行中的编排随时可能产出决策 / 提案——提前预取两张卡的 chunk；历史 turn 在首个决策卡或提案数据
+  // 出现时预取（与 React.lazy 共用同一次加载，幂等）。
+  const live = run !== null && !terminal;
+  const hasDecisions = decisions.length > 0;
+  useEffect(() => {
+    if (live || hasDecisions) preloadDecisionCard();
+    if (live || showProposal) preloadProposalCompareCard();
+  }, [live, hasDecisions, showProposal]);
 
   return (
     <li
@@ -268,22 +378,29 @@ export const OrchestrationTurn = memo(function OrchestrationTurn({ turn, orchest
         {run && decisions.length > 0 && (
           <div className="decision-list" aria-label="决策卡">
             {decisions.map((decision) => (
-              <DecisionCard
-                key={decision.id}
-                run={run}
-                decision={decision}
-                card={findCard(run, decision.taskCardId)}
-                anchor={
-                  decision.anchorSpanId === null
-                    ? null
-                    : (spans.find((span) => span.id === decision.anchorSpanId) ?? null)
-                }
-              />
+              <ErrorBoundary key={decision.id} name="决策卡">
+                <Suspense fallback={<DecisionCardSkeleton decision={decision} />}>
+                  <DecisionCardSlot
+                    run={run}
+                    decision={decision}
+                    card={findCard(run, decision.taskCardId)}
+                    anchor={
+                      decision.anchorSpanId === null
+                        ? null
+                        : (spans.find((span) => span.id === decision.anchorSpanId) ?? null)
+                    }
+                  />
+                </Suspense>
+              </ErrorBoundary>
             ))}
           </div>
         )}
 
-        {run && hasProposalData(run) && <ProposalCompareCard run={run} spans={spans} />}
+        {run && showProposal && (
+          <Suspense fallback={<ProposalCompareSkeleton />}>
+            <ProposalCompareCard run={run} spans={spans} />
+          </Suspense>
+        )}
 
         {run && run.taskCards.length > 0 && (
           <div className="task-flow-list" aria-label="任务卡流转">

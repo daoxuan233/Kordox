@@ -13,10 +13,10 @@ const edge = { runId: 'orch-1', state: 'execution', level: 'L3', pendingDecision
 function span(overrides: Partial<SpanView> = {}): SpanView {
   return {
     id: 'main', sessionId: 's-1', turnId: 't-1', parentSpanId: null, role: 'controller', provider: 'google',
-    executable: 'agy', modelAlias: 'hydrogen', cliModel: 'mock', effort: 'low', execNode: 'local-win', runner: 'local',
+    executable: 'agy', modelAlias: 'hydrogen', cliModel: 'mock', effort: 'low', execNode: 'local', runner: 'local',
     state: 'running', queuedAt: 0, startedAt: 2, endedAt: null, exitCode: null, errorCode: null, errorMessage: null,
     finalText: null, transcriptLines: 0, transcriptSha256: null,
-    parserCaps: { file: true, mcp: true, skill: false, usage: true, duration: true }, remoteTaskId: null,
+    parserCaps: { file: true, mcp: true, skill: false, usage: true, duration: true }, remoteJobId: null,
     remoteState: null, rev: 1, ...overrides,
   };
 }

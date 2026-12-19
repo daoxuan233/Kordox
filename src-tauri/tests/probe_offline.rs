@@ -1,5 +1,13 @@
+#![cfg(feature = "mod-drivers")]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![forbid(unsafe_code)]
+#[path = "support/exec.rs"]
+mod exec;
+
+#[path = "../../crates/arr-kernel/tests/support/policy.rs"]
+mod policy_fixture;
+use policy_fixture::PolicyFixture as _;
+
 #[path = "../../tools/test_support/mod.rs"]
 mod test_support;
 use test_support::AssertValue as _;
@@ -43,8 +51,9 @@ impl Doctor {
             sandbox_work_dir: data.join("sandbox-work"),
         };
         let mut raw: Value = serde_json::from_str(CONFIG).assert_value();
-        // Even a regression must never discover the actual disabled CLI in this test.
-        raw["executables"]["claude"]["command"] = json!(data.join("must-not-run.exe"));
+        raw["executables"]["claude"]["localEnabled"] = json!(false);
+        raw["roles"]["claude"]["nodes"] = json!([]);
+        raw["roles"]["claude"]["default"]["node"] = json!("");
         config(&mut raw);
         fs::write(&paths.aliases_path, serde_json::to_vec(&raw).assert_value()).assert_value();
         let registry = ModelAliasRegistry::watch(&paths.aliases_path, |_| {});
@@ -55,7 +64,8 @@ impl Doctor {
         );
         let storage = Storage::init(&paths).assert_value();
         storage
-            .update_policy(PolicyUpdateReq {
+            .confirm_policy(PolicyUpdateReq {
+                confirm: None,
                 id: PolicyPresetId::Strict,
                 rules: None,
                 passthrough_allowlist: None,
@@ -126,7 +136,7 @@ fn replay(raw: &mut Value) {
 }
 
 #[tokio::test]
-async fn replay_records_doctor_results_but_never_claude() {
+async fn replay_records_doctor_results_only_for_enabled_local_executables() {
     let doctor = Doctor::new(replay).await;
     assert!(probe::status(&doctor.registry, &doctor.storage)
         .await
@@ -134,9 +144,11 @@ async fn replay_records_doctor_results_but_never_claude() {
         .iter()
         .all(|row| row.last_probe_at.is_none()));
     let passive = probe::refresh(
+        &exec::services(),
         &doctor.registry,
         &doctor.storage,
         CliProbeReq {
+            confirm: None,
             live: false,
             executables: None,
         },
@@ -181,9 +193,11 @@ async fn replay_records_doctor_results_but_never_claude() {
     assert!(!detail.to_string().contains("doctor-secret"));
 
     let live = probe::refresh(
+        &exec::services(),
         &doctor.registry,
         &doctor.storage,
         CliProbeReq {
+            confirm: None,
             live: true,
             executables: None,
         },
@@ -249,19 +263,25 @@ async fn replay_records_doctor_results_but_never_claude() {
     assert_eq!(status("agy").state, CliState::Error);
     assert_eq!(status("codex").state, CliState::Ready);
     assert!(!status("claude").local_enabled);
-    assert_eq!(status("claude").disabled_reason.as_deref(), Some("U-01"));
+    assert_eq!(
+        status("claude").disabled_reason.as_deref(),
+        Some("Disabled")
+    );
     assert!(status("claude").resolved_path.is_none());
     assert!(status("claude").last_probe_at.is_none());
 
     for live in [false, true] {
         let req = CliProbeReq {
+            confirm: None,
             live,
             executables: Some(vec!["claude".into(), "disabled-local".into()]),
         };
-        assert!(probe::refresh(&doctor.registry, &doctor.storage, req)
-            .await
-            .assert_value()
-            .is_empty());
+        assert!(
+            probe::refresh(&exec::services(), &doctor.registry, &doctor.storage, req)
+                .await
+                .assert_value()
+                .is_empty()
+        );
     }
     assert_eq!(doctor.rows("claude"), 0);
     assert_eq!(doctor.rows("disabled-local"), 0);
@@ -269,25 +289,40 @@ async fn replay_records_doctor_results_but_never_claude() {
 }
 
 #[tokio::test]
-async fn denied_program_path_cannot_be_launched_under_an_enabled_id() {
-    let doctor = Doctor::new(|raw| {
-        replay(raw);
-        raw["executables"]["claude"]["command"] = raw["executables"]["codex"]["command"].clone();
-    })
-    .await;
+async fn placement_denies_an_explicit_probe_before_launch() {
+    let doctor = Doctor::new(replay).await;
+    doctor.storage.confirm_policy(PolicyUpdateReq {
+        confirm: None,
+        id: PolicyPresetId::Custom,
+        rules: Some(serde_json::from_value(json!({"placementRules":[{
+            "id":"block-local-probe", "enabled":true, "selector":{"executable":"codex","deviceScope":"local"},
+            "effect":"deny", "origin":"user",
+        }]})).assert_value()),
+        passthrough_allowlist: None,
+    }).await.assert_value();
     let req = CliProbeReq {
+        confirm: None,
         live: true,
         executables: Some(vec!["codex".into()]),
     };
-    let result = probe::refresh(&doctor.registry, &doctor.storage, req)
+    let result = probe::refresh(&exec::services(), &doctor.registry, &doctor.storage, req)
         .await
         .assert_value();
     assert_eq!(
         result[0].error_code.as_deref(),
-        Some("LOCAL_ANTHROPIC_FORBIDDEN")
+        Some("PLACEMENT_RULE_DENIED")
     );
     assert!(result[0].version.is_none());
-    assert_eq!(doctor.rows("claude"), 0);
+    let record = doctor
+        .storage
+        .latest_cli_probe("codex", Some(true))
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(
+        record.probe.detail.assert_value()["placement"]["ruleId"],
+        "block-local-probe"
+    );
 }
 
 #[tokio::test]
@@ -300,9 +335,11 @@ async fn over_budget_does_not_start_or_record_probes() {
     })
     .await;
     let error = probe::refresh(
+        &exec::services(),
         &doctor.registry,
         &doctor.storage,
         CliProbeReq {
+            confirm: None,
             live: true,
             executables: None,
         },
@@ -318,6 +355,36 @@ async fn over_budget_does_not_start_or_record_probes() {
 
 #[cfg(windows)]
 #[tokio::test]
+async fn native_cli_in_ampersand_path_passes_passive_probe() {
+    use arrangement_studio::ipc::dto::ProgramKind;
+
+    let dir = tempfile::tempdir().assert_value();
+    let native = dir.path().join("R&D fixture.exe");
+    fs::copy(env::current_exe().assert_value(), &native).assert_value();
+    let doctor = Doctor::new(|raw| {
+        replay(raw);
+        raw["executables"]["codex"]["command"] = json!(native);
+    })
+    .await;
+    let result = probe::refresh(
+        &exec::services(),
+        &doctor.registry,
+        &doctor.storage,
+        CliProbeReq {
+            confirm: None,
+            live: false,
+            executables: Some(vec!["codex".into()]),
+        },
+    )
+    .await
+    .assert_value();
+    assert!(result[0].ok);
+    assert_eq!(result[0].program_kind, Some(ProgramKind::Exe));
+    assert_eq!(result[0].version.as_deref(), Some("1.5.16"));
+}
+
+#[cfg(windows)]
+#[tokio::test]
 async fn unsafe_batch_shim_is_reported_without_running() {
     use arrangement_studio::ipc::dto::ProgramKind;
 
@@ -327,15 +394,20 @@ async fn unsafe_batch_shim_is_reported_without_running() {
         fs::write(&shim, "@echo 1.5.16\r\n").assert_value();
         let doctor = Doctor::new(|raw| raw["executables"]["codex"]["command"] = json!(shim)).await;
         let req = CliProbeReq {
+            confirm: None,
             live: false,
             executables: Some(vec!["codex".into()]),
         };
-        let result = probe::refresh(&doctor.registry, &doctor.storage, req)
+        let result = probe::refresh(&exec::services(), &doctor.registry, &doctor.storage, req)
             .await
             .assert_value();
         assert_eq!(result[0].error_code.as_deref(), Some("UNSAFE_ARGUMENT"));
         assert_eq!(result[0].program_kind, Some(kind));
-        assert!(result[0].resolved_path.is_some());
+        let resolved = dunce::canonicalize(&shim).assert_value();
+        assert_eq!(
+            result[0].resolved_path.as_deref(),
+            Some(resolved.to_str().assert_value())
+        );
         assert!(result[0].version.is_none());
         assert_eq!(doctor.rows("claude"), 0);
     }

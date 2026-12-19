@@ -1,6 +1,6 @@
-pub use arr_core::ipc::events::*;
+pub use arr_kernel::ipc::events::*;
 
-use arr_core::runs::RunEvent;
+use arr_kernel::runs::RunEvent;
 use tauri::{AppHandle, Emitter};
 
 pub(crate) fn publish_run(app: &AppHandle, event: RunEvent) {
@@ -13,5 +13,14 @@ pub(crate) fn publish_run(app: &AppHandle, event: RunEvent) {
     };
     if result.is_err() {
         tracing::warn!("Could not publish run update");
+    }
+}
+
+pub fn publish_companion_status(app: &AppHandle, status: arr_kernel::ipc::dto::CompanionStatus) {
+    if app
+        .emit_to("main", COMPANION_STATUS, EventEnvelope::new(status))
+        .is_err()
+    {
+        tracing::warn!("Could not publish Companion status");
     }
 }

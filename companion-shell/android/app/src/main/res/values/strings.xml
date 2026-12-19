@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kordox</string>
+    <string name="title_activity_main">Kordox</string>
+    <string name="push_channel_name">待处理事项</string>
+    <string name="push_channel_description">只显示待你处理的事项数量，不含任何内容</string>
+</resources>

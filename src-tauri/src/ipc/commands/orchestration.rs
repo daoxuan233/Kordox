@@ -4,7 +4,8 @@ use crate::{
     error::AppError,
     ipc::dto::{
         OrchCancelReq, OrchDecideReq, OrchGetReq, OrchInterruptReq, OrchStartReq, OrchStartRes,
-        OrchTriagePreviewReq, OrchestrationRunView, TriagePreview,
+        OrchTriagePreviewReq, OrchWaitAndResumeReq, OrchestrationRunView, RunEventsPageReq,
+        RunEventsPageRes, TriagePreview,
     },
     AppState,
 };
@@ -41,7 +42,7 @@ pub async fn orch_decide(
 ) -> Result<OrchestrationRunView, AppError> {
     state
         .orchestrator
-        .decide(state.aliases.config().ok(), req)
+        .decide_as(super::desktop_owner(), state.aliases.config().ok(), req)
         .await
 }
 
@@ -56,4 +57,23 @@ pub async fn orch_interrupt(
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
     state.orchestrator.interrupt(req).await
+}
+
+#[tauri::command]
+pub async fn orch_wait_and_resume(
+    req: OrchWaitAndResumeReq,
+    state: State<'_, AppState>,
+) -> Result<OrchestrationRunView, AppError> {
+    state
+        .orchestrator
+        .wait_and_resume(state.aliases.config().ok(), req)
+        .await
+}
+
+#[tauri::command]
+pub async fn run_events_page(
+    req: RunEventsPageReq,
+    state: State<'_, AppState>,
+) -> Result<RunEventsPageRes, AppError> {
+    state.orchestrator.run_events_page(req).await
 }

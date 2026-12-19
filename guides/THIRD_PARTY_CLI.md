@@ -61,4 +61,4 @@ The [Rust DriverSpec](../crates/arr-drivers/src/drivers.rs) is the field and val
 3. Connect the nodes in execution order and configure any review gate and its approve, reject or dispute edges. Keep write steps on an executor that supports an isolated workspace and grant the required write scope.
 4. Save the workflow and select it before launching a new run in the project. Start with a small planning request, review its decisions in the board, and export a replay to inspect the selected routes and outputs.
 
-The workflow model stores a snapshot per run, so later edits to the saved template affect subsequent runs. See [workflow template types and validation](../crates/arr-core/src/orchestrator/workflow.rs).
+The workflow model stores a snapshot per run, so later edits to the saved template affect subsequent runs. See [workflow template types and validation](../crates/arr-kernel/src/orchestrator/workflow.rs).

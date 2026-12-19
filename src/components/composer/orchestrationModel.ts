@@ -5,7 +5,7 @@
  *   编排可用性按后端 Settings 判定：真实 M2 后端恒下发 review / routeMode / routePins（types.ts 注释）；
  *   只有 M1 形状的设置（三个字段都缺失）才视为不支持编排，回落中控直答并保留 M1 的全部行为。
  * - D4 审查：按钮文案「对抗审查 n/3」/「审查已关（留独立方案）」；effective(Rk) = master ∧ rk（§1.4）。
- * - 中控评估：TriagePreview 的分级标题（「L2 标准（6.8/10）」）、档位文案（「Claude (opus·high) + …」）与回落提示。
+ * - 中控评估：TriagePreview 的分级标题（「L2 标准（6.8/10）」）、档位文案（「规划 (opus·high) + …」）与回落提示。
  * - 执行方式：`sandbox` 仅当执行角色（codex）的 `profiles.sandbox-write.verified === 'live'`；AliasSnapshot 的 TS 镜像
  *   尚未暴露 profiles，这里按形状容错读取，缺失一律按「未实测」处理（宁可置灰，不放行，A2）。
  * 本文件不含任何颜色字面量与 IO。
@@ -62,8 +62,8 @@ export function effectiveSendMode(choice: SendMode | null, orchestrationSupporte
 /* ───────────────────────── D4 对抗审查 ───────────────────────── */
 
 export const REVIEW_OFF_LABEL = '审查已关（留独立方案）';
-/** D4 铁律（§1.4）：任何开关组合下都派发 Gemini 独立提案，交 Claude 综合。 */
-export const D4_IRON_RULE = '关总闸仍保留 Gemini 产出 1 份独立提案提交 Claude 综合';
+/** D4 铁律（§1.4）：任何开关组合下都派发审查席位的独立提案，交规划席位综合。 */
+export const D4_IRON_RULE = '关总闸仍保留审查席位产出 1 份独立提案提交规划席位综合';
 
 export type ReviewGateKey = 'r1' | 'r2' | 'r3';
 
@@ -74,9 +74,9 @@ export interface ReviewGateMeta {
 }
 
 export const REVIEW_GATES: readonly ReviewGateMeta[] = [
-  { key: 'r1', label: 'R1 方案互审', hint: 'Claude ↔ Gemini 互审对方提案，最多 2 轮' },
-  { key: 'r2', label: 'R2 任务卡审阅', hint: 'Gemini 逐卡审阅 Claude 签发的任务卡，最多 2 轮' },
-  { key: 'r3', label: 'R3 交付审查', hint: 'Claude 审查 Codex 沙箱产出，达上限即熔断待你拍板' },
+  { key: 'r1', label: 'R1 方案互审', hint: '规划席位 ↔ 审查席位互审对方提案，最多 2 轮' },
+  { key: 'r2', label: 'R2 任务卡审阅', hint: '审查席位逐卡审阅规划席位签发的任务卡，最多 2 轮' },
+  { key: 'r3', label: 'R3 交付审查', hint: '规划席位审查执行席位的沙箱产出，达上限即熔断待你拍板' },
 ];
 
 /** 开启的分项门禁数（与总闸无关：总闸关闭时分项保留各自取值）。 */
@@ -125,7 +125,7 @@ function routeEntry(route: readonly RouteEntryView[], role: Role): RouteEntryVie
   return route.find((entry) => entry.role === role);
 }
 
-/** 「Claude (opus·high) + Gemini (carbon·high) + Codex (sol·high)」。 */
+/** 「规划 (opus·high) + 审查 (carbon·high) + 执行 (sol·high)」（角色显示中立槽位名，见 spanMeta · ROLE_LABEL）。 */
 export function routeTierText(route: readonly RouteEntryView[]): string {
   return TIER_ROLES.flatMap((role) => {
     const entry = routeEntry(route, role);
@@ -177,7 +177,7 @@ export const EXECUTION_LABEL: Readonly<Record<ExecutionMode, string>> = {
 };
 
 /** 「沙箱试跑」置灰时的说明（§3.3）。 */
-export const SANDBOX_BLOCK_REASON = 'Codex 需先通过沙箱实测，才能开启沙箱执行';
+export const SANDBOX_BLOCK_REASON = '执行器需先通过沙箱实测，才能开启沙箱执行';
 export const SANDBOX_WRITE_PROFILE = 'sandbox-write';
 /** 执行步骤的角色（§1.1：execution 只由 codex 承担）。 */
 export const EXECUTION_ROLE: Role = 'codex';

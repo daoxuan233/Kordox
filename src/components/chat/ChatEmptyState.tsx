@@ -73,14 +73,14 @@ export function ChatEmptyState({ variant, projectName, children }: ChatEmptyStat
         <h2>新会话 · 还没有轮次</h2>
         <p>
           {projectName ? `会话属于「${projectName}」。` : ''}
-          在下方向中控下达第一条需求；Claude / Gemini / Codex 的原话会自动折叠归档，主对话只保留精炼汇报。
+          在下方向中控下达第一条需求；规划 / 审查 / 执行席位的原话会自动折叠归档，主对话只保留精炼汇报。
         </p>
         <ul className="ce-tips">
           <li>
             <code>@文件</code> 引用项目文件作为上下文（点击芯片可在右侧预览）
           </li>
           <li>会自动带上最近几轮已完成的对话作为上下文</li>
-          <li>Claude 在远端 Mac 上运行，第一次回复可能稍慢</li>
+          <li>在远端设备上运行的席位，第一次回复可能稍慢</li>
         </ul>
       </div>
     </div>

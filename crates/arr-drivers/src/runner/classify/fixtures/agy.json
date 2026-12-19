@@ -1,0 +1,32 @@
+[
+  {
+    "name": "failed_result_with_retry_after",
+    "lines": [
+      {"event":"result","result":null},
+      {"event":"step_update","step_update":{"step_type":"tool","tool_info":{"output":"Request rejected with status 429 Too Many Requests; retry after 250ms."}}},
+      {"event":"result","result":{"status":"SUCCESS","finished_reason":"error","error":"Request rejected with status 429 Too Many Requests; retry after 250ms."}},
+      {"event":"result","result":{"status":"FAILED","http_status":429}}
+    ],
+    "failure_at": 2,
+    "text_source": "terminal",
+    "expected": {"class":"rate_limited","retry_after_ms":250,"reset_at_ms":null,"window":null,"rule_id":"agy_stream_json.v1.retry_after"}
+  },
+  {
+    "name": "successful_result_discards_error_fields_and_later_failures",
+    "lines": [
+      {"event":"result","result":{"status":"SUCCESS","error":"Request rejected with status 429 Too Many Requests; retry after 250ms.","http_status":429}},
+      {"event":"result","result":{"status":"FAILED","http_status":429}}
+    ],
+    "failure_at": null,
+    "expected": null
+  },
+  {
+    "name": "localized_reset_is_not_inferred",
+    "lines": [
+      {"event":"result","result":{"provider_code":"quota_exhausted","window":"monthly","reset_at":"tomorrow at 2 PM"}}
+    ],
+    "failure_at": 0,
+    "text_source": "none",
+    "expected": {"class":"quota_exhausted","retry_after_ms":null,"reset_at_ms":null,"window":"monthly","rule_id":"structured.v1.quota_exhausted"}
+  }
+]

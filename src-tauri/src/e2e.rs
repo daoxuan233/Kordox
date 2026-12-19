@@ -4,25 +4,57 @@
 #[test]
 #[ignore = "called by zombie-check.ps1 for an isolated acceptance package"]
 fn stage_driver() -> Result<(), Box<dyn std::error::Error>> {
-    use std::{env, fs};
+    use std::env;
     let root = dunce::canonicalize(env::var("ARR_BE09_ROOT")?)?;
     let id = env::var("ARR_BE09_IDENTIFIER")?;
     assert!(id.starts_with("com.arrangement.be09."));
     assert!(root.starts_with(dunce::canonicalize(env::temp_dir())?));
-    let dist = root.join("dist");
+    let spec = serde_json::json!({"root":root, "id":id});
+    stage_script(&root.join("dist"), "be09.js", spec, DRIVER)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "called by verify-b14-p3.ps1 for an isolated acceptance package"]
+fn stage_packaged_mcp_driver() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{env, path::PathBuf};
+    let root = dunce::canonicalize(env::var("ARR_B14_P3_ROOT")?)?;
+    assert_eq!(
+        root.parent(),
+        Some(dunce::canonicalize(env::temp_dir())?.as_path())
+    );
+    let data = PathBuf::from(env::var("ARR_B14_P3_DATA")?);
+    assert!(data
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("com.arrangement.b14p3.")));
+    let spec = serde_json::json!({
+        "db":data.join("arrangement.db"),
+        "aliases":root.join("aliases.json"),
+        "control":root.join("control"),
+        "fake":root.join("fake-cli.exe"),
+        "requestId":uuid::Uuid::now_v7(),
+    });
+    stage_script(&root.join("dist"), "b14-p3.js", spec, MCP_DRIVER)
+}
+
+#[cfg(test)]
+fn stage_script(
+    dist: &std::path::Path,
+    name: &str,
+    spec: serde_json::Value,
+    driver: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::fs;
     let index = dist.join("index.html");
     let html = fs::read_to_string(&index)?;
     assert!(html.contains("</body>"));
-    let spec = serde_json::json!({"root":root, "id":id});
-    fs::write(
-        dist.join("be09.js"),
-        format!("const fixture = {spec};\n{DRIVER}"),
-    )?;
+    let script = format!("const fixture = {spec};\n{driver}");
+    fs::write(dist.join(name), script)?;
     fs::write(
         index,
         html.replace(
             "</body>",
-            "<script type=\"module\" src=\"/be09.js\"></script></body>",
+            &format!("<script type=\"module\" src=\"/{name}\"></script></body>"),
         ),
     )?;
     Ok(())
@@ -41,9 +73,9 @@ async function read(p, relPath) {
   return (await call('artifact_read', {projectId:p.id, relPath})).content;
 }
 async function session(p) { return call('session_create', {projectId:p.id}); }
-async function start(s, remote) {
-  return call('run_start', {sessionId:s.id, prompt:'Reply with only: OK', refs:remote?[]:['reply.jsonl'],
-    target:remote?{role:'claude',alias:'opus',effort:'high',node:'mac-1'}:{role:'controller',alias:'hydrogen',effort:'low'}});
+async function start(s) {
+  return call('run_start', {sessionId:s.id, prompt:'Reply with only: OK', refs:['reply.jsonl'],
+    target:{role:'controller',alias:'hydrogen',effort:'low'}});
 }
 async function finished(s, run) {
   for (let i=0;i<900;i++) {
@@ -113,15 +145,14 @@ async function scenario(c, p, q, job) {
   if (job.op==='suite') {
     const geometry=await layout();
     const sessions=[await plus(p),await plus(q)];
-    const runs=await Promise.all(sessions.map(s=>start(s,false)));
+    const runs=await Promise.all(sessions.map(start));
     const local=await Promise.all(runs.map((r,i)=>finished(sessions[i],r)));
-    const s=await session(p), remote=await finished(s,await start(s,true));
     const artifact=await call('artifact_read',{projectId:p.id,relPath:'reply.jsonl'});
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(artifact.content));
-    return {geometry,local,remote,tree:await tree([p,q]),backend:artifact.sha256,
+    return {geometry,local,tree:await tree([p,q]),backend:artifact.sha256,
       browser:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
   }
-  const s=await session(p), run=await start(s,job.remote);
+  const s=await session(p), run=await start(s);
   if (job.op==='cancel') {
     while ((await read(c,'go.txt'))!==job.nonce) await delay(80);
     await call('run_cancel',{spanId:run.spanId});
@@ -140,4 +171,35 @@ catch(e) { result={error:String(e?.message || JSON.stringify(e))}; }
 // The observer reads this dedicated mailbox read-only through SQLite, even
 // after the GUI exits. Never write to a user database or an HTTP endpoint.
 await call('session_create',{projectId:control.id,title:'be09:'+job.nonce+':'+JSON.stringify(result)});
+"#;
+
+#[cfg(all(test, windows))]
+const MCP_DRIVER: &str = r#"
+const call = (name, req) => window.__TAURI_INTERNALS__.invoke(name, req ? {req} : {});
+const windowsPath = path => path.replaceAll('/', '\\').toLowerCase();
+const info = await call('app_info');
+if (windowsPath(info.dbPath) !== windowsPath(fixture.db) ||
+    windowsPath(info.aliasesPath) !== windowsPath(fixture.aliases))
+  throw Error('Refusing to probe outside the isolated application data directory');
+
+const control = await call('project_register', {path:fixture.control, name:'B14-P3 acceptance'});
+const id = 'b14-p3-fixture';
+let result;
+try {
+  await call('driver_upsert', {enabled:true, spec:{
+    id, displayName:'Packaged MCP fixture', command:fixture.fake, defaultModel:'sample',
+    mcpInjection:{configFlag:'--mcp-config', serverName:'kordox'},
+    invoke:{baseArgs:[], promptDelivery:{mode:'stdin'}, outputParser:'plain-text'},
+    profiles:{readonly:{extraArgs:[]}},
+  }});
+  const entry = await call('exe_caps_probe', {
+    requestId:fixture.requestId, executableId:id, deviceId:'local', aliasId:null, kind:'mcp',
+  });
+  if (entry.executableId !== id || entry.deviceId !== 'local') throw Error('Wrong probe seat');
+  result = {via:entry.caps.supportsMcp.verified?.via ?? null};
+} catch (error) {
+  result = {error:String(error?.message || JSON.stringify(error))};
+}
+// Use the same read-only SQLite mailbox as the other packaged scenario.
+await call('session_create', {projectId:control.id, title:'b14-p3:'+JSON.stringify(result)});
 "#;

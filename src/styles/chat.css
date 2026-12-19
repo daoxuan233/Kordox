@@ -641,6 +641,24 @@
   background: var(--st-warn-soft);
   color: var(--text-secondary);
 }
+/* 合入审阅的就地提示（SandboxMergeReview · notice.tone）：warn = 琥珀，info = 运行蓝；
+   暗 / 亮主题均只经 tokens.css 语义变量取色（FA-01），无主题专属覆写。 */
+.remedy-note.tone-warn,
+.remedy-note.tone-info {
+  --rn-accent: var(--st-warn);
+  --rn-soft: var(--st-warn-soft);
+  align-self: flex-start;
+  padding: 6px 10px 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--rn-accent) 36%, transparent);
+  border-left: 3px solid var(--rn-accent);
+  background: var(--rn-soft);
+  color: var(--text-secondary);
+}
+.remedy-note.tone-info {
+  --rn-accent: var(--st-run);
+  --rn-soft: var(--st-run-soft);
+}
 .remedy-label {
   display: inline-flex;
   align-items: center;
@@ -660,38 +678,118 @@
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
-.bridge-task-panel {
+/* ── 远端任务面板（RemoteJobPanel）：只读回读 + 评审 / 合入二次确认 ─────────────── */
+.remote-job-panel {
   display: grid;
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.bridge-readout {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.bridge-readout pre,
-.bridge-event-list {
-  max-height: 180px;
-  overflow: auto;
-  margin: 4px 0 8px;
-}
-.bridge-readout pre {
-  padding: 6px 8px;
-  background: var(--bg-card);
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.bridge-reason {
+.remote-job-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.bridge-reason input {
+.remote-job-actions-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.remote-job-readout {
+  display: grid;
+  gap: 6px;
   min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  box-shadow: var(--highlight-top);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.remote-job-readout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.remote-job-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 14px;
+  margin: 0;
+}
+.remote-job-meta > div {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.remote-job-meta dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.remote-job-meta dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.remote-job-readout pre,
+.remote-job-events {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+}
+.remote-job-readout pre {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.remote-job-events {
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.remote-job-note {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.remote-job-reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.remote-job-reason input {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+}
+.remote-job-reason-count {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
 }
 .remedy-input:focus {
   border-color: var(--signal-border);
@@ -750,11 +848,185 @@
   margin-top: 3px;
   color: var(--st-err);
 }
-.bridge-confirm-text {
+/* ── ConfirmGate：通用二次确认 / 服务端两段式确认（档位 · 原因 · 摘要 · 风险插槽） ── */
+.confirm-gate {
+  --gate-accent: var(--st-warn);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px 10px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--gate-accent) 34%, var(--border-default));
+  border-left: 3px solid var(--gate-accent);
+  background: color-mix(in srgb, var(--gate-accent) 6%, var(--bg-card));
+  box-shadow: var(--highlight-top);
+  overflow-wrap: anywhere;
+}
+.confirm-gate.is-danger {
+  --gate-accent: var(--st-err);
+}
+.confirm-gate[aria-busy="true"] {
+  opacity: 0.92;
+}
+.confirm-gate-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+.confirm-gate-icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 3px;
+  color: var(--gate-accent);
+}
+.confirm-gate-title {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.confirm-gate-sep {
+  margin: 0 6px;
+  color: var(--text-muted);
+}
+.confirm-gate-target {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.confirm-gate-tier {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.confirm-gate-tier.tier-t2 {
+  color: var(--st-warn);
+  background: var(--st-warn-soft);
+}
+.confirm-gate-tier.tier-t3 {
+  color: var(--st-err);
+  background: var(--st-err-soft);
+}
+.confirm-gate-impact {
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
-  overflow-wrap: anywhere;
+}
+.confirm-gate-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.confirm-gate-facts > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+.confirm-gate-facts dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.confirm-gate-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.confirm-gate-reason {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--gate-accent) 16%, transparent);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+.confirm-gate-digest {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  cursor: help;
+}
+.confirm-gate-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--st-warn-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.confirm-gate-risk > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--st-warn);
+}
+.confirm-gate.is-danger .confirm-gate-risk {
+  background: var(--st-err-soft);
+}
+.confirm-gate.is-danger .confirm-gate-risk > svg {
+  color: var(--st-err);
+}
+.confirm-gate-changes {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.confirm-gate-changes li::marker {
+  color: var(--text-muted);
+}
+.confirm-gate-risk-body {
+  min-width: 0;
+}
+.confirm-gate-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.confirm-gate-ack input {
+  margin-top: 3px;
+  accent-color: var(--gate-accent);
+}
+.confirm-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+/* 提交中：按钮以 aria-disabled 保留焦点（不用物理 disabled），外观与禁用态一致 */
+.confirm-gate-actions [aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: progress;
 }
 .tc-actions,
 .tf-merge {
@@ -1736,6 +2008,15 @@
 .proposal-compare.is-d4-keep {
   border-color: var(--signal-border);
 }
+/* 骨架（OrchestrationTurn · ProposalCompareSkeleton）：占住缺省折叠态卡片的高度（8px×2 内边距 + 折叠头 + 边框），
+   chunk 到达后替换为真卡片时不出现布局跳动（M1-F01 R1 m5） */
+.proposal-compare.is-loading {
+  min-height: 44px;
+  justify-content: center;
+}
+.proposal-compare.is-loading .pc-toggle {
+  cursor: default;
+}
 .pc-toggle {
   width: 100%;
   display: flex;
@@ -2064,6 +2345,67 @@
 .task-flow-card.has-out-of-scope {
   border-color: color-mix(in srgb, var(--st-err) 42%, var(--border-default));
 }
+/* M0-F03：「带风险通过」——琥珀边框 + 卡头徽标；与越界（红）并存时越界优先 */
+.task-flow-card.has-risk:not(.has-out-of-scope) {
+  border-color: color-mix(in srgb, var(--st-warn) 46%, var(--border-default));
+}
+.risk-pass-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-weight: 700;
+  cursor: help;
+}
+.risk-pass-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.85;
+}
+.tf-risk {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--st-warn) 40%, transparent);
+  background: color-mix(in srgb, var(--st-warn-soft) 70%, transparent);
+  min-width: 0;
+}
+.tf-risk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.tf-risk-head strong {
+  color: var(--st-warn);
+}
+.tf-risk-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.tf-risk-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tf-risk-item strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.tf-risk-item span {
+  color: var(--text-muted);
+}
 .tf-head {
   display: flex;
   flex-wrap: wrap;
@@ -2327,6 +2669,24 @@
   font-size: 10.5px;
   white-space: nowrap;
 }
+/* 合入回执（MergeReceipt，基础框见 drawer.css .replay-receipt）：幂等重放 = 成功绿描边与淡底；
+   强制越界合入 = 琥珀描边与淡底（与「强制越界合入」徽标同色，两者并存时以越界为准）。
+   暗 / 亮主题均只经 tokens.css 语义变量取色（FA-01），无主题专属覆写。 */
+.replay-receipt.is-replayed {
+  border-color: color-mix(in srgb, var(--st-ok) 42%, var(--border-default));
+  background: color-mix(in srgb, var(--st-ok) 6%, var(--bg-inset));
+}
+.replay-receipt.has-forced {
+  border-color: color-mix(in srgb, var(--st-warn) 48%, var(--border-default));
+  background: color-mix(in srgb, var(--st-warn) 7%, var(--bg-inset));
+}
+.replay-receipt.is-replayed > .pill-badge,
+.replay-receipt.has-forced > .pill-badge {
+  justify-self: start;
+}
+.replay-receipt.has-forced li[data-forced='true'] > code {
+  color: var(--st-warn);
+}
 .tf-preview {
   display: flex;
   flex-direction: column;
@@ -2454,6 +2814,11 @@
   background: var(--bg-surface);
   box-shadow: none;
 }
+/* 骨架（OrchestrationTurn · DecisionCardSkeleton）：占住回执态卡片的高度（头部 + 卡片骨架块 120px + 内边距），
+   chunk 到达后替换为真卡片时不出现布局跳动（M1-F01 R1 m5） */
+.decision-card.is-loading {
+  min-height: 168px;
+}
 .dc-head {
   display: flex;
   flex-wrap: wrap;
@@ -2562,6 +2927,46 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+.dc-reasons li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  overflow-wrap: anywhere;
+}
+.dc-reason-text {
+  color: var(--text-secondary);
+}
+.dc-reason-hint {
+  color: var(--text-muted);
+}
+.dc-check.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* M0-F03：评审门禁暂停卡逐条说明各选项后果 */
+.dc-option-notes {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.dc-option-notes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.dc-option-notes strong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
 .dc-note-wrap {
   display: flex;
   flex-direction: column;
@@ -2631,6 +3036,39 @@
   min-width: 0;
   color: var(--text-primary);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+/* DECISION_STALE：已由其他渠道 / 设备处理的回显（保留批注草稿） */
+.dc-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--st-run) 32%, var(--border-default));
+  border-left: 3px solid var(--st-run);
+  background: color-mix(in srgb, var(--st-run) 7%, var(--bg-card));
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.dc-stale > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--st-run);
+}
+.dc-stale-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.dc-stale-draft {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.dc-stale-draft q {
+  color: var(--text-primary);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

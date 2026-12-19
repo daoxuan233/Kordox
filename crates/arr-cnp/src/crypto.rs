@@ -8,7 +8,7 @@ use ring::{
 
 pub fn auth_error() -> AppError {
     AppError::new(
-        ErrorCode::BridgeAuthFailed,
+        ErrorCode::RemoteAuthFailed,
         "CNP identity authentication failed",
     )
 }

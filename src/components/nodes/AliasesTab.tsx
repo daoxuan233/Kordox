@@ -2,9 +2,9 @@
  * NodesModal ·「模型映射」页（FE-07 · CP §8.3 FE-07 · 定稿 §7）。
  *
  *   ┌ 热加载元数据：schemaVersion / revision / 源文件 sourcePath / sourceSha256 / loadedAt / 最近重载 +「立即重载（aliases_reload）」
- *   ├ 全局策略与上限：policies.allowLocalAnthropic（U-01 只读）、envStrip（只列模式 / 变量名）、limits
+ *   ├ 全局策略与上限：放置规则（只读）、envStrip（只列模式 / 变量名）、limits
  *   ├ 校验问题 issues：规则号（如 V-19）· 级别 · JSON 路径 · 信息（error = 整体拒绝、保留上一版快照）
- *   ├ 角色 × 别名 × effort 矩阵：默认路由（claude → opus · xhigh @ mac-1（mac-bridge））、各档 cliModel 与 verified
+ *   ├ 角色 × 别名 × effort 矩阵：默认路由（别名 · effort @ 节点（传输方式））、各档 cliModel 与 verified
  *   │   等级（live / listed / pending）、verifiedAt、verifiedVia；缺档显示「不支持」（不降级）
  *   └ 指令预览（AliasesPreview · aliases_preview）
  *
@@ -12,7 +12,7 @@
  */
 
 import { useId, useMemo } from 'react';
-import { FileJson, Lock, RotateCw } from 'lucide-react';
+import { FileJson, Lock, RotateCw, ShieldCheck } from 'lucide-react';
 import { Icon } from '../Icon';
 import type { AliasIssue, AliasSnapshot } from '../../ipc/types';
 import {
@@ -23,6 +23,7 @@ import {
   type ReloadOutcome,
   type RoleMatrix,
 } from '../../state/aliases';
+import { transportKindLabel } from '../../state/nodes';
 import { ErrorCard } from '../common/ErrorCard';
 import { AliasesPreview } from './AliasesPreview';
 import { DevSub, NameChips, Unrecorded, formatClock, formatProbeTime, useDeveloperMode } from './format';
@@ -45,6 +46,7 @@ function MetaSection({ snapshot }: { snapshot: AliasSnapshot }) {
   const reload = useAliasesStore((state) => state.reload);
   const developerMode = useDeveloperMode();
   const { policies, limits } = snapshot;
+  const activeRules = (policies.placementRules ?? []).filter((rule) => rule.enabled).length;
 
   return (
     <section className="np-section" aria-labelledby={titleId}>
@@ -85,17 +87,20 @@ function MetaSection({ snapshot }: { snapshot: AliasSnapshot }) {
           <dd className="mono">{formatProbeTime(snapshot.loadedAt)}</dd>
         </div>
         <div className="np-kv">
-          <dt>本机 Claude</dt>
-          <dd>
-            <span className="pill-badge sig">
-              <Icon icon={Lock} size="xs" />
-              {policies.allowLocalAnthropic === true ? '允许 · 策略只读' : '禁用 · 策略只读'}
+          <dt>放置规则</dt>
+          <dd data-field="placement-rules">
+            <span className={`pill-badge ${activeRules === 0 ? 'ok' : 'sig'}`}>
+              <Icon icon={activeRules === 0 ? ShieldCheck : Lock} size="xs" />
+              {activeRules === 0 ? '全部开放 · 策略只读' : `${activeRules} 条生效 · 策略只读`}
             </span>
           </dd>
         </div>
         <div className="np-kv wide">
           <dt>同厂商自动回落</dt>
-          <dd>mac-1 / mac-2 · <Unrecorded value={snapshot.bridgeFallbackAuto} /></dd>
+          <dd>
+            <Unrecorded value={snapshot.remoteFallbackAuto} />
+            <span className="np-muted"> · 只在同厂商的模型之间回落</span>
+          </dd>
         </div>
         {developerMode && (
           <>
@@ -216,7 +221,11 @@ function RoleMatrixBlock({ matrix }: { matrix: RoleMatrix }) {
         <span className="np-route">
           默认路由 <code data-field="route">{route.label}</code>
         </span>
-        {route.remote && <span className="pill-badge sig">远端 · via mac-bridge</span>}
+        {route.remote && route.runner && (
+          <span className="pill-badge sig" data-transport={route.runner}>
+            远端 · {transportKindLabel(route.runner)}
+          </span>
+        )}
         {!role.available && <span className="pill-badge warn">{role.unavailableReason ?? '不可用'}</span>}
         <span className="np-role-meta">
           providers {role.providers.join(' / ')} · nodes {role.nodes.join(' / ')}
@@ -249,7 +258,7 @@ function RoleMatrixBlock({ matrix }: { matrix: RoleMatrix }) {
                   </span>
                   <span className="node-id">
                     {row.alias
-                      ? `${row.alias.display} · ${row.alias.executable}${row.remoteOnly ? ' · 仅经 mac-bridge 远端' : ''}`
+                      ? `${row.alias.display} · ${row.alias.executable}${row.remoteOnly ? ' · 仅经远端节点' : ''}`
                       : '快照中缺少该别名'}
                   </span>
                 </th>

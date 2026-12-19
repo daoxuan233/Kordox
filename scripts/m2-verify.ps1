@@ -140,7 +140,7 @@ function Invoke-ReleaseChecks {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/measure-startup.ps1" -Exe $artifacts.Exe 2>&1 |
                 ForEach-Object ToString | Tee-Object -FilePath $startupLog
             if ($LASTEXITCODE) { return }
-            $rows = @(Select-String -LiteralPath $startupLog -Pattern '^round=([1-5]) pid=\d+ ready_ms=(\d+) passive_bridge_recorded_ms=\d+$')
+            $rows = @(Select-String -LiteralPath $startupLog -Pattern '^round=([1-5]) pid=\d+ ready_ms=(\d+) [a-z_]+_recorded_ms=\d+$')
             $roundIds = @($rows | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Unique)
             if ($rows.Count -ne 5 -or $roundIds.Count -ne 5) { throw 'Expected five measured cold starts.' }
             $ready = @($rows | ForEach-Object { [long]$_.Matches[0].Groups[2].Value } | Sort-Object)

@@ -2,9 +2,11 @@
  * FE-03 ProjectSidebar 组件测试：ARIA tree（role / aria-level / aria-expanded / aria-selected、roving tabindex、
  * ↑↓←→ / Home / End / Enter / Space / Shift+F10 键盘导航）、关键字筛选与「仅在跑 / 待处理」、行内 + 新建会话、
  * 「+ 登记项目」（系统目录对话框优先，dev:mock / 浏览器降级为内联浮层，PROJECT_ALREADY_REGISTERED /
- * PROJECT_PATH_INVALID）、项目 `⋯` 菜单（打开项目文件抽屉 · 复制路径 · 关联 sync-console 项目 ID · 软移除）、
- * 底部 CLI 胶囊（agy · codex · Claude@mac-1 → NodesModal）与 `cli:status` / `node:status` / `session:changed` 事件、
- * URL `?session=` 恢复、读取失败与 boot 未就绪。
+ * PROJECT_PATH_INVALID）、项目 `⋯` 菜单（打开项目文件抽屉 · 复制路径 · 关联远端项目 ID · 软移除）、
+ * 底部 CLI 胶囊（本机 agy · codex + 远端算力池 `<工具>@remote` → NodesModal；summarizeCliPills / workflowCliPills）
+ * 与 `cli:status` / `node:status` / `session:changed` 事件、URL `?session=` 恢复、读取失败与 boot 未就绪。
+ *
+ * 设备样本为中立占位：本机节点 local，远端节点 remote-mac-a / remote-mac-b 经 ssh 传输接入。
  *
  * IPC 经 vi.mock 替换 src/ipc/client（ipc 命令 + getBackend 的事件监听桩）；事件走真实的 src/ipc/events.ts 订阅器。
  * 测试不直接引用开发态 mock 目录（G0）；系统目录对话框经 vi.mock 替换 ../pickDirectory。
@@ -14,9 +16,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../ipc/errors';
 import { resetEventHub } from '../../../ipc/events';
-import { LIMITS, type CliStatus, type NodeStatus, type Project, type SessionSummary } from '../../../ipc/types';
+import {
+  LIMITS,
+  type CliStatus,
+  type NodeStatus,
+  type Project,
+  type SessionSummary,
+  type WorkflowTemplateSpec,
+} from '../../../ipc/types';
 import { resetCliStatusStore } from '../../../state/cliStatus';
 import { useGlobalEventBridge } from '../../../state/eventBridge';
+import { POLICY_DENIED_REASON } from '../../../state/policy';
 import {
   SIDEBAR_FILTER_STORAGE_KEY,
   pendingCollapseSync,
@@ -27,6 +37,7 @@ import { ShellContext, type ShellContextValue } from '../../../state/shell';
 import { useToastStore } from '../../../state/toast';
 import { resetUiStore, useUiStore } from '../../../state/ui';
 import { DrawerSlot } from '../../layout/DrawerSlot';
+import { fixedPillExecutables, workflowCliPills } from '../CliStatusBar';
 import { FILES_PAGE_LIMIT } from '../ProjectFilesPanel';
 import { ProjectSidebar, REGISTER_FALLBACK_REASON } from '../ProjectSidebar';
 import { canUseSystemDirectoryDialog, pickProjectDirectory } from '../pickDirectory';
@@ -77,7 +88,7 @@ const fake = vi.hoisted(() => {
         uiCollapsed: false,
         sortOrder: 10 + state.serial,
         createdAt: Date.now(),
-        bridgeProjectId: null,
+        remoteProjectId: null,
       };
       state.projects.push(project);
       return clone(project);
@@ -163,11 +174,11 @@ function seedProjects(): Project[] {
     uiCollapsed: false,
     sortOrder,
     createdAt: sortOrder,
-    bridgeProjectId: null,
+    remoteProjectId: null,
     ...patch,
   });
   return [
-    row('p1', 'arrangement-studio', 0, { bridgeProjectId: 'arr-m1' }),
+    row('p1', 'arrangement-studio', 0, { remoteProjectId: 'arr-m1' }),
     row('p2', 'order-service', 1),
     row('p3', 'legacy-tools', 2, { uiCollapsed: true }),
   ];
@@ -224,24 +235,26 @@ function seedCli(): CliStatus[] {
   return [
     row('agy', { proxyEnv: 'present' }),
     row('codex'),
-    // U-01：cli_status 即使带回本机 claude 行，也永远不成为胶囊
+    // 安全策略的放置规则禁止本机运行 claude：cli_status 即使带回本机 claude 行，也永远不成为胶囊
     row('claude', {
       state: 'unknown',
       resolvedPath: null,
       programKind: null,
       version: null,
       localEnabled: false,
-      disabledReason: 'U-01',
+      disabledReason: POLICY_DENIED_REASON,
     }),
-    row('mac-bridge'),
+    // 远端传输的通道行（executable = 传输 ID）：状态并入远端算力池胶囊的悬停说明，本身不成为胶囊
+    row('ssh'),
   ];
 }
 
+/** 中立节点样本：local 为本机节点，其余经 ssh 传输接入；只有 remote-mac-a 声明可承载 claude。 */
 function seedNodes(): NodeStatus[] {
   const row = (id: string, patch: Partial<NodeStatus> = {}): NodeStatus => ({
     id,
     display: id,
-    runner: 'mac-bridge',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: [],
@@ -252,11 +265,14 @@ function seedNodes(): NodeStatus[] {
     ...patch,
   });
   return [
-    row('local-win', { display: 'Local Win', runner: 'local', agents: ['agy', 'codex'] }),
-    row('mac-1', { agents: ['claude'], providers: ['anthropic'] }),
-    row('mac-2', { enabled: false, online: null }),
+    row('local', { display: 'Local', runner: 'local', agents: ['agy', 'codex'] }),
+    row('remote-mac-a', { agents: ['claude'], providers: ['anthropic'] }),
+    row('remote-mac-b', { enabled: false, online: null }),
   ];
 }
+
+/** 远端算力池胶囊（claude@remote）在默认样本下的名称：可承载 claude 的远端节点只有 remote-mac-a。 */
+const REMOTE_CLAUDE_PILL = 'Claude@remote-mac-a';
 
 const READY_CONTEXT: ShellContextValue = {
   boot: {
@@ -368,7 +384,7 @@ describe('ProjectSidebar · 项目分组与会话树（ARIA tree）', () => {
     const p1Description = document.getElementById(p1.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
     expect(p1Description).toContain('3 个会话');
     expect(p1Description).toContain('1 个在跑');
-    expect(p1Description).toContain('已关联 sync-console 项目 arr-m1');
+    expect(p1Description).toContain('已关联远端项目 arr-m1');
 
     // 会话行：状态点（running 脉冲 / interrupted 空心环 / failed 带错误码 / done）+ 标题 + 相对时间
     const s2 = within(tree).getByRole('treeitem', { name: 'Claude 远端综合，在跑，3 分钟前' });
@@ -475,8 +491,8 @@ describe('ProjectSidebar · 项目分组与会话树（ARIA tree）', () => {
   it('Shift+F10 打开所属项目的 ⋯ 菜单（菜单内 ↑/↓/End 循环移动）；Esc 关闭并把焦点还给 treeitem', async () => {
     renderSidebar();
     const tree = await screen.findByRole('tree');
-    // CLI 快照就绪后才能判断条件菜单项（存在启用的 mac-bridge 节点）
-    await screen.findByRole('button', { name: 'Claude@mac-1：在线。打开算力池' });
+    // CLI 快照就绪后才能判断条件菜单项（存在任一启用的远端节点）
+    await screen.findByRole('button', { name: `${REMOTE_CLAUDE_PILL}：在线。打开算力池` });
 
     const s4 = within(tree).getByRole('treeitem', { name: /^Gemini 审查草案，/ });
     act(() => s4.focus());
@@ -487,7 +503,7 @@ describe('ProjectSidebar · 项目分组与会话树（ARIA tree）', () => {
       '新建会话',
       '打开项目文件',
       '复制路径',
-      '关联 sync-console 项目 ID',
+      '关联远端项目 ID',
       '移除项目…',
     ]);
     expect(document.activeElement).toBe(items[0]);
@@ -683,23 +699,23 @@ describe('ProjectSidebar · 项目 ⋯ 菜单', () => {
     await waitFor(() => expect(toastTitles()).toContain('已复制项目路径'));
   });
 
-  it('「关联 sync-console 项目 ID」：仅在有启用的 mac-bridge 节点或已关联时出现；输入校验提示；保存调 project_update{ bridgeProjectId }，解除关联传 null', async () => {
+  it('「关联远端项目 ID」：仅在有任一启用的远端节点（任意非本机传输）或已关联时出现；输入校验提示；保存调 project_update{ remoteProjectId }，解除关联传 null', async () => {
     renderSidebar();
     await screen.findByRole('tree');
-    await screen.findByRole('button', { name: 'Claude@mac-1：在线。打开算力池' });
+    await screen.findByRole('button', { name: `${REMOTE_CLAUDE_PILL}：在线。打开算力池` });
     await waitFor(() => expect(fake.listeners.get('node:status')?.size ?? 0).toBe(1));
 
     // 没有启用的远端节点：未关联的项目不出现该项；已关联的项目仍可修改
-    act(() => fake.emit('node:status', seedNodes().map((n) => (n.runner === 'mac-bridge' ? { ...n, enabled: false } : n))));
-    expect(within(openMenu('order-service')).queryByRole('menuitem', { name: /sync-console/ })).toBeNull();
+    act(() => fake.emit('node:status', seedNodes().map((n) => (n.runner === 'local' ? n : { ...n, enabled: false }))));
+    expect(within(openMenu('order-service')).queryByRole('menuitem', { name: /远端项目/ })).toBeNull();
     press('Escape');
-    expect(within(openMenu('arrangement-studio')).getByRole('menuitem', { name: /^修改 sync-console 关联/ })).toBeTruthy();
+    expect(within(openMenu('arrangement-studio')).getByRole('menuitem', { name: /^修改远端项目关联/ })).toBeTruthy();
     press('Escape');
 
     act(() => fake.emit('node:status', seedNodes()));
-    fireEvent.click(within(openMenu('order-service')).getByRole('menuitem', { name: /^关联 sync-console 项目 ID/ }));
-    const dialog = screen.getByRole('dialog', { name: '关联 sync-console 项目 ID' });
-    const input = within(dialog).getByRole('textbox', { name: 'sync-console 项目 ID' });
+    fireEvent.click(within(openMenu('order-service')).getByRole('menuitem', { name: /^关联远端项目 ID/ }));
+    const dialog = screen.getByRole('dialog', { name: '关联远端项目 ID' });
+    const input = within(dialog).getByRole('textbox', { name: '远端项目 ID' });
     expect(document.activeElement).toBe(input);
     const save = within(dialog).getByRole('button', { name: '保存关联' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -714,21 +730,21 @@ describe('ProjectSidebar · 项目 ⋯ 菜单', () => {
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(fake.ipc.projectUpdate).toHaveBeenCalledWith({ id: 'p2', bridgeProjectId: 'order-svc' });
-    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p2')?.bridgeProjectId).toBe('order-svc');
+    expect(fake.ipc.projectUpdate).toHaveBeenCalledWith({ id: 'p2', remoteProjectId: 'order-svc' });
+    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p2')?.remoteProjectId).toBe('order-svc');
     expect(useToastStore.getState().toasts[0]).toMatchObject({
-      title: '已关联 sync-console 项目',
+      title: '已关联远端项目',
       message: 'order-service → order-svc',
     });
 
-    fireEvent.click(within(openMenu('arrangement-studio')).getByRole('menuitem', { name: /^修改 sync-console 关联/ }));
-    const unlink = screen.getByRole('dialog', { name: '关联 sync-console 项目 ID' });
-    expect((within(unlink).getByRole('textbox', { name: 'sync-console 项目 ID' }) as HTMLInputElement).value).toBe('arr-m1');
+    fireEvent.click(within(openMenu('arrangement-studio')).getByRole('menuitem', { name: /^修改远端项目关联/ }));
+    const unlink = screen.getByRole('dialog', { name: '关联远端项目 ID' });
+    expect((within(unlink).getByRole('textbox', { name: '远端项目 ID' }) as HTMLInputElement).value).toBe('arr-m1');
     fireEvent.click(within(unlink).getByRole('button', { name: '解除关联' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p1', bridgeProjectId: null });
-    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p1')?.bridgeProjectId).toBeNull();
-    expect(toastTitles()).toContain('已解除 sync-console 关联');
+    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p1', remoteProjectId: null });
+    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p1')?.remoteProjectId).toBeNull();
+    expect(toastTitles()).toContain('已解除远端项目关联');
   });
 
   it('「移除项目…」：安全浮层提示永不删盘（在跑会话给出警告）；Esc / 取消不调用；确认后 project_unregister、从树中移除并关闭该项目的文件抽屉', async () => {
@@ -854,19 +870,23 @@ describe('ProjectSidebar · 「+ 登记项目」', () => {
 /* ───────────────────────── CLI 胶囊 ───────────────────────── */
 
 describe('ProjectSidebar · 底部 CLI 状态胶囊', () => {
-  it('固定 agy / codex / Claude@mac-1（本机 claude 不作为入口，悬停说明 U-01）；点击任一胶囊打开 NodesModal（ui.modal = nodes）', async () => {
+  it('本机 agy / codex + 远端算力池 claude@remote（本机 claude 与传输通道行都不成为胶囊）；点击任一胶囊打开 NodesModal（ui.modal = nodes）', async () => {
     renderSidebar();
     const group = screen.getByRole('group', { name: 'CLI 与远端节点状态' });
-    await within(group).findByRole('button', { name: 'Claude@mac-1：在线。打开算力池' });
+    await within(group).findByRole('button', { name: `${REMOTE_CLAUDE_PILL}：在线。打开算力池` });
     const pills = within(group).getAllByRole('button');
-    expect(pills.map((el) => el.getAttribute('data-pill'))).toEqual(['agy', 'codex', 'claude@mac-1']);
-    expect(pills.map((el) => el.querySelector('.cli-p-name')?.textContent)).toEqual(['agy', 'codex', 'Claude@mac-1']);
+    expect(pills.map((el) => el.getAttribute('data-pill'))).toEqual(['agy', 'codex', 'claude@remote']);
+    expect(pills.map((el) => el.querySelector('.cli-p-name')?.textContent)).toEqual(['agy', 'codex', REMOTE_CLAUDE_PILL]);
     expect(pills.map((el) => el.getAttribute('aria-label'))).toEqual([
       'agy：就绪。打开算力池',
       'codex：就绪。打开算力池',
-      'Claude@mac-1：在线。打开算力池',
+      `${REMOTE_CLAUDE_PILL}：在线。打开算力池`,
     ]);
-    expect(pills[2].getAttribute('title')).toContain('U-01');
+    // 远端胶囊悬停：逐节点状态 + 传输通道行状态；不夹带本机 claude 的策略锁定原因
+    const remoteTitle = pills[2].getAttribute('title') ?? '';
+    expect(remoteTitle).toContain('remote-mac-a：在线');
+    expect(remoteTitle).toContain('远端传输 ssh：ready');
+    expect(remoteTitle).not.toContain(POLICY_DENIED_REASON);
     expect(fake.ipc.cliStatus).toHaveBeenCalledTimes(1);
     expect(fake.ipc.nodeStatus).toHaveBeenCalledTimes(1);
 
@@ -878,16 +898,34 @@ describe('ProjectSidebar · 底部 CLI 状态胶囊', () => {
     expect(useUiStore.getState().modal).toBe('nodes');
   });
 
+  it('workflowCliPills：固定胶囊已覆盖的工具与远端传输通道不生成动态胶囊；只为自定义流程引用、本机已启用的其他 CLI 生成', () => {
+    const nodes = seedNodes();
+    const cli = [...seedCli(), { ...seedCli()[1], executable: 'gemini', display: 'Gemini CLI' }];
+    expect([...fixedPillExecutables(nodes)].sort()).toEqual(['agy', 'claude', 'codex', 'ssh']);
+
+    const workflow = {
+      builtin: false,
+      nodes: ['ssh', 'claude', 'agy', 'gemini'].map((driverId) => ({ binding: { driverId, deviceId: null } })),
+    } as unknown as WorkflowTemplateSpec;
+    const pills = workflowCliPills(cli, [workflow], nodes);
+    expect(pills.map((pill) => pill.id)).toEqual(['workflow:gemini']);
+    expect(pills[0]).toMatchObject({ label: 'Gemini CLI', tone: 'ok', stateLabel: '就绪', running: 0 });
+    expect(pills[0].detail).toContain('设备：自动匹配设备');
+    // 内置模板不生成动态胶囊；cli_status 未就绪时同样没有
+    expect(workflowCliPills(cli, [{ ...workflow, builtin: true }], nodes)).toEqual([]);
+    expect(workflowCliPills(null, [workflow], nodes)).toEqual([]);
+  });
+
   it('cli:status / node:status 事件整表替换：运行数（脉冲）、远端离线、CLI 缺失实时反映到胶囊', async () => {
     renderSidebar();
-    await screen.findByRole('button', { name: 'Claude@mac-1：在线。打开算力池' });
+    await screen.findByRole('button', { name: `${REMOTE_CLAUDE_PILL}：在线。打开算力池` });
     await waitFor(() => {
       expect(fake.listeners.get('cli:status')?.size ?? 0).toBe(1);
       expect(fake.listeners.get('node:status')?.size ?? 0).toBe(1);
     });
 
-    act(() => fake.emit('node:status', seedNodes().map((n) => (n.id === 'mac-1' ? { ...n, online: false } : n))));
-    expect(screen.getByRole('button', { name: 'Claude@mac-1：离线。打开算力池' }).getAttribute('data-tone')).toBe('err');
+    act(() => fake.emit('node:status', seedNodes().map((n) => (n.id === 'remote-mac-a' ? { ...n, online: false } : n))));
+    expect(screen.getByRole('button', { name: `${REMOTE_CLAUDE_PILL}：离线。打开算力池` }).getAttribute('data-tone')).toBe('err');
 
     act(() =>
       fake.emit(
@@ -976,7 +1014,9 @@ describe('ProjectSidebar · 会话事件、URL 恢复与失败态', () => {
     );
     expect(screen.getByText('未连接到桌面后端')).toBeTruthy();
     expect(screen.getByText('OFFLINE')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Claude@mac-1：未连接。打开算力池' })).toBeTruthy();
+    // M0·F07 R1 m3：未连接时没有节点快照与配置可推导——不以固定厂商名占远端胶囊位，只保留本机固定胶囊
+    expect(document.querySelector('[data-pill$="@remote"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'agy：未连接。打开算力池' })).toBeTruthy();
     expect(fake.ipc.projectList).not.toHaveBeenCalled();
     expect(fake.ipc.sessionList).not.toHaveBeenCalled();
     expect(fake.ipc.cliStatus).not.toHaveBeenCalled();

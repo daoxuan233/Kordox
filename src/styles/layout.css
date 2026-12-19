@@ -426,6 +426,18 @@
   border-color: transparent;
   color: var(--signal);
 }
+/* 顶栏「等你 N」（StageNav · #nav-wait-badge）：入口外壳组件，样式随入口 CSS 加载，不依赖看板 chunk（M1-F01 R1 m1） */
+.nav-count {
+  padding: 0.5px 5.5px;
+  border-radius: 4px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 
 /* 算力节点状态入口 */
 .node-status-btn {

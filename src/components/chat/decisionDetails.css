@@ -1,0 +1,89 @@
+.dd-panel {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.dd-panel p {
+  margin: 0;
+}
+
+.dd-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.dd-facts div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+}
+
+.dd-facts dt {
+  color: var(--text-muted);
+}
+
+.dd-facts dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.dd-warning {
+  color: var(--st-warn);
+}
+
+.dd-log,
+.dd-group,
+.dd-diff {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+}
+
+.dd-diff {
+  display: grid;
+  gap: 6px;
+}
+
+.dd-log summary {
+  cursor: pointer;
+}
+
+.dd-blocked {
+  display: grid;
+  gap: 2px;
+}
+
+.dd-log pre {
+  max-block-size: 16rem;
+  margin: 8px 0 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.dd-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.dd-group .dd-list {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+.dd-finding-detail,
+.dd-redline {
+  display: block;
+}
+
+.dd-redline {
+  color: var(--st-err);
+}

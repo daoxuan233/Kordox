@@ -1,0 +1,90 @@
+{
+  "schema": "kordox.companion-hello-shell/1",
+  "purpose": "M2-UD-04 = A 的留档与可逆性佐证（不重开议题）；体积为执行器本地实测，真机冷启动只由 qa-a 实测回填",
+  "measured_at": "2026-12-09T13:15:05.826Z",
+  "build": {
+    "base_commit": "7f03455a29b0192f8661845b48d5ba3d97164299",
+    "worktree_dirty": true,
+    "node": "v24.18.0",
+    "platform": "win32-x64",
+    "target": "es2022",
+    "minify": "vite default (esbuild)",
+    "gzip_level": 9
+  },
+  "size": {
+    "a-preact": {
+      "tier": "A",
+      "label": "Preact 10 + @preact/signals",
+      "versions": {
+        "preact": "10.29.8",
+        "@preact/signals": "2.11.4",
+        "@noble/hashes": "1.8.2",
+        "vite": "6.4.6"
+      },
+      "dist": "target/companion-bench-dist/a-preact",
+      "entry_js": {
+        "raw_bytes": 28404,
+        "gzip_bytes": 11763,
+        "files": [
+          "assets/index-Dh6BFeDb.js"
+        ]
+      },
+      "total_js": {
+        "raw_bytes": 28404,
+        "gzip_bytes": 11763,
+        "files": [
+          "assets/index-Dh6BFeDb.js"
+        ]
+      },
+      "css": {
+        "raw_bytes": 3675,
+        "gzip_bytes": 1023,
+        "files": [
+          "assets/index-ErivkAEp.css"
+        ]
+      }
+    },
+    "b-react19": {
+      "tier": "B",
+      "label": "React 19 + react-dom 19 + Zustand 5",
+      "versions": {
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "zustand": "5.1.0",
+        "@noble/hashes": "1.8.2",
+        "vite": "6.4.6"
+      },
+      "dist": "target/companion-bench-dist/b-react19",
+      "entry_js": {
+        "raw_bytes": 231646,
+        "gzip_bytes": 73121,
+        "files": [
+          "assets/index-DXUH-09d.js"
+        ]
+      },
+      "total_js": {
+        "raw_bytes": 231646,
+        "gzip_bytes": 73121,
+        "files": [
+          "assets/index-DXUH-09d.js"
+        ]
+      },
+      "css": {
+        "raw_bytes": 3675,
+        "gzip_bytes": 1023,
+        "files": [
+          "assets/index-ErivkAEp.css"
+        ]
+      }
+    },
+    "delta_b_minus_a": {
+      "entry_js_gzip_bytes": 61358,
+      "total_js_gzip_bytes": 61358,
+      "css_gzip_bytes": 0,
+      "entry_js_gzip_ratio": 6.22
+    }
+  },
+  "cold_start": {
+    "status": "pending_qa_a"
+  }
+}

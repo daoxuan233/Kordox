@@ -60,7 +60,7 @@ const PROJECT: Project = {
   uiCollapsed: false,
   sortOrder: 0,
   createdAt: 0,
-  bridgeProjectId: 'arr-m1',
+  remoteProjectId: 'arr-m1',
 };
 const OTHER: Project = { ...PROJECT, id: 'p-2', name: 'order-service', rootPath: 'D:\\work\\order-service', sortOrder: 1 };
 

@@ -1,8 +1,10 @@
 /**
  * Agent 轮（span）展示规则（FE-04 · 定稿 §8.3 / §9.3），纯函数，便于单测。
  *
- * - 头部：`角色 · 别名 · effort · 节点 · executable`；远端（runner = mac-bridge）把 executable 写作
- *   `via mac-bridge`，如 `Claude · Opus · xhigh · mac-1 · via mac-bridge`。
+ * - 头部：`角色 · 别名 · effort · 节点 · executable`；远端 span（runner ≠ local，runner 即远端传输 ID）把
+ *   executable 写作中性的 `via <runner>`，如 `规划 · Opus · xhigh · <远端节点> · via <传输 ID>`。
+ * - 远端判定与 orchMeta.needsRemoteCheck / RemoteStatusBar / DecisionCard 一致：只看 runner 是否为本机，
+ *   不写死任何具体传输插件。
  * - 远端阶段按 span 实际节点显示，终态使用对应状态标签。
  * - 产物芯片：`@引用`（turn.refs）与工具事件中的文件目标（shape = file，或 target 形似项目内相对路径）。
  */
@@ -17,11 +19,15 @@ import {
 } from '../../ipc/types';
 import type { ToolEventView } from '../../state/chat';
 
+/**
+ * 角色展示名（Q5 = A）：内部 DB / IPC 仍沿用 4 个遗留角色码，界面一律显示中立槽位名
+ * （与 workflowModel · LEGACY_SLOT 的 claude → planner / gemini → reviewer / codex → executor 同一映射），不写死厂商。
+ */
 export const ROLE_LABEL: Readonly<Record<Role, string>> = {
   controller: '中控',
-  claude: 'Claude',
-  gemini: 'Gemini',
-  codex: 'Codex',
+  claude: '规划',
+  gemini: '审查',
+  codex: '执行',
 };
 
 /** 角色识别色 class（tokens：--r-ctrl / --r-claude / --r-gemini / --r-codex）。 */
@@ -46,18 +52,19 @@ export function aliasLabel(alias: string): string {
   return alias[0].toUpperCase() + alias.slice(1);
 }
 
+/** 远端 span：runner 是任意非本机的传输 ID（V1.2 · RunnerKind 为稳定的传输 ID 字符串）。 */
 export function isRemoteSpan(span: Pick<SpanView, 'runner'>): boolean {
-  return span.runner === 'mac-bridge';
+  return span.runner !== 'local' && span.runner !== '';
 }
 
-/** 头部的五段身份：角色 · 别名 · effort · 节点 · executable（或 via mac-bridge）。 */
+/** 头部的五段身份：角色 · 别名 · effort · 节点 · executable（远端为 `via <runner>`）。 */
 export function spanIdentity(span: SpanView): string[] {
   return [
     roleLabel(span.role),
     aliasLabel(span.modelAlias),
     span.effort,
     span.execNode,
-    isRemoteSpan(span) ? 'via mac-bridge' : span.executable,
+    isRemoteSpan(span) ? `via ${span.runner}` : span.executable,
   ];
 }
 
@@ -92,13 +99,13 @@ export function stateLabel(state: string): string {
   return (STATE_LABEL as Record<string, string>)[state] ?? state;
 }
 
-/** §9.3 远端阶段文案（只用于 runner = mac-bridge 的 span）。 */
-export function remotePhaseText(span: Pick<SpanView, 'state' | 'remoteTaskId' | 'execNode'>): string {
+/** §9.3 远端阶段文案（只用于远端 span，见 isRemoteSpan）。 */
+export function remotePhaseText(span: Pick<SpanView, 'state' | 'remoteJobId' | 'execNode'>): string {
   switch (span.state) {
     case 'queued':
       return '排队';
     case 'running':
-      return span.remoteTaskId ? `远端执行中 · ${span.execNode}` : `提交到 ${span.execNode}…`;
+      return span.remoteJobId ? `远端执行中 · ${span.execNode}` : `提交到 ${span.execNode}…`;
     case 'waiting_user':
       return `等你回答 · ${span.execNode}`;
     default:
@@ -108,7 +115,7 @@ export function remotePhaseText(span: Pick<SpanView, 'state' | 'remoteTaskId' | 
 
 /** 是否展示「取消远端任务」：remoteState = unknown（超时 / 重启后），或已终态但远端仍处于可取消状态。 */
 export function canCancelRemote(span: SpanView): boolean {
-  if (!isRemoteSpan(span) || span.remoteTaskId === null || span.remoteState === null) return false;
+  if (!isRemoteSpan(span) || span.remoteJobId === null || span.remoteState === null) return false;
   if (!REMOTE_CANCELLABLE_STATES.has(span.remoteState)) return false;
   if (span.remoteState === 'unknown') return true;
   // 本机已终态（超时 / 中断）而远端仍在 created / running：同样允许用户手动取消

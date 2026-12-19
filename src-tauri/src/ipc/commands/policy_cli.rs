@@ -29,7 +29,10 @@ pub async fn consent_grant(
     req: ConsentGrantReq,
     state: State<'_, AppState>,
 ) -> Result<ConsentRecord, AppError> {
-    state.storage.decide_consent(req).await
+    state
+        .storage
+        .decide_consent_as(super::desktop_owner(), req)
+        .await
 }
 
 #[tauri::command]
@@ -43,7 +46,10 @@ pub async fn policy_update(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<PolicyProfile, AppError> {
-    let profile = state.storage.update_policy(req).await?;
+    let profile = state
+        .storage
+        .update_policy_as(super::desktop_owner(), req)
+        .await?;
     emit_status(&state, &app).await;
     Ok(profile)
 }
@@ -92,7 +98,7 @@ pub async fn driver_probe(
     app: AppHandle,
 ) -> Result<DriverProbeResult, AppError> {
     let config = state.aliases.config()?;
-    let result = probe_driver(&state.storage, &config, req).await?;
+    let result = probe_driver(state.runners.exec(), &state.storage, &config, req).await?;
     emit_status(&state, &app).await;
     Ok(result)
 }

@@ -1,3 +1,4 @@
+#![cfg(feature = "mod-drivers")]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![forbid(unsafe_code)]
 #![cfg(any(unix, windows))]
@@ -14,6 +15,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+use arr_kernel_api::exec::ProcessLauncher;
+use arr_kernel_api::exec::{resolve_verifier_program, which_program};
 use arrangement_studio::{
     error::ErrorCode,
     ipc::dto::TranscriptStream,
@@ -24,6 +28,125 @@ use arrangement_studio::{
 };
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
+
+#[tokio::test]
+async fn verifier_output_chunks_a_multi_megabyte_line_without_losing_bytes() {
+    let cli = Fixture::new();
+    let file = cli._dir.path().join("long-line.txt");
+    let expected = vec![b'x'; 3 * 1024 * 1024 + 5];
+    fs::write(&file, &expected).assert_value();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    let mut spawn = cli.spec(&["--emit", file.to_str().assert_value()]);
+    spawn.verify_direct = true;
+    let mut child = supervisor.spawn(spawn).await.assert_value();
+    let mut lines = child.lines().assert_value();
+    let mut bytes = 0;
+    let mut chunks = 0;
+    while let Some(line) = timeout(Duration::from_secs(15), lines.recv())
+        .await
+        .assert_value()
+    {
+        let line = line.assert_value();
+        assert_eq!(line.stream, TranscriptStream::Stdout);
+        assert!(line.bytes.len() <= arr_kernel_api::exec::VERIFY_OUTPUT_CHUNK_BYTES);
+        assert!(line.bytes.iter().all(|&byte| byte == b'x'));
+        bytes += line.bytes.len();
+        chunks += 1;
+    }
+    assert_eq!((bytes, chunks), (expected.len(), 49));
+    assert_eq!(child.wait().await.assert_value().code, Some(0));
+}
+
+#[tokio::test]
+async fn verifier_proxy_name_is_argv_zero_not_the_executable_path() {
+    let cli = Fixture::new();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    let mut spawn = cli.spec(&["--print-invocation"]);
+    spawn.verify_direct = true;
+    spawn.verifier_argv0 = Some("fixture-proxy".into());
+    let mut child = supervisor.spawn(spawn).await.assert_value();
+    let line = child
+        .lines()
+        .assert_value()
+        .recv()
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(
+        String::from_utf8(line.bytes).assert_value().trim_end(),
+        "fixture-proxy"
+    );
+    assert_eq!(child.wait().await.assert_value().code, Some(0));
+}
+
+#[tokio::test]
+async fn normal_cli_preserves_a_structured_record_larger_than_the_verifier_chunk() {
+    let cli = Fixture::new();
+    let file = cli._dir.path().join("agent-record.jsonl");
+    let record = format!("{{\"result\":\"{}\"}}\n", "x".repeat(160 * 1024));
+    fs::write(&file, &record).assert_value();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    let mut child = supervisor
+        .spawn(cli.spec(&["--emit", file.to_str().assert_value()]))
+        .await
+        .assert_value();
+    let mut lines = child.lines().assert_value();
+    let line = timeout(Duration::from_secs(15), lines.recv())
+        .await
+        .assert_value()
+        .assert_value()
+        .assert_value();
+    assert_eq!(line.bytes, record.as_bytes());
+    assert!(lines.recv().await.is_none());
+    assert_eq!(child.wait().await.assert_value().code, Some(0));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn native_executable_in_windows_path_with_ampersand_launches_directly() {
+    let cli = Fixture::new();
+    let dir = cli._dir.path().join("Tools & Utilities");
+    fs::create_dir(&dir).assert_value();
+    let native = dir.join("fixture.exe");
+    fs::copy(&cli.binary, &native).assert_value();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    let resolved = which_program(&native).assert_value();
+    assert_eq!(resolved.0, dunce::canonicalize(&native).assert_value());
+    assert_eq!(resolved.1, arrangement_studio::ipc::dto::ProgramKind::Exe);
+    assert_eq!(supervisor.resolve_program(&native).assert_value(), resolved);
+    let mut child = supervisor
+        .spawn(spec(native, &["--version"]))
+        .await
+        .assert_value();
+    assert!(child.lines().assert_value().recv().await.is_some());
+    assert_eq!(child.wait().await.assert_value().code, Some(0));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn unsafe_batch_paths_are_discoverable_but_cannot_launch() {
+    use arrangement_studio::ipc::dto::ProgramKind;
+
+    let dir = tempfile::tempdir().assert_value();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    for (extension, kind) in [("cmd", ProgramKind::Cmd), ("bat", ProgramKind::Bat)] {
+        for name in ["R&D", "not(safe)!"] {
+            let batch = dir.path().join(format!("{name}.{extension}"));
+            fs::write(&batch, "@echo started>ran.txt\r\n").assert_value();
+            assert_eq!(
+                which_program(&batch).assert_value(),
+                (dunce::canonicalize(&batch).assert_value(), kind)
+            );
+            let error = supervisor.resolve_program(&batch).err().assert_value();
+            assert_eq!(error.code, ErrorCode::UnsafeArgument);
+            let mut spawn = spec(batch, &[]);
+            spawn.cwd = dir.path().to_owned();
+            let error = supervisor.spawn(spawn).await.err().assert_value();
+            assert_eq!(error.code, ErrorCode::UnsafeArgument);
+            assert!(!dir.path().join("ran.txt").exists());
+        }
+    }
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -78,6 +201,61 @@ fn spec(program: PathBuf, args: &[&str]) -> SpawnSpec {
     );
     spawn.args = args.iter().map(|arg| (*arg).into()).collect();
     spawn
+}
+
+#[tokio::test]
+async fn verifier_program_resolution_is_root_relative_and_refuses_batch_lookup() {
+    let cli = Fixture::new();
+    let dir = tempfile::tempdir().assert_value();
+    let file = format!("card-tool{}", env::consts::EXE_SUFFIX);
+    let path = dir.path().join(&file);
+    fs::copy(&cli.binary, &path).assert_value();
+    let supervisor = ProcessSupervisor::new().assert_value();
+    let resolved =
+        resolve_verifier_program(&supervisor, &[format!("./{file}")], dir.path()).assert_value();
+    assert_eq!(resolved.path, dunce::canonicalize(path).assert_value());
+    assert!(resolved.argv0.is_none());
+    let mut spawn = spec(resolved.path, &["--version"]);
+    spawn.verify_direct = true;
+    let mut child = supervisor.spawn(spawn).await.assert_value();
+    assert!(child.lines().assert_value().recv().await.is_some());
+    assert_eq!(child.wait().await.assert_value().code, Some(0));
+    assert!(resolve_verifier_program(&supervisor, &["./../card-tool".into()], dir.path()).is_err());
+    assert!(resolve_verifier_program(&supervisor, &["sub/card-tool".into()], dir.path()).is_err());
+    #[cfg(windows)]
+    {
+        fs::write(dir.path().join("batch-tool.cmd"), "@echo off\r\n").assert_value();
+        assert!(
+            resolve_verifier_program(&supervisor, &["./batch-tool".into()], dir.path()).is_err()
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&cli.binary, dir.path().join("linked-tool")).assert_value();
+        assert!(
+            resolve_verifier_program(&supervisor, &["./linked-tool".into()], dir.path()).is_err()
+        );
+        std::os::unix::fs::symlink("/bin/sh", dir.path().join("linked-shell")).assert_value();
+        assert!(
+            resolve_verifier_program(&supervisor, &["./linked-shell".into()], dir.path()).is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_program_is_not_resolved_from_the_child_checkout() {
+    let fixture = Fixture::new();
+    let checkout = fixture.binary.parent().assert_value();
+    let relative = PathBuf::from(".").join(fixture.binary.file_name().assert_value());
+    let missing = checkout.join("missing-executable");
+    let supervisor = ProcessSupervisor::new().assert_value();
+    for program in [relative, missing] {
+        assert!(which_program(&program).is_none());
+        let mut request = spec(program, &[]);
+        request.cwd = checkout.into();
+        let error = supervisor.spawn(request).await.err().assert_value();
+        assert_eq!(error.code, ErrorCode::ExecutableNotFound);
+    }
 }
 
 #[tokio::test]
@@ -215,17 +393,17 @@ async fn l6_rejects_a_canonical_match() {
         .await
         .err()
         .assert_value();
-    assert_eq!(err.code, ErrorCode::LocalAnthropicForbidden);
+    assert_eq!(err.code, ErrorCode::ExecutionModeForbidden);
     assert_eq!(
         serde_json::to_value(err).assert_value()["code"],
-        "LOCAL_ANTHROPIC_FORBIDDEN"
+        "EXECUTION_MODE_FORBIDDEN"
     );
 }
 
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use arrangement_studio::runner::{contract::ProgramKind, supervisor::resolve_program};
+    use arrangement_studio::runner::contract::ProgramKind;
     use std::ffi::OsStr;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     use tokio::time::{sleep, Instant};
@@ -347,7 +525,9 @@ mod windows {
             let stem = dir.path().join("fake launcher");
             let script = stem.with_extension(extension);
             fs::write(&script, b"@echo off\r\necho %~1\r\n").assert_value();
-            assert_eq!(resolve_program(&stem).assert_value().1, kind);
+            let (resolved, resolved_kind) = which_program(&stem).assert_value();
+            assert_eq!(resolved, dunce::canonicalize(&script).assert_value());
+            assert_eq!(resolved_kind, kind);
             for meta in ['%', '^', '&', '|', '<', '>', '"', '!', '\r', '\n'] {
                 let mut spawn = spec(script.clone(), &[]);
                 spawn.args = vec![format!("bad{meta}arg").into()];
@@ -356,7 +536,7 @@ mod windows {
                     ErrorCode::UnsafeArgument
                 );
             }
-            let spawn = spec(script, &["legitimate"]);
+            let spawn = spec(stem.clone(), &["legitimate"]);
             let mut child = supervisor.spawn(spawn).await.assert_value();
             let line = child
                 .lines()
@@ -370,7 +550,7 @@ mod windows {
             fs::remove_file(stem.with_extension(extension)).assert_value();
         }
         assert_eq!(
-            resolve_program(&cli.binary).assert_value().1,
+            which_program(&cli.binary).assert_value().1,
             ProgramKind::Exe
         );
     }

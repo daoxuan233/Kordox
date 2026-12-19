@@ -4,5 +4,7 @@ import type { DriverInvoke } from "./DriverInvoke";
 import type { DriverProbe } from "./DriverProbe";
 import type { DriverProfiles } from "./DriverProfiles";
 import type { DriverSource } from "./DriverSource";
+import type { DriverStateSpec } from "./DriverStateSpec";
+import type { McpInjection } from "./McpInjection";
 
-export type DriverSpec = { version: number, id: string, displayName: string, source: DriverSource, command: string, probe: DriverProbe, invoke: DriverInvoke, profiles: DriverProfiles, defaultModel: string | null, credentialPassthrough: DriverCredentials, timeoutSec: number, maxConcurrent: number, };
+export type DriverSpec = { version: number, id: string, displayName: string, source: DriverSource, command: string, probe: DriverProbe, mcpInjection?: McpInjection, invoke: DriverInvoke, profiles: DriverProfiles, defaultModel: string | null, credentialPassthrough: DriverCredentials, timeoutSec: number, maxConcurrent: number, resumeArgs?: Array<string>, state?: DriverStateSpec, };

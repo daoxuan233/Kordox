@@ -4,11 +4,18 @@ import {
   type OrchStartReq, type OrchestrationRunView, type ReviewGate, type ReviewVerdict,
   type Role, type RouteEntryView, type RouteMode, type RoutePins, type SessionSummary, type SpanToolEvent,
   type StepView, type TaskCardView, type TranscriptLine, type TriagePreview, type WireSpanView, type WireTurnView,
+  type WorkflowSlot,
 } from '../types';
 import { MOCK_TASK_PREFIX, T0, recomputeSession, seedSpan, sha256Hex, utf8Bytes, type MockState } from './fixtures';
+import { LEGACY_ISO_REF_NAMESPACE } from './legacyNamespace';
 
 export const SANDBOX_FIXTURE_PATH = 'docs/acceptance.md';
 export const SANDBOX_FIXTURE_TEXT = '# Acceptance\n\n- IPC round-trip verified.\n';
+
+/** 角色 → 六槽位（= effects.rs 中旧角色到 WorkflowSlot 的映射）。 */
+const ROLE_SLOT: Readonly<Record<Role, WorkflowSlot>> = {
+  controller: 'controller', claude: 'planner', gemini: 'reviewer', codex: 'executor',
+};
 
 export function mockTriage(state: MockState, prompt: string, refs: string[], mode: RouteMode, pins: RoutePins): TriagePreview {
   const length = Array.from(prompt.trim()).length;
@@ -17,8 +24,12 @@ export function mockTriage(state: MockState, prompt: string, refs: string[], mod
   const route: RouteEntryView[] = state.aliases.roles.map(({ id, default: entry }) => {
     const pin = mode === 'manual' ? pins[id] : undefined;
     const node = pin?.node ?? entry.node;
+    const alias = pin?.alias ?? entry.alias;
+    const effort = pin?.effort ?? entry.effort;
     return {
-      role: id, alias: pin?.alias ?? entry.alias, effort: pin?.effort ?? entry.effort, node,
+      // M1-B10：角色对应的六槽位与解析出的执行席位（mock 近似：可执行文件 ID 取角色名）
+      slot: ROLE_SLOT[id], seat: { executableId: id, aliasId: alias, effort, deviceId: node }, adjustments: [],
+      role: id, alias, effort, node,
       // V1.2：节点 runner 为传输 ID 字符串；bindings/RouteEntryView.runner 仍声明为字面量联合
       runner: (state.aliases.nodes.find(({ id }) => id === node)?.runner ?? 'local') as RouteEntryView['runner'],
       source: pin ? 'pin' : 'tier', adjustment: null,
@@ -39,10 +50,10 @@ export function makeMockRun(
   const { triage, route } = mockTriage(state, req.prompt, req.refs, req.mode, req.pins);
   const run: OrchestrationRunView = {
     id, turnId, sessionId: session.id, projectId: session.projectId, state: 'planning', resumeState: null,
-    mode: req.mode, execution: req.execution, triage, route,
+    mode: req.mode, execution: req.execution, triage, route, routeAdjustments: [], smdp: null,
     writeIsolation: req.writeIsolation ?? state.settings.writeIsolation,
     review: { ...(req.review ?? state.settings.review) }, aliasesRevision: state.aliases.revision,
-    steps: [], taskCards: [], reviews: [], decisions: [], summarySpanId: null, replanCount: 0,
+    steps: [], taskCards: [], reviews: [], decisions: [], queuedDecisionCount: 0, summarySpanId: null, replanCount: 0,
     createdAt: at, updatedAt: at, endedAt: null, errorCode: null, errorMessage: null, rev: 1,
   };
   const turns = state.turns.get(session.id) ?? [];
@@ -105,8 +116,9 @@ export function addMockStep(state: MockState, run: OrchestrationRunView, turn: W
       ?? model?.cliModel ?? route.alias, effort: route.effort, execNode: route.node, runner: route.runner,
     state: step.state === 'cancelled' ? 'interrupted' : step.state, queuedAt: seed.at, finalText: seed.text,
     durationMs: seed.instantaneous ? 0 : 3_800, startDelayMs: seed.instantaneous ? 0 : 400,
-    remoteTaskId: route.runner === 'mac-bridge' ? `${MOCK_TASK_PREFIX}${step.id}` : null,
-    remoteState: route.runner === 'mac-bridge' ? (step.state === 'done' ? 'succeeded' : 'running') : null,
+    // 经远端传输（任意非本机 runner）派发的步骤才有远端任务
+    remoteJobId: route.runner !== 'local' ? `${MOCK_TASK_PREFIX}${step.id}` : null,
+    remoteState: route.runner !== 'local' ? (step.state === 'done' ? 'succeeded' : 'running') : null,
   });
   span.parentSpanId = seed.subject?.spanId ?? null;
   span.dispatchedAt = seed.at + (seed.instantaneous ? 0 : 180);
@@ -346,12 +358,16 @@ export function seedM2Stage(state: MockState, stage: MockStage): void {
     }
   }
   const run = [...state.orchestrationRuns.values()].find(({ state }) => isTerminalOrchestrationState(state));
-  const remote = run && state.turns.get(run.sessionId)?.find(({ id }) => id === run.turnId)?.spans.find(({ runner }) => runner === 'mac-bridge');
+  const remote = run && state.turns.get(run.sessionId)?.find(({ id }) => id === run.turnId)?.spans.find(({ runner }) => runner !== 'local');
   if (run && remote) {
     const baseSha = 'a'.repeat(40);
     state.isoRefs.push({
-      projectId: run.projectId, refName: `refs/heads/bridge-iso/${remote.id}`, spanId: remote.id, baseSha, currentSha: baseSha,
-      state: 'held', origin: 'recorded', remoteTaskId: remote.remoteTaskId, remoteState: remote.remoteState, reason: '',
+      projectId: run.projectId, refName: `refs/heads/remote-iso/${remote.id}`, spanId: remote.id, baseSha, currentSha: baseSha,
+      state: 'held', origin: 'recorded', remoteJobId: remote.remoteJobId, remoteState: remote.remoteState, reason: '',
+    });
+    state.legacyRefs.push({
+      projectId: run.projectId, refName: `${LEGACY_ISO_REF_NAMESPACE}${remote.id}`, spanId: remote.id, baseSha, currentSha: baseSha,
+      state: 'held', origin: 'recorded', remoteJobId: remote.remoteJobId, remoteState: remote.remoteState, reason: '',
     });
     if (stage === 'm4-guard') {
       remote.remoteState = 'review';

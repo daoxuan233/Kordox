@@ -46,17 +46,15 @@ import { confirmationCopy } from '../common/confirmationCopy';
 import { isActiveSpanState, type FileEntry, type PreflightReport } from '../../ipc/types';
 import { useAliasesStore } from '../../state/aliases';
 import { useChatStore } from '../../state/chat';
-import { useCliStatusStore } from '../../state/cliStatus';
+import { isRemoteNode, useCliStatusStore } from '../../state/cliStatus';
 import {
   ARG_PROMPT_MAX_BYTES,
-  LOCAL_CLAUDE_TARGET_ID,
   MAX_REFS,
   REFS_ONLY_PROMPT,
   TEXTAREA_MAX_PX,
   classifyComposerKey,
   collectSessionSpans,
   composePromptBytes,
-  deviceIdForNode,
   directTargets,
   draftPromptBytes,
   effectiveTargetId,
@@ -75,10 +73,11 @@ import {
   useComposerStore,
 } from '../../state/composer';
 import { openNodesTab } from '../../state/nodesNav';
-import { useOrchestrationStore } from '../../state/orchestration';
-import { useAllowLocalAnthropic } from '../../state/policy';
+import { useOrchestrationStore, writeIsolationFor } from '../../state/orchestration';
+import { useLocalPlacementResolver } from '../../state/policy';
 import {
   directPreflightRequest,
+  isPlacementOpen,
   orchestrationPreflightRequest,
   preflightAvailable,
   runPreflight,
@@ -88,7 +87,6 @@ import { useReviewStore } from '../../state/review';
 import { useShell } from '../../state/shell';
 import { toast } from '../../state/toast';
 import { useUiStore } from '../../state/ui';
-import { useWriteIsolationStore } from '../../state/writeIsolation';
 import { workflowIdForRequest } from '../../state/workflows';
 import { aliasLabel, roleLabel } from '../chat/spanMeta';
 import { AtFilePopup, atOptionId } from './AtFilePopup';
@@ -105,6 +103,8 @@ import {
   sandboxWriteStatus,
   supportsOrchestration,
 } from './orchestrationModel';
+// M1-F04-A：放置规则确认面板（统一 ConfirmGate）独立 chunk，经共享 React.lazy 入口只在收到放置挑战时加载
+import { PlacementConfirmPanel } from './placementConfirmLazy';
 import { TargetSelector } from './TargetSelector';
 import { TriagePreviewBar } from './TriagePreviewBar';
 import { useAtFileSearch } from './useAtFileSearch';
@@ -232,7 +232,14 @@ export function Composer({ ready = true }: ComposerProps) {
   const precheckRef = useRef(false);
   const activePreflight = preflightBlock !== null && preflightBlock.sessionId === sessionId ? preflightBlock.report : null;
 
-  const busy = sending || prechecking || (sessionId !== null && orchSending === sessionId);
+  /* ── M1-F04-A：放置规则确认（直答 run_start / 编排 orch_start 各一个挂载位，只展示当前会话发起的） ── */
+  const directPlacement = useComposerStore((state) => state.placement);
+  const orchPlacement = useOrchestrationStore((state) => state.placement);
+  const placement = [orchPlacement, directPlacement].find((slot) => slot?.sessionId === sessionId) ?? null;
+  // 等待确认期间锁定输入：确认后只重发冻结副本，避免误以为编辑会生效
+  const placementOpen = isPlacementOpen(placement?.state);
+
+  const busy = sending || prechecking || (sessionId !== null && orchSending === sessionId) || placementOpen;
 
   /* ── 运行中 span（快照 + run:span rev 缓存 + run_start 乐观结果） ── */
   const chatSessionId = useChatStore((state) => state.sessionId);
@@ -246,7 +253,7 @@ export function Composer({ ready = true }: ComposerProps) {
   const activeSpan = findActiveSpan(spans);
   const pendingSpan = pending ? (spans.find((span) => span.id === pending.spanId) ?? null) : null;
   const runningSpanId = activeSpan?.id ?? (pending !== undefined && pendingSpan === null ? pending.spanId : null);
-  const remoteRun = activeSpan ? activeSpan.runner === 'mac-bridge' : option.remote;
+  const remoteRun = activeSpan ? isRemoteNode(activeSpan) : option.remote;
   const stopBusy = runningSpanId !== null && cancelling[runningSpanId] === true;
   const orchStopBusy = orchRunId !== null && orchCancelling === orchRunId;
   const [confirmStop, setConfirmStop] = useState(false);
@@ -271,18 +278,27 @@ export function Composer({ ready = true }: ComposerProps) {
   const nodes = useCliStatusStore((state) => state.nodes);
   const cliError = useCliStatusStore((state) => state.cliError);
   const nodesError = useCliStatusStore((state) => state.nodesError);
-  const bridgeFallbackAuto = aliasSnapshot?.bridgeFallbackAuto;
-  // V1.1：本机 Claude 是否可选由安全策略决定（策略未就绪 / 不允许时不出现）
-  const allowLocalAnthropic = useAllowLocalAnthropic();
+  const remoteFallbackAuto = aliasSnapshot?.remoteFallbackAuto;
+  // 各工具能否在本机运行由安全策略逐工具判定（策略未就绪时为 null，不允许时本机目标不出现）
+  const localAccess = useLocalPlacementResolver();
   const localNode = useMemo(() => localNodeFromSnapshot(aliasSnapshot), [aliasSnapshot]);
-  const targetOptions = useMemo(() => directTargets(allowLocalAnthropic), [allowLocalAnthropic]);
+  const targetOptions = useMemo(() => directTargets(localAccess), [localAccess]);
   const targetCtx = useMemo(
-    () => ({ cli, nodes, cliError, nodesError, project, bridgeFallbackAuto, allowLocalAnthropic, localNode }),
-    [cli, nodes, cliError, nodesError, project, bridgeFallbackAuto, allowLocalAnthropic, localNode],
+    () => ({ cli, nodes, cliError, nodesError, project, remoteFallbackAuto, localAccess, localNode }),
+    [cli, nodes, cliError, nodesError, project, remoteFallbackAuto, localAccess, localNode],
   );
-  const statuses = useMemo(() => targetOptions.map((item) => evaluateTarget(item.id, targetCtx)), [targetOptions, targetCtx]);
-  // 已选目标不在当前选项中（如策略收紧后的本机 Claude）：仍按其真实可用性判定，避免绕过
-  const currentStatus = statuses.find((status) => status.id === targetId) ?? evaluateTarget(targetId, targetCtx);
+  // 远端目标优先使用该角色默认节点（若它在远端且可承载该工具），否则由状态判定挑选可用远端节点
+  const statuses = useMemo(
+    () =>
+      targetOptions.map((item) =>
+        evaluateTarget(item.id, { ...targetCtx, preferredRemoteNode: profiles[item.role].node }),
+      ),
+    [targetOptions, targetCtx, profiles],
+  );
+  // 已选目标不在当前选项中（如策略收紧后的本机目标）：仍按其真实可用性判定，避免绕过
+  const currentStatus =
+    statuses.find((status) => status.id === targetId) ??
+    evaluateTarget(targetId, { ...targetCtx, preferredRemoteNode: profile.node });
   const blockedReason = currentStatus?.disabled
     ? `${option.label} 当前不可用：${currentStatus.reason ?? '原因未记录'}`
     : null;
@@ -417,23 +433,35 @@ export function Composer({ ready = true }: ComposerProps) {
     orchSendingRef.current = true;
     setOrchSending(sid);
     setOrchFailure(null);
-    try {
-      await useOrchestrationStore.getState().start({
-        sessionId: sid,
-        prompt,
-        refs,
-        execution,
-        mode: routeMode,
-        pins: routePins,
-        review: { ...useReviewStore.getState().review },
-        ...(workflowId ? { workflowId } : {}),
-      });
-      clearDraft(sid);
+    const sentDraft: object | undefined = useComposerStore.getState().drafts[sid];
+    /** 启动成功的收尾；followUp = 用户确认放置规则后的重发（草稿仍是本次发送的内容才清空）。 */
+    const afterStart = (followUp: boolean): void => {
+      if (!followUp || useComposerStore.getState().drafts[sid] === sentDraft) clearDraft(sid);
       setCaret(0);
       textareaRef.current?.focus();
       // 乐观联动：orch:run / run:span 会驱动刷新；事件迟到时主动静默刷新一次会话快照
       const chat = useChatStore.getState();
       if (chat.sessionId === sid && chat.status === 'ready') void chat.refresh();
+    };
+    try {
+      const started = await useOrchestrationStore.getState().start(
+        {
+          sessionId: sid,
+          prompt,
+          refs,
+          execution,
+          mode: routeMode,
+          pins: routePins,
+          review: { ...useReviewStore.getState().review },
+          ...(workflowId ? { workflowId } : {}),
+        },
+        {
+          onSent: () => afterStart(true),
+          onFailed: (error) => setOrchFailure({ sessionId: sid, error }),
+        },
+      );
+      // null = 放置规则要求确认：草稿保留，等待用户在 ConfirmGate 中确认
+      if (started !== null) afterStart(false);
     } catch (error) {
       setOrchFailure({ sessionId: sid, error: toAppError(error) });
     } finally {
@@ -459,16 +487,14 @@ export function Composer({ ready = true }: ComposerProps) {
     precheckRef.current = true;
     setPrechecking(true);
     try {
+      // 写隔离按实际生效值预检（与 orch_start 一致）：直写 → write_lock；自定义模板 → 交由服务端取模板设置；内置流程 → 全局设置
+      const workflowId = workflowIdForRequest();
       const req = orchestrate
-        ? orchestrationPreflightRequest(
-            projectId,
-            execution,
-            useWriteIsolationStore.getState().writeIsolation,
-            workflowIdForRequest(),
-          )
+        ? orchestrationPreflightRequest(projectId, execution, writeIsolationFor(workflowId, execution), workflowId)
         : directPreflightRequest(projectId, {
             driverId: profile.executable,
-            deviceId: option.remote ? deviceIdForNode(aliasSnapshot, currentStatus.remoteNode ?? profile.node) : null,
+            // 远端目标：设备 ID = 实际选中的远端节点 ID；本机目标不带设备 ID
+            deviceId: option.remote ? (currentStatus.remoteNode ?? profile.node) : null,
           });
       const outcome = await runPreflight(req);
       if (outcome.status === 'blocked') {
@@ -483,13 +509,17 @@ export function Composer({ ready = true }: ComposerProps) {
     }
   };
 
-  const submit = async (): Promise<void> => {
-    if (sessionId === null || !canEdit) return;
+  /**
+   * 发送。skipPreflight = 预检浮层上的「确认并继续」：不再预检，直接以冻结副本首发取得服务端放置挑战，
+   * 由 PlacementConfirmPanel（统一 ConfirmGate）展示；策略已无需确认时直接发出。
+   */
+  const submit = async (skipPreflight = false): Promise<void> => {
+    if (sessionId === null || !canEdit || placementOpen) return;
     if (running) {
       setFlash((n) => n + 1); // 运行中：提示先停止或等待本轮结束
       return;
     }
-    if (willSend() && !(await passPreflight(sessionId))) return;
+    if (!skipPreflight && willSend() && !(await passPreflight(sessionId))) return;
     if (orchestrate) {
       await submitOrchestration(sessionId);
       return;
@@ -498,7 +528,7 @@ export function Composer({ ready = true }: ComposerProps) {
       sessionId,
       target: targetId,
       remoteNode: currentStatus.remoteNode,
-      localNode: targetId === LOCAL_CLAUDE_TARGET_ID ? localNode : null,
+      localNode: option.remote ? null : localNode,
       blockedReason,
       maxPromptBytes,
     });
@@ -824,6 +854,16 @@ export function Composer({ ready = true }: ComposerProps) {
           />
         )}
 
+        {placement !== null && (
+          <Suspense fallback={null}>
+            <PlacementConfirmPanel
+              state={placement.state}
+              action={placement === orchPlacement ? '启动编排' : '发送消息'}
+              target={session?.title ?? placement.sessionId}
+            />
+          </Suspense>
+        )}
+
         {activePreflight !== null && canEdit && (
           <Suspense
             fallback={
@@ -839,6 +879,10 @@ export function Composer({ ready = true }: ComposerProps) {
               busy={busy}
               onRecheck={() => void submit()}
               onDismiss={() => setPreflightBlock(null)}
+              onConfirmPlacement={() => {
+                setPreflightBlock(null);
+                void submit(true);
+              }}
             />
           </Suspense>
         )}
@@ -956,9 +1000,9 @@ export function Composer({ ready = true }: ComposerProps) {
           <div className="cmp-confirm" role="group" aria-label="确认停止远端运行" data-testid="composer-stop-confirm">
             <p className="cmp-confirm-text">
               <Icon icon={TriangleAlert} size="xs" />
-              {activeSpan?.remoteTaskId
-                ? `停止将终止本机等待进程，并向 ${activeSpan.execNode} 发送一次远端取消（taskId ${activeSpan.remoteTaskId}）；你的点击即视为人工确认，不会自动重试或改派。`
-                : '远端 taskId 尚未返回：停止只能终止本机等待进程，无法定位远端任务，之后请到 sync-console 核对。'}
+              {activeSpan?.remoteJobId
+                ? `停止将终止本机等待进程，并向 ${activeSpan.execNode} 发送一次远端取消（taskId ${activeSpan.remoteJobId}）；你的点击即视为人工确认，不会自动重试或改派。`
+                : `远端任务编号尚未返回：停止只能终止本机等待进程，无法定位远端任务，之后请在 ${activeSpan?.execNode ?? '远端设备'} 上核对该任务。`}
             </p>
             <div className="cmp-confirm-actions">
               <button type="button" className="btn-danger btn-sm" onClick={stopNow}>
@@ -1014,7 +1058,7 @@ export function Composer({ ready = true }: ComposerProps) {
               onSelect={setTarget}
               onDone={() => textareaRef.current?.focus()}
               options={targetOptions}
-              allowLocalAnthropic={allowLocalAnthropic}
+              localAccess={localAccess}
               onOpenPolicy={() => openNodesTab('policy')}
             />
           }

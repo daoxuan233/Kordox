@@ -1,0 +1,8 @@
+{
+  "runner": "mac-bridge",
+  "choice": { "effortMax": false, "confirmNewRemoteJob": true },
+  "failure": { "code": "RETIRED_TASK_FAILED", "message": "historical failure", "retryable": false },
+  "runCode": "RETIRED_PROJECT_UNMAPPED",
+  "probeCode": "LOCAL_LEGACY_TEST",
+  "policyPointer": "/policies/allowLocalAnthropic"
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "kordox.push-count-vectors/1",
+  "source": "companion/src/sw.ts parsePushCount + renderPushNotification",
+  "maxBytes": 64,
+  "titleTemplate": "Kordox：{shown} 项待你处理",
+  "accept": [
+    { "payload": "{\"n\":0}", "count": 0, "shown": "0" },
+    { "payload": "{\"n\":1}", "count": 1, "shown": "1" },
+    { "payload": "{\"n\":99}", "count": 99, "shown": "99" },
+    { "payload": "{\"n\":100}", "count": 100, "shown": "99+" },
+    { "payload": "{\"n\":9007199254740991}", "count": 9007199254740991, "shown": "99+" },
+    { "payload": " {\"n\": 5} ", "count": 5, "shown": "5" },
+    { "payload": "{\"n\":1e2}", "count": 100, "shown": "99+" },
+    { "payload": "{\"n\":1.0}", "count": 1, "shown": "1" },
+    { "payload": "{\"n\":-0}", "count": 0, "shown": "0" }
+  ],
+  "acceptPadded": [
+    { "payload": "{\"n\":1}", "padRightToBytes": 64, "count": 1, "shown": "1" }
+  ],
+  "reject": [
+    "",
+    "7",
+    "null",
+    "[]",
+    "{}",
+    "{\"n\":-1}",
+    "{\"n\":1.5}",
+    "{\"n\":\"3\"}",
+    "{\"n\":1,\"n\":2}",
+    "{\"n\":1,\"x\":2}",
+    "{\"\\u006e\":1}",
+    "{\"N\":1}",
+    "{\"n\":9007199254740992}",
+    "{\"n\":1e400}",
+    "{\"n\":null}",
+    "{\"n\":true}",
+    "{'n':1}",
+    "{\"n\":01}"
+  ],
+  "rejectPadded": [
+    { "payload": "{\"n\":1}", "padRightToBytes": 65 }
+  ]
+}

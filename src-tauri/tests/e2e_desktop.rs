@@ -18,7 +18,6 @@ fn offline_registry_reloads_and_rolls_back() {
     let tmp = tempfile::tempdir().assert_value();
     let config = tmp.path().join("aliases.json");
     let mut doc: Value = serde_json::from_slice(FIXTURE).assert_value();
-    doc["runners"]["mac-bridge"]["scriptPath"] = json!(tmp.path().join("bridge"));
     let publish = |bytes: &[u8]| {
         use std::io::Write;
         let mut f = tempfile::NamedTempFile::new_in(tmp.path()).assert_value();
@@ -146,16 +145,11 @@ mod desktop {
                 sleep(Duration::from_millis(80));
             }
         }
-        fn launch(&self, op: &str, remote: bool, bridge: &str) -> (App, String) {
+        fn launch(&self, op: &str) -> (App, String) {
             let nonce = uuid::Uuid::now_v7().to_string();
             fs::write(
                 self.root.join("control/scenario.json"),
-                json!({"op":op,"remote":remote,"nonce":nonce}).to_string(),
-            )
-            .assert_value();
-            fs::write(
-                self.root.join("bridge"),
-                format!("{bridge}\n{}", self.root.join("one").display()),
+                json!({"op":op,"nonce":nonce}).to_string(),
             )
             .assert_value();
             let child = Command::new(self.root.join("arrangement-studio.exe"))
@@ -205,32 +199,9 @@ mod desktop {
                 })
             })
         }
-        fn scenario(&mut self, op: &str, bridge: &str) -> Value {
-            let (mut app, n) = self.launch(op, true, bridge);
+        fn scenario(&mut self, op: &str) -> Value {
+            let (mut app, n) = self.launch(op);
             self.result(&mut app, &n)
-        }
-        fn audit(&self) -> Vec<Vec<String>> {
-            fs::read_to_string(self.root.join("bridge-audit.jsonl"))
-                .assert_value()
-                .lines()
-                .map(|line| {
-                    let row: Value = serde_json::from_str(line).assert_value();
-                    assert_eq!(row["secrets"], json!([]));
-                    assert_eq!(row["stdinEof"], true);
-                    let args: Vec<String> =
-                        serde_json::from_value(row["argv"].clone()).assert_value();
-                    assert!(!args.iter().any(|a| a.starts_with("--confirm")));
-                    args[1..].to_vec()
-                })
-                .collect()
-        }
-        fn count(&self, verb: &str) -> usize {
-            self.audit()
-                .iter()
-                .filter(|a| {
-                    a.first().is_some_and(|v| v == "tasks") && a.get(1).is_some_and(|v| v == verb)
-                })
-                .count()
         }
     }
 
@@ -249,8 +220,8 @@ mod desktop {
             fake,
             system: System::new(),
         };
-        assert_eq!(lab.scenario("seed", "ok"), true);
-        let suite = lab.scenario("suite", "ok");
+        assert_eq!(lab.scenario("seed"), true);
+        let suite = lab.scenario("suite");
         let layout = &suite["geometry"];
         assert_eq!(layout["dark"], layout["light"]);
         assert_eq!(layout["reopened"], layout["light"]);
@@ -260,12 +231,6 @@ mod desktop {
                 > layout["light"][1].as_u64().assert_value()
         );
         eprintln!("layout_css_px={layout}");
-        let remote = &suite["remote"];
-        assert_eq!(remote["state"], "done", "{remote}");
-        assert_eq!(remote["finalText"], "OK");
-        assert!(remote["remoteTaskId"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty()));
         let local = suite["local"].as_array().assert_value();
         assert_eq!(local.len(), 2);
         assert_ne!(local[0]["sessionId"], local[1]["sessionId"]);
@@ -301,10 +266,10 @@ mod desktop {
                     .assert_value(),
             "local runs did not overlap"
         );
-        let tree = lab.scenario("recover", "ok");
+        let tree = lab.scenario("recover");
         assert_eq!(tree, suite["tree"]);
         let db = lab.sql();
-        for span in local.iter().chain([remote]) {
+        for span in local {
             let mut stmt=db.prepare("SELECT line,raw_bytes FROM agent_transcripts WHERE span_id=?1 AND stream='stdout' ORDER BY seq").assert_value();
             let mut sha = Sha256::new();
             let mut rows = stmt
@@ -321,10 +286,7 @@ mod desktop {
             }
             let hash = hex::encode(sha.finalize());
             assert_eq!(span["transcriptSha256"], hash);
-            eprintln!(
-                "recovered span={} sha256={hash} remote_id={}",
-                span["id"], span["remoteTaskId"]
-            );
+            eprintln!("recovered span={} sha256={hash}", span["id"]);
         }
         drop(db);
         let hash = Command::new("powershell.exe")
@@ -339,19 +301,6 @@ mod desktop {
         assert_eq!(suite["backend"], disk.trim());
         assert_eq!(suite["browser"], disk.trim());
         eprintln!("artifact browser=backend=disk={}", disk.trim());
-        for (scenario, error, lists) in [
-            ("exit3", "BRIDGE_CONFIRM_REQUIRED", 0),
-            ("exit4", "BRIDGE_RESULT_UNKNOWN", 1),
-            ("hold", "PROCESS_TIMEOUT", 0),
-        ] {
-            let before = (lab.count("create"), lab.count("list"), lab.count("cancel"));
-            let span = lab.scenario("wait", scenario);
-            assert_eq!(span["errorCode"], error, "{span}");
-            assert_eq!(lab.count("create") - before.0, 1);
-            assert_eq!(lab.count("list") - before.1, lists);
-            assert_eq!(lab.count("cancel"), before.2);
-            eprintln!("{scenario}: error={error} create=1 list={lists} cancel=0");
-        }
         let path = lab.root.join("aliases.json");
         let mut tree_config: Value =
             serde_json::from_slice(&fs::read(&path).assert_value()).assert_value();
@@ -374,16 +323,13 @@ mod desktop {
         for (op, var) in [("kill", "ARR_BE09_KILLS"), ("cancel", "ARR_BE09_CANCELS")] {
             let rounds: usize = env::var(var).assert_value().parse().assert_value();
             for round in 0..rounds {
-                let remote = round % 2 == 0;
-                let before = lab.count("cancel");
-                let (mut app, n) = lab.launch(op, remote, "hold");
+                let (mut app, n) = lab.launch(op);
                 let observed =
                     lab.until("live three-generation process tree", 20, |s| {
                         let p = s.children();
                         let running: bool = s.sql().query_row(
                         "SELECT EXISTS(SELECT 1 FROM execution_spans WHERE state='running' AND
-                         ((?1 AND runner='mac-bridge' AND remote_task_id IS NOT NULL) OR
-                          (NOT ?1 AND runner='local')))", [remote], |row|row.get(0)
+                         runner='local')", [], |row|row.get(0)
                     ).assert_value();
                         (running && p.len() >= 4).then_some(p)
                     });
@@ -391,7 +337,6 @@ mod desktop {
                     fs::write(lab.root.join("control/go.txt"), &n).assert_value();
                     let span = lab.result(&mut app, &n);
                     assert_eq!(span["errorCode"], "CANCELLED_BY_USER", "{span}");
-                    assert_eq!(lab.count("cancel") - before, usize::from(remote));
                 } else {
                     app.0.kill().assert_value();
                     app.0.wait().assert_value();
@@ -400,12 +345,12 @@ mod desktop {
                     s.children().is_empty().then_some(())
                 });
                 eprintln!(
-                    "action={op} round={} remote={remote} observed_pids={observed:?} remaining=0",
+                    "action={op} round={} observed_pids={observed:?} remaining=0",
                     round + 1
                 );
             }
         }
-        let (mut app, nonce) = lab.launch("watch", false, "ok");
+        let (mut app, nonce) = lab.launch("watch");
         let ack = |lab: &mut Lab, tag: &str| {
             let title = format!("{nonce}:{tag}");
             lab.until(tag, 15, |s| {

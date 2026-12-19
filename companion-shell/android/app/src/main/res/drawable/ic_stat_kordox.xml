@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知小图标（矢量、纯白，系统按主题着色）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6,4h3v16h-3z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9,10.5L15,4L18.5,4L10.8,12.4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.6,11.2L18.5,20L15,20L9,13.4z" />
+</vector>

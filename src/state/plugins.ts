@@ -56,8 +56,8 @@ export function normalizePlugins(raw: unknown): PluginStatusView[] {
       capabilities: {
         invoke: caps.invoke === true,
         abort: caps.abort === true,
-        remoteTasks: Array.isArray(caps.remoteTasks)
-          ? caps.remoteTasks.filter((task): task is string => typeof task === 'string')
+        remoteJobs: Array.isArray(caps.remoteJobs)
+          ? caps.remoteJobs.filter((task): task is string => typeof task === 'string')
           : [],
       },
       detail: typeof item.detail === 'string' && item.detail.trim() !== '' ? item.detail : null,

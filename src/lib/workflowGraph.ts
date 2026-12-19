@@ -4,7 +4,8 @@
  * 规则逐条对齐 src-tauri/src/orchestrator/workflow.rs `WorkflowGraph::build`（后端保存时同样校验，这里只用于提前提示）：
  *   - 模板与节点 ID：1–64 位小写字母 / 数字 / `_` / `-`，节点 ID 不重复；名称非空；坐标有限、提示词不含 NUL；
  *   - 至少一个产出节点（执行 / 综合汇总 / 最终汇报）；可写节点不超过 99 个；
- *   - 审阅门禁：审阅节点必须是「交叉审阅」类型、与退回目标不同、同一对只能有一个门禁、最大退回轮数 1–5；
+ *   - 审阅门禁：审阅节点必须是「交叉审阅」类型、与退回目标不同、同一对只能有一个门禁、最大退回轮数 0–5
+ *     （0 = 不限，与后端 B04 `max_rounds > 5` 才拒绝一致）；
  *   - 连线：ID 非空不重复、不连自身；带条件的连线只能从审阅节点出发；被门禁覆盖的「退回 / 分歧」连线是回路，
  *     不计入依赖；其余依赖必须无环，门禁目标必须能走到它的审阅节点，且回路区域与下游交错后仍无环。
  *
@@ -33,7 +34,8 @@ export interface WorkflowIssue {
 }
 
 export const WORKFLOW_ID_RE = /^[a-z0-9_-]{1,64}$/;
-export const GATE_ROUNDS_MIN = 1;
+/** 最大退回轮数下限：0 表示不限（后端 ReviewGateSpec::evaluate 中 `max_rounds == 0` 永远重试）。 */
+export const GATE_ROUNDS_MIN = 0;
 export const GATE_ROUNDS_MAX = 5;
 export const SANDBOX_NODE_LIMIT = 99;
 

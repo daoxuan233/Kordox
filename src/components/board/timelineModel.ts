@@ -11,7 +11,8 @@
  * - 缺失值不补（C-18）：segment 缺 startedAt / endedAt 时标 unknown（虚线 + 最小宽度），派发 at = null 标「未记录」；
  *   计数 null 一律交给 `<Unrecorded>`，真实 0 照常显示 0。
  * - CLI「绑定任务」：BoardLane 不携带 executable，按角色默认执行器归属（controller / gemini → agy，codex → codex，
- *   runner = mac-bridge → mac-bridge 与 Claude@<node>）；本机 claude 永远不会出现（U-01）。
+ *   claude → claude）。本机泳道归属该工具的本机卡；远端泳道（任意非本机 runner）归属该传输的通道卡与该工具的远端
+ *   算力池卡（boardModel.transportCardKey / cliStatus.remotePillId）。本机锁定的工具卡不承载绑定（WorkBoard 不渲染）。
  */
 
 import {
@@ -31,8 +32,8 @@ import {
   type WorkGroupState,
 } from '../../ipc/types';
 import { decodeToolDetail } from '../../ipc/toolDetails';
-import { SPAN_STATE_LABEL } from './boardModel';
-import { CLAUDE_REMOTE_NODES } from '../../state/cliStatus';
+import { SPAN_STATE_LABEL, transportCardKey } from './boardModel';
+import { remotePillId } from '../../state/cliStatus';
 
 /* ───────────────────────── 形状 / 角色 / 状态文案 ───────────────────────── */
 
@@ -59,9 +60,10 @@ export type RoleTone = 'ctrl' | 'claude' | 'gemini' | 'codex';
 export const LANE_ROLE_META: Readonly<Record<BoardLaneRole, { label: string; icon: string; tone: RoleTone }>> = {
   dispatcher: { label: '中控 Dispatcher', icon: '00', tone: 'ctrl' },
   controller: { label: '中控', icon: '00', tone: 'ctrl' },
-  claude: { label: 'Claude', icon: '01', tone: 'claude' },
-  gemini: { label: 'Gemini', icon: '02', tone: 'gemini' },
-  codex: { label: 'Codex', icon: '03', tone: 'codex' },
+  // Q5 = A：泳道键与 tone 沿用遗留角色码，展示名为中立槽位名（与 chat/spanMeta · ROLE_LABEL 一致）
+  claude: { label: '规划', icon: '01', tone: 'claude' },
+  gemini: { label: '审查', icon: '02', tone: 'gemini' },
+  codex: { label: '执行', icon: '03', tone: 'codex' },
 };
 
 export const LANE_STATE_LABEL: Readonly<Record<BoardLaneState, string>> = {
@@ -90,7 +92,7 @@ export const STEP_KIND_LABEL: Readonly<Record<StepKind, string>> = {
   synthesis: '综合',
   r2_review: 'R2 审阅',
   card_revision: '任务卡修订',
-  execution: 'Codex 执行',
+  execution: '沙箱执行',
   r3_review: 'R3 审查',
   summary: '中控汇报',
 };
@@ -363,10 +365,13 @@ function isStepKind(value: string): value is StepKind {
   return Object.hasOwn(STEP_KIND_LABEL, value);
 }
 
-/** 派发标签：已带「派出 / 串行接力」前缀的原样保留；步骤种类映射为中文；其余按 kind 加前缀。 */
+/**
+ * 派发标签：已带「派出 / 串行接力」前缀的原样保留；步骤种类与后端投影标题（`Verifying`）映射为中文；
+ * 其余按 kind 加前缀。
+ */
 export function dispatchLabel(edge: Pick<DispatchEdge, 'label' | 'kind'>): string {
   const raw = edge.label.trim();
-  const mapped = isStepKind(raw) ? STEP_KIND_LABEL[raw] : raw;
+  const mapped = isStepKind(raw) ? STEP_KIND_LABEL[raw] : (projectedTitle(raw) ?? raw);
   if (/^(派出|串行接力)/.test(mapped)) return mapped;
   return `${edge.kind === 'relay' ? '串行接力' : '派出'} · ${mapped === '' ? '未命名步骤' : mapped}`;
 }
@@ -449,7 +454,7 @@ export function laneLabel(role: BoardLaneRole): string {
   return LANE_ROLE_META[role]?.label ?? String(role);
 }
 
-/** 泳道副标题：「opus·xhigh @ mac-1 · mac-bridge」；中控为虚拟泳道。 */
+/** 泳道副标题：「opus·xhigh @ <节点> · <传输>」（如 `remote-a · ssh`）；中控为虚拟泳道。 */
 export function laneSub(lane: Pick<BoardLane, 'role' | 'alias' | 'effort' | 'node' | 'runner'>): string {
   if (lane.role === 'dispatcher') return '虚拟泳道 · 编排器（不计入并发）';
   const model = [lane.alias, lane.effort].filter((v): v is string => v !== null && v !== '').join('·');
@@ -458,9 +463,27 @@ export function laneSub(lane: Pick<BoardLane, 'role' | 'alias' | 'effort' | 'nod
   return model || where || '未记录';
 }
 
+/**
+ * 后端看板投影（telemetry/workboard.rs）为验证阶段合成的固定英文标题：任务卡处于验证中时，其锚点泳道 segment 的
+ * caption 与编排器合成的 subtask 事件（id `verifying:<卡 id>`，target 为任务卡号）标题都写作 `Verifying`。
+ * 前端统一换成自然中文；解析器事件的标题是真实工具名，不做替换。
+ */
+const PROJECTED_TITLE: Readonly<Record<string, string>> = { Verifying: '验证中' };
+
+function projectedTitle(title: string): string | null {
+  return Object.hasOwn(PROJECTED_TITLE, title) ? PROJECTED_TITLE[title] : null;
+}
+
+/** 编排器合成事件的显示形态：投影标题换成自然中文（target 等其余字段保持不变）。 */
+export function localizeBoardEvent(event: BoardEvent): BoardEvent {
+  if (event.origin !== 'orchestrator') return event;
+  const title = projectedTitle(event.title.trim());
+  return title === null ? event : { ...event, title };
+}
+
 function segmentCaption(seg: LaneSegment): string {
   const caption = seg.caption.trim();
-  if (caption) return caption;
+  if (caption) return projectedTitle(caption) ?? caption;
   if (seg.stepKind) return STEP_KIND_LABEL[seg.stepKind] ?? seg.stepKind;
   return SPAN_STATE_LABEL[seg.state] ?? seg.state;
 }
@@ -561,7 +584,7 @@ export function buildGroupView(group: WorkGroup, now: number): GroupView {
       return view;
     });
     const events = lane.events
-      .slice()
+      .map((event) => localizeBoardEvent(event))
       .sort((a, b) => a.occurredAt - b.occurredAt)
       .map((event) => ({ event, x: round1(toPct(domain, event.occurredAt)), label: eventAriaLabel(event) }));
     eventCount += events.length;
@@ -689,18 +712,24 @@ export interface CliBinding {
   state: SpanState;
 }
 
-/** 泳道 → CLI 卡片 key（与 boardModel.buildCliCards 的 key 一致）。 */
+/** 角色 → 默认执行器（BoardLane 不携带 executable）。 */
+const ROLE_EXECUTABLE: Readonly<Record<Exclude<BoardLaneRole, 'dispatcher'>, string>> = {
+  controller: 'agy',
+  gemini: 'agy',
+  codex: 'codex',
+  claude: 'claude',
+};
+
+/**
+ * 泳道 → CLI 卡片 key（与 boardModel.buildCliCards 的 key 一致）：本机泳道 → 该工具的本机卡；
+ * 远端泳道 → 传输通道卡 + 该工具的远端算力池卡（不限定传输插件或节点 ID）。
+ */
 export function laneExecutorKeys(lane: Pick<BoardLane, 'role' | 'runner' | 'node'>): string[] {
   if (lane.role === 'dispatcher') return [];
-  if (lane.runner === 'mac-bridge') {
-    return lane.role === 'claude' && CLAUDE_REMOTE_NODES.some((node) => node === lane.node)
-      ? ['mac-bridge', 'claude@mac-1'] : ['mac-bridge'];
-  }
-  if (lane.runner === 'local') {
-    if (lane.role === 'codex') return ['codex'];
-    if (lane.role === 'controller' || lane.role === 'gemini') return ['agy'];
-  }
-  return [];
+  const executable = ROLE_EXECUTABLE[lane.role] ?? null;
+  if (executable === null || lane.runner === null || lane.runner === '') return [];
+  if (lane.runner === 'local') return [executable];
+  return [transportCardKey(lane.runner), remotePillId(executable)];
 }
 
 const BIND_RANK: Readonly<Record<SpanState, number>> = {

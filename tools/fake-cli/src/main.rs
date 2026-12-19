@@ -1,6 +1,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![forbid(unsafe_code)]
 
+mod mcp;
 mod script;
 mod sha256;
 
@@ -40,6 +41,12 @@ struct Options {
     sleep: Option<Duration>,
     exit_code: i32,
     stderr: Option<Vec<u8>>,
+    absent: Vec<PathBuf>,
+    required_file: Option<PathBuf>,
+    write_marker: Option<PathBuf>,
+    wait_for_file: Option<PathBuf>,
+    hold_first: Option<PathBuf>,
+    mixed_verify_log: bool,
 }
 
 fn run() -> io::Result<i32> {
@@ -49,12 +56,20 @@ fn run() -> io::Result<i32> {
             println!("fake-cli 1.2.3");
             return Ok(0);
         }
+        Some("--print-invocation") => {
+            let program = env::args_os()
+                .next()
+                .ok_or_else(|| invalid("Missing argv[0]"))?;
+            println!("{}", program.to_string_lossy());
+            return Ok(0);
+        }
         Some("--list-models") => {
             println!(r#"{{"models":["fixture/primary","fixture:other", "fixture/primary"]}}"#);
             return Ok(0);
         }
         Some("--auth-status") => return Ok(0),
         Some("--driver-echo") => return driver_echo(args.skip(1)),
+        Some("--mcp-config") => return mcp::run(args.skip(1)),
         Some("-p") => {
             let stdin = io::read_to_string(io::stdin().lock())?;
             if stdin.is_empty() {
@@ -94,6 +109,12 @@ fn run() -> io::Result<i32> {
             }
             Some("--exit-code") => options.exit_code = parse(&value()?)?,
             Some("--stderr-bytes") => options.stderr = Some(hex_bytes(value()?)?),
+            Some("--expect-absent") => options.absent.push(value()?.into()),
+            Some("--require-file") => options.required_file = Some(value()?.into()),
+            Some("--write-marker") => options.write_marker = Some(value()?.into()),
+            Some("--wait-for-file") => options.wait_for_file = Some(value()?.into()),
+            Some("--hold-first") => options.hold_first = Some(value()?.into()),
+            Some("--mixed-verify-log") => options.mixed_verify_log = true,
             _ => return Err(invalid("Unknown option")),
         }
     }
@@ -131,6 +152,40 @@ fn driver_echo(args: impl Iterator<Item = OsString>) -> io::Result<i32> {
 }
 
 fn execute(options: Options) -> io::Result<i32> {
+    for path in &options.absent {
+        if path.exists() {
+            return Err(invalid("Unexpected file in fixture checkout"));
+        }
+    }
+    if let Some(path) = options.write_marker {
+        std::fs::write(path, "fixture marker")?;
+    }
+    if let Some(path) = options.wait_for_file {
+        while !path.exists() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if let Some(path) = options.hold_first {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut marker) => {
+                let mut child = Command::new(env::current_exe()?)
+                    .args(["--sleep", "600"])
+                    .stdin(Stdio::null())
+                    .spawn()?;
+                writeln!(marker, "{} {}", std::process::id(), child.id())?;
+                child.wait()?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error),
+        }
+    }
+    if options.required_file.is_some_and(|path| !path.is_file()) {
+        return Ok(1);
+    }
     let mut children = Vec::new();
     if options.children > 0 || options.depth.is_some() {
         let marker = options
@@ -180,6 +235,9 @@ fn execute(options: Options) -> io::Result<i32> {
     if let Some(bytes) = options.stderr {
         io::stderr().lock().write_all(&bytes)?;
     }
+    if options.mixed_verify_log {
+        mixed_verify_log()?;
+    }
     if options.eof {
         let (bytes, sha256) = sha256::digest(io::stdin().lock())?;
         writeln!(
@@ -197,6 +255,34 @@ fn execute(options: Options) -> io::Result<i32> {
         let _ = child.wait()?;
     }
     Ok(options.exit_code)
+}
+
+fn mixed_verify_log() -> io::Result<()> {
+    for (stderr, line) in [
+        (false, "-----BEGIN PRIVATE KEY-----"),
+        (true, "-----BEGIN PRIVATE KEY-----"),
+        (true, "stderr-key-fragment"),
+        (true, "-----END PRIVATE KEY-----"),
+        (false, "stdout-key-fragment"),
+        (true, "stderr diagnostic {"),
+        (false, "-----END PRIVATE KEY-----"),
+        (false, "stdout diagnostic {\"items\": [{\"apiKey\":"),
+        (true, "\"password\":"),
+        (false, "\"stdout-json-fragment\"}]}"),
+        (true, "\"stderr-json-fragment\"}"),
+    ] {
+        if stderr {
+            let mut pipe = io::stderr().lock();
+            writeln!(pipe, "{line}")?;
+            pipe.flush()?;
+        } else {
+            let mut pipe = io::stdout().lock();
+            writeln!(pipe, "{line}")?;
+            pipe.flush()?;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
 }
 
 fn parse<T: std::str::FromStr>(arg: &std::ffi::OsStr) -> io::Result<T> {

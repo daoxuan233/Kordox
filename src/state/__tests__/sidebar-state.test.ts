@@ -1,5 +1,5 @@
 /**
- * FE-03 侧栏状态单测：会话树纯函数模型（筛选 / 展开 / 可见键序列 / 状态点 / 相对时间）、CLI 胶囊汇总（U-01）、
+ * FE-03 侧栏状态单测：会话树纯函数模型（筛选 / 展开 / 可见键序列 / 状态点 / 相对时间）、CLI 胶囊汇总（本机工具 + 远端算力池）、
  * projects store（加载容错、折叠防抖写库、选中与 URL ?session=、新建会话乐观插入、登记 / 关联 / 软移除）。
  *
  * IPC 经 vi.mock 替换 src/ipc/client（业务代码只经 client.ts 访问后端；测试不直接引用开发态 mock 目录）。
@@ -8,7 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../ipc/errors';
 import type { CliStatus, NodeStatus, Project, SessionSummary } from '../../ipc/types';
-import { summarizeCliPills } from '../cliStatus';
+import { REMOTE_AUTH_FAILED_DETAIL, configuredRemoteAgents, summarizeCliPills } from '../cliStatus';
+import { POLICY_DENIED_REASON } from '../policy';
 import {
   COLLAPSE_SYNC_DELAY_MS,
   SIDEBAR_FILTER_STORAGE_KEY,
@@ -72,7 +73,7 @@ const fake = vi.hoisted(() => {
         uiCollapsed: false,
         sortOrder: 9,
         createdAt: 0,
-        bridgeProjectId: null,
+        remoteProjectId: null,
       };
       state.projects.push(project);
       return clone(project);
@@ -100,7 +101,7 @@ function project(id: string, name: string, sortOrder: number, patch: Partial<Pro
     uiCollapsed: false,
     sortOrder,
     createdAt: sortOrder,
-    bridgeProjectId: null,
+    remoteProjectId: null,
     ...patch,
   };
 }
@@ -128,7 +129,7 @@ function session(
 
 const NOW = Date.now();
 const PROJECTS = [
-  project('p1', 'arrangement-studio', 0, { bridgeProjectId: 'arr-m1' }),
+  project('p1', 'arrangement-studio', 0, { remoteProjectId: 'arr-m1' }),
   project('p2', 'order-service', 1),
   project('p3', 'legacy-tools', 2, { uiCollapsed: true }),
 ];
@@ -290,15 +291,16 @@ function cli(executable: string, patch: Partial<CliStatus> = {}): CliStatus {
   };
 }
 
+/** 中立节点样本：local 为本机节点，其余经 ssh 传输接入；只有 remote-mac-a 默认声明可承载 claude。 */
 function node(id: string, patch: Partial<NodeStatus> = {}): NodeStatus {
   return {
     id,
     display: id,
-    runner: id === 'local-win' ? 'local' : 'mac-bridge',
+    runner: id === 'local' ? 'local' : 'ssh',
     enabled: true,
     online: true,
-    agents: id === 'mac-1' ? ['claude'] : [],
-    providers: id === 'mac-1' ? ['anthropic'] : [],
+    agents: id === 'remote-mac-a' ? ['claude'] : [],
+    providers: id === 'remote-mac-a' ? ['anthropic'] : [],
     runningSpans: 0,
     lastProbeAt: null,
     detail: null,
@@ -306,49 +308,108 @@ function node(id: string, patch: Partial<NodeStatus> = {}): NodeStatus {
   };
 }
 
-describe('CLI 胶囊汇总（U-01）', () => {
-  it('固定三项 agy / codex / Claude@mac-1；本机 claude 行永远不成为胶囊', () => {
+describe('CLI 胶囊汇总（本机工具 + 中立远端算力池）', () => {
+  it('本机 agy / codex + 远端 Claude 算力池；本机 claude 行（放置规则禁止）永远不成为胶囊', () => {
     const pills = summarizeCliPills(
-      [cli('agy', { runningSpans: 1 }), cli('codex'), cli('claude', { localEnabled: false, disabledReason: 'U-01', state: 'unknown' })],
-      [node('local-win'), node('mac-1'), node('mac-2', { enabled: false, online: null })],
+      [
+        cli('agy', { runningSpans: 1 }),
+        cli('codex'),
+        cli('claude', { localEnabled: false, disabledReason: POLICY_DENIED_REASON, state: 'unknown' }),
+      ],
+      [node('local'), node('remote-mac-a'), node('remote-mac-b', { enabled: false, online: null })],
     );
-    expect(pills.map((p) => p.label)).toEqual(['agy', 'codex', 'Claude@mac-1']);
+    expect(pills.map((p) => p.id)).toEqual(['agy', 'codex', 'claude@remote']);
+    expect(pills.map((p) => p.label)).toEqual(['agy', 'codex', 'Claude@remote-mac-a']);
     expect(pills[0]).toMatchObject({ tone: 'run', stateLabel: '运行 1', running: 1 });
     expect(pills[1]).toMatchObject({ tone: 'ok', stateLabel: '就绪' });
     expect(pills[2]).toMatchObject({ tone: 'ok', stateLabel: '在线' });
-    expect(pills[2].detail).toContain('U-01');
+    expect(pills[2].detail).toContain('remote-mac-a：在线');
+    expect(pills[2].detail).not.toContain(POLICY_DENIED_REASON);
   });
 
-  it('缺失 / 异常 / 代理缺失 / 远端离线 / 未启用 / 读取失败 / 读取中', () => {
+  it('远端胶囊按节点上报的工具生成（不绑定传输或节点 ID）；尚无上报时只按配置推导保留胶囊位，不以固定厂商名占位（M0·F07 R1 m3）', () => {
+    const multi = summarizeCliPills([], [node('remote-mac-a', { agents: ['claude', 'codex'] })]);
+    expect(multi.map((p) => p.id)).toEqual(['agy', 'codex', 'claude@remote', 'codex@remote']);
+    // 没有远端上报、也没有可推导的配置：不显示远端胶囊位
+    const none = summarizeCliPills([], [node('local')]);
+    expect(none.map((p) => p.id)).toEqual(['agy', 'codex']);
+    // 配置推导（角色默认设备在远端）：保留该工具的胶囊位，状态如实为「未配置」
+    const configured = summarizeCliPills([], [node('local')], {}, ['codex']);
+    expect(configured.map((p) => p.id)).toEqual(['agy', 'codex', 'codex@remote']);
+    expect(configured[2]).toMatchObject({ tone: 'idle', stateLabel: '未配置' });
+    // 节点已上报时以上报为准，配置推导不再追加
+    expect(summarizeCliPills([], [node('remote-mac-a')], {}, ['codex']).map((p) => p.id)).toEqual(['agy', 'codex', 'claude@remote']);
+  });
+
+  it('configuredRemoteAgents：只取默认设备是非本机传输节点的角色所用工具（按角色顺序去重）；快照缺失时为空', () => {
+    const snapshot = {
+      roles: [
+        { id: 'claude', default: { alias: 'opus', effort: 'high', node: 'remote-mac-a' } },
+        { id: 'codex', default: { alias: 'sol', effort: 'high', node: 'local' } },
+        { id: 'gemini', default: { alias: 'opus', effort: 'high', node: 'remote-mac-a' } },
+        { id: 'r3', default: { alias: 'gone', effort: 'high', node: 'remote-mac-a' } },
+      ],
+      aliases: [
+        { id: 'opus', executable: 'claude' },
+        { id: 'sol', executable: 'codex' },
+      ],
+      nodes: [
+        { id: 'local', runner: 'local' },
+        { id: 'remote-mac-a', runner: 'ssh' },
+      ],
+    } as unknown as Parameters<typeof configuredRemoteAgents>[0];
+    expect(configuredRemoteAgents(snapshot)).toEqual(['claude']);
+    expect(configuredRemoteAgents(null)).toEqual([]);
+    expect(configuredRemoteAgents(undefined)).toEqual([]);
+  });
+
+  it('缺失 / 异常 / 代理缺失 / 远端离线 / 未启用 / 传输异常 / 鉴权失败 / 读取失败 / 读取中', () => {
     const [agy, codex, claude] = summarizeCliPills(
       [cli('agy', { state: 'error', proxyEnv: 'missing' }), cli('codex', { state: 'missing' })],
-      [node('mac-1', { online: false })],
+      [node('remote-mac-a', { online: false })],
     );
     expect(agy).toMatchObject({ tone: 'err', stateLabel: '缺代理' });
     expect(codex).toMatchObject({ tone: 'err', stateLabel: '未找到' });
     expect(claude).toMatchObject({ tone: 'err', stateLabel: '离线' });
 
-    expect(summarizeCliPills([], [node('mac-1', { enabled: false })])[2]).toMatchObject({ tone: 'idle', stateLabel: '未启用' });
-    expect(summarizeCliPills([cli('mac-bridge', { state: 'error' })], [node('mac-1', { runningSpans: 2 })])[2]).toMatchObject({
+    expect(summarizeCliPills([], [node('remote-mac-a', { enabled: false })])[2]).toMatchObject({ tone: 'idle', stateLabel: '未启用' });
+    expect(summarizeCliPills([cli('ssh', { state: 'error' })], [node('remote-mac-a', { runningSpans: 2 })])[2]).toMatchObject({
       tone: 'warn',
-      stateLabel: 'bridge 异常',
+      stateLabel: '传输异常',
     });
-    expect(summarizeCliPills([], [node('mac-1', { runningSpans: 2 })])[2]).toMatchObject({ tone: 'run', stateLabel: '运行 2' });
+    expect(summarizeCliPills([], [node('remote-mac-a', { detail: REMOTE_AUTH_FAILED_DETAIL })])[2]).toMatchObject({
+      tone: 'warn',
+      stateLabel: '鉴权失败',
+    });
+    expect(summarizeCliPills([], [node('remote-mac-a', { runningSpans: 2 })])[2]).toMatchObject({ tone: 'run', stateLabel: '运行 2' });
 
     const failed = summarizeCliPills(null, null, {
       cli: new AppError('NOT_IMPLEMENTED', 'stub'),
       nodes: new AppError('DB_ERROR', 'x'),
     });
-    expect(failed.map((p) => p.stateLabel)).toEqual(['状态未知', '状态未知', '状态未知']);
-    expect(summarizeCliPills(null, null).map((p) => p.stateLabel)).toEqual(['读取中…', '读取中…', '读取中…']);
+    // M0·F07 R1 m3：没有节点快照、也没有配置推导时不出现远端胶囊位（不以固定厂商名占位）
+    expect(failed.map((p) => p.stateLabel)).toEqual(['状态未知', '状态未知']);
+    expect(summarizeCliPills(null, null).map((p) => p.stateLabel)).toEqual(['读取中…', '读取中…']);
+    // 有配置推导时远端胶囊位如实呈现读取失败 / 读取中
+    const configuredFailed = summarizeCliPills(null, null, { nodes: new AppError('DB_ERROR', 'x') }, ['claude']);
+    expect(configuredFailed.map((p) => p.id)).toEqual(['agy', 'codex', 'claude@remote']);
+    expect(configuredFailed[2].stateLabel).toBe('状态未知');
+    expect(summarizeCliPills(null, null, {}, ['claude'])[2].stateLabel).toBe('读取中…');
   });
 
-  it('mac-1 离线时保留 mac-2 可用状态，并汇总双节点运行数', () => {
-    const secondary = node('mac-2', { agents: ['claude'], providers: ['anthropic'], runningSpans: 2 });
-    const pill = summarizeCliPills([cli('mac-bridge')], [node('mac-1', { online: false }), secondary])[2];
-    expect(pill).toMatchObject({ id: 'claude@mac-1', label: 'Claude@mac-1 / mac-2', tone: 'warn', stateLabel: 'mac-2 可用', running: 2 });
-    expect(pill.detail).toContain('mac-1：离线');
-    expect(pill.detail).toContain('mac-2：在线');
+  it('remote-mac-a 离线时保留 remote-mac-b 可用状态，并汇总双节点运行数与传输通道状态', () => {
+    const secondary = node('remote-mac-b', { agents: ['claude'], providers: ['anthropic'], runningSpans: 2 });
+    const pill = summarizeCliPills([cli('ssh')], [node('remote-mac-a', { online: false }), secondary])[2];
+    expect(pill).toMatchObject({
+      id: 'claude@remote',
+      label: 'Claude · 远端',
+      tone: 'warn',
+      stateLabel: 'remote-mac-b 可用',
+      running: 2,
+    });
+    expect(pill.detail).toContain('remote-mac-a：离线');
+    expect(pill.detail).toContain('remote-mac-b：在线');
+    expect(pill.detail).toContain('远端传输');
   });
 });
 
@@ -499,19 +560,19 @@ describe('projects store · 新建会话 / 登记 / 关联 / 软移除 / 筛选�
     expect(useWorkspaceStore.getState().focusRequest?.key).toBe(`p:${created.id}`);
   });
 
-  it('关联 sync-console 项目 ID：前端格式校验（不发请求）；空值传 null 解绑', async () => {
+  it('关联远端项目 ID：前端格式校验（不发请求）；空值传 null 解绑', async () => {
     await useWorkspaceStore.getState().load();
     const store = useWorkspaceStore.getState();
-    await expect(store.linkBridgeProject('p2', 'bad id!')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(store.linkRemoteProject('p2', 'bad id!')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(fake.ipc.projectUpdate).not.toHaveBeenCalled();
 
-    await store.linkBridgeProject('p2', ' order-svc ');
-    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p2', bridgeProjectId: 'order-svc' });
-    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p2')?.bridgeProjectId).toBe('order-svc');
+    await store.linkRemoteProject('p2', ' order-svc ');
+    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p2', remoteProjectId: 'order-svc' });
+    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p2')?.remoteProjectId).toBe('order-svc');
 
-    await store.linkBridgeProject('p1', '');
-    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p1', bridgeProjectId: null });
-    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p1')?.bridgeProjectId).toBeNull();
+    await store.linkRemoteProject('p1', '');
+    expect(fake.ipc.projectUpdate).toHaveBeenLastCalledWith({ id: 'p1', remoteProjectId: null });
+    expect(useWorkspaceStore.getState().projects.find((p) => p.id === 'p1')?.remoteProjectId).toBeNull();
   });
 
   it('软移除：project_unregister 后移除项目及其会话；当前会话属于该项目时清除选中', async () => {

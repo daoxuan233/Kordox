@@ -24,7 +24,7 @@ impl StreamParser for AgyParser {
                 ..SpanCapabilities::default()
             },
             has_tool_events: true,
-            has_remote_task: false,
+            has_remote_job: false,
         }
     }
 
@@ -126,9 +126,23 @@ impl AgyParser {
         let is_error = result["status"].as_str() != Some("SUCCESS")
             || result["finished_reason"].as_str() == Some("error");
         if is_error {
-            events.push(terminal_error(
-                nonempty(&result["error"]).unwrap_or("agy reported an unsuccessful result"),
-            ));
+            use arr_types::execution::TextSource;
+            let text = nonempty(&result["error"]);
+            let source = if text.is_some() {
+                TextSource::Terminal
+            } else {
+                TextSource::None
+            };
+            let mut event = terminal_error(text.unwrap_or("agy reported an unsuccessful result"));
+            if let AgentEvent::Error { provider, .. } = &mut event {
+                *provider = crate::runner::classify::failure(
+                    super::ParserId::AgyStreamJson,
+                    source,
+                    text,
+                    result,
+                );
+            }
+            events.push(event);
         }
         if let Some(response) = result["response"].as_str() {
             self.result.text = (!response.is_empty()).then(|| response.to_owned());

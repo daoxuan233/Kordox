@@ -1,0 +1,114 @@
+// companion-shell/android/app —— 应用模块构建脚本（M4-M02；S01-D2..D8、w2 §9 规格 2）。
+//
+// - applicationId 只取构建环境 KORDOX_ANDROID_APP_ID（与 capacitor.config.ts 同源，缺失即失败，S01-D9 / B-08）；
+//   namespace 固定，与 applicationId 无关。
+// - versionName 只取 companion-shell/package.json 的 version（本文件不出现版本字面量）；
+//   versionCode = major×1000000 + minor×10000 + patch×100 + build，build 取 KORDOX_ANDROID_BUILD_NUMBER（缺省 0）。
+// - 发布签名只经 providers.environmentVariable(...) 读取；缺少签名材料时 release 不签名（CI 只出调试包）。
+// - 运行期依赖只有：Capacitor 8.7.1（含其模板基线 appcompat / coordinatorlayout）、core-splashscreen、
+//   androidx.webkit、androidx.credentials:credentials（不引任何 GMS 变体，S01-D4 / S01-Q2）、
+//   UnifiedPush connector 3.3.6（S01-D5）。无 NDK、无本地 jar / aar。
+
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def requiredEnvironment = { String name ->
+    def value = providers.environmentVariable(name).orNull?.trim()
+    if (!value) {
+        throw new GradleException("${name} must be set (no built-in default, S01-D9)")
+    }
+    return value
+}
+
+def kordoxApplicationId = requiredEnvironment('KORDOX_ANDROID_APP_ID')
+if (!(kordoxApplicationId ==~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/)) {
+    throw new GradleException("KORDOX_ANDROID_APP_ID is not a valid application id: ${kordoxApplicationId}")
+}
+
+def shellVersion = new JsonSlurper().parse(rootProject.file('../package.json')).version as String
+def versionParts = (shellVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$/)
+if (!versionParts.matches()) {
+    throw new GradleException("companion-shell/package.json version is not semver: ${shellVersion}")
+}
+def versionMajor = versionParts.group(1) as int
+def versionMinor = versionParts.group(2) as int
+def versionPatch = versionParts.group(3) as int
+def buildNumberText = providers.environmentVariable('KORDOX_ANDROID_BUILD_NUMBER').orNull?.trim() ?: '0'
+if (!(buildNumberText ==~ /^\d{1,2}$/)) {
+    throw new GradleException("KORDOX_ANDROID_BUILD_NUMBER must be an integer in 0..99: ${buildNumberText}")
+}
+if (versionMinor > 99 || versionPatch > 99 || versionMajor > 2099) {
+    throw new GradleException("version ${shellVersion} does not fit the versionCode layout")
+}
+def kordoxVersionCode = versionMajor * 1000000 + versionMinor * 10000 + versionPatch * 100 + (buildNumberText as int)
+
+def releaseKeystore = providers.environmentVariable('KORDOX_ANDROID_KEYSTORE_FILE').orNull?.trim()
+
+android {
+    namespace = "com.daoxuan233.kordox.companion"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildToolsVersion = "36.0.0"
+
+    defaultConfig {
+        applicationId kordoxApplicationId
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode kordoxVersionCode
+        versionName shellVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        // Capacitor 模板原值：只排除版本库 / 系统元文件与点文件，保留 Vite 产物中以下划线开头的文件。
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable('KORDOX_ANDROID_KEYSTORE_PASSWORD').orNull
+                keyAlias = providers.environmentVariable('KORDOX_ANDROID_KEY_ALIAS').orNull
+                keyPassword = providers.environmentVariable('KORDOX_ANDROID_KEY_PASSWORD').orNull
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseKeystore) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+}
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    implementation "androidx.credentials:credentials:$androidxCredentialsVersion"
+    implementation "org.unifiedpush.android:connector:$unifiedPushConnectorVersion"
+
+    testImplementation "junit:junit:$junitVersion"
+    // RFC 8291 附录 A 单测要在编译期看到 connector 内置 WebPushHybridDecrypt 的父接口；
+    // 与 connector 3.3.6 的运行期依赖同一坐标与版本，只进入单元测试类路径。
+    testImplementation "com.google.crypto.tink:tink:$tinkVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'

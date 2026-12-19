@@ -19,23 +19,30 @@
  */
 
 import '../../styles/canvas.css';
-import { Suspense, lazy, useEffect, useId, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Server } from 'lucide-react';
 import { Icon } from '../Icon';
 import { BUILTIN_WORKFLOW_ID, type OrchestrationRunView, type Role, type WorkflowTemplateSpec } from '../../ipc/types';
 import { useAliasesStore } from '../../state/aliases';
-import { summarizeCliPills, useCliStatusStore } from '../../state/cliStatus';
+import {
+  configuredRemoteAgents,
+  remotePillAgent,
+  summarizeCliPills,
+  useCliStatusStore,
+} from '../../state/cliStatus';
 import { useCustomDriversStore } from '../../state/customDrivers';
 import { registerDrawerPanel } from '../../state/drawerRegistry';
 import { useOrchestrationStore } from '../../state/orchestration';
 import { useWorkspaceStore } from '../../state/projects';
 import { useReviewStore } from '../../state/review';
 import { useShell } from '../../state/shell';
-import { useUiStore } from '../../state/ui';
+import { toast } from '../../state/toast';
+import { useUiStore, type SeatSectionRequest } from '../../state/ui';
 import { selectActiveWorkflow, useWorkflowsStore } from '../../state/workflows';
 import { Illustration } from '../common/Illustration';
 import { useOrchComposerStore } from '../composer/orchComposerStore';
 import {
+  NODE_SPECS,
   RUN_STATE_LABEL,
   RUN_STATE_TONE,
   badgeClass,
@@ -49,7 +56,7 @@ import { NODE_DRAWER_PANEL, REPLAY_FRAME_MS, openNodeDrawer, useCanvasStore } fr
 import { CustomDagView } from './CustomDagView';
 import { DagBoard } from './DagBoard';
 import { FloatDock } from './FloatDock';
-import { NodeConfigDrawer } from './NodeConfigDrawer';
+import { NodeConfigDrawer, seatRoleOf, targetsEditableTemplate } from './NodeConfigDrawer';
 import { WorkflowToolbar } from './WorkflowToolbar';
 
 // chunk 加载即注册节点配置抽屉面板（壳层 DrawerSlot 按注册表渲染，不静态 import 画布代码）
@@ -67,7 +74,7 @@ export interface TopologyCanvasProps {
 
 /** 蓝图模式的说明文案（自然语言，不含内部代号）。 */
 export const BLUEPRINT_DESC =
-  '这是编排协作的流程蓝图：中控接收需求后，Claude 与 Gemini 各自提出方案并互审，Codex 在沙箱中执行，最后由中控统一汇报。' +
+  '这是编排协作的流程蓝图：中控接收需求后，规划与审查席位各自提出方案并互审，执行席位在沙箱中实现，最后由中控统一汇报。' +
   '卡片上显示每个角色当前绑定的模型，点击角色卡片可以锁定它使用的模型。';
 
 /** 蓝图底部的快速开始提示。 */
@@ -132,9 +139,12 @@ export function TopologyCanvas({ onBackToChat, onOpenNodes }: TopologyCanvasProp
   const setView = useUiStore((state) => state.setView);
   const openModal = useUiStore((state) => state.openModal);
   const workflows = useWorkflowsStore((state) => state.workflows);
+  const workflowsStatus = useWorkflowsStore((state) => state.status);
   const activeWorkflow = useWorkflowsStore(selectActiveWorkflow);
   const customDrivers = useCustomDriversStore((state) => state.drivers);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const seatRequest = useUiStore((state) => state.seatSectionRequest);
+  const handledSeatRequest = useRef<SeatSectionRequest | null>(null);
   const { boot } = useShell();
   const bootReady = boot.phase === 'ready';
   const settings = boot.phase === 'ready' ? boot.settings : null;
@@ -150,9 +160,19 @@ export function TopologyCanvas({ onBackToChat, onOpenNodes }: TopologyCanvasProp
     useOrchComposerStore.getState().hydrateRoute(settings);
   }, [settings]);
 
+  // M1-F05（m3）：远端节点尚未上报工具时，官方协作流程画板上的远端算力池模块仍按画板自身定义与别名配置保留状态胶囊
+  // （不再依赖 cliStatus 中写死的默认厂商名）
+  const remoteFallback = useMemo(() => {
+    const agents = configuredRemoteAgents(snapshot);
+    for (const spec of Object.values(NODE_SPECS)) {
+      const agent = spec.pill ? remotePillAgent(spec.pill) : null;
+      if (agent && !agents.includes(agent)) agents.push(agent);
+    }
+    return agents;
+  }, [snapshot]);
   const pills = useMemo(
-    () => summarizeCliPills(cli, nodes, { cli: cliError, nodes: nodesError }),
-    [cli, nodes, cliError, nodesError],
+    () => summarizeCliPills(cli, nodes, { cli: cliError, nodes: nodesError }, remoteFallback),
+    [cli, nodes, cliError, nodesError, remoteFallback],
   );
   const driverNames = useMemo(
     () => new Map(customDrivers.map((driver): [string, string] => [driver.spec.id, driver.spec.displayName])),
@@ -193,6 +213,35 @@ export function TopologyCanvas({ onBackToChat, onOpenNodes }: TopologyCanvasProp
   const customActive = activeWorkflow !== null && !activeWorkflow.builtin ? activeWorkflow : null;
   const editingTemplate =
     editingId === null ? null : (workflows.find((item) => item.id === editingId && !item.builtin) ?? null);
+
+  // M1-F05 · 顶栏模型独立性胶囊「更换审查席位」：处理一次性席位定位请求（同一请求只处理一次，重复渲染不重复跳转）——
+  // 可编辑的自定义模板 → 展开流程编辑器（请求留给编辑器挂载后消费：选中节点并定位到席位小节）；内置模板或无可编辑
+  // 目标 → 经 NODE_SPECS 映射为角色后以既有 configure 打开节点配置抽屉（请求留给抽屉定位后消费）；映射不到角色（无席位
+  // 节点）时不打开抽屉、直接消费请求。DAG 渲染、回放与工具栏逻辑不变。
+  useEffect(() => {
+    if (seatRequest === null || handledSeatRequest.current === seatRequest) return;
+    const custom = seatRequest.templateId !== undefined && seatRequest.templateId !== BUILTIN_WORKFLOW_ID;
+    // 自定义模板需要模板列表判定是否可编辑：列表读取中时等待
+    if (custom && (workflowsStatus === 'idle' || workflowsStatus === 'loading')) return;
+    handledSeatRequest.current = seatRequest;
+    if (targetsEditableTemplate(seatRequest, workflows)) {
+      if (editingId !== null && editingId !== seatRequest.templateId) {
+        // 正在编辑其他流程：不替换编辑器（避免丢失未保存的修改）
+        useUiStore.getState().consumeSeatSectionRequest();
+        toast.warn('请先退出当前流程的编辑', { message: '正在编辑其他流程：保存或退出编辑后，再从顶栏重新打开席位设置。' });
+        return;
+      }
+      setEditingId(seatRequest.templateId ?? null);
+      return;
+    }
+    const role = seatRoleOf(seatRequest, run);
+    if (role === null) {
+      useUiStore.getState().consumeSeatSectionRequest();
+      return;
+    }
+    // 与既有 configure(role) 同一路径（openNodeDrawer：写 selectedRole 并打开节点配置抽屉）
+    openNodeDrawer(role);
+  }, [seatRequest, workflows, workflowsStatus, run, editingId]);
   const toolbar = (
     <WorkflowToolbar editingId={editingTemplate?.id ?? null} onEdit={setEditingId} onExitEdit={() => setEditingId(null)} />
   );

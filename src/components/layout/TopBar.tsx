@@ -4,21 +4,29 @@
  * 三栏网格 `minmax(0,1fr) auto minmax(0,1fr)`：中区导航始终居中，左右两区等宽并可收缩，任何宽度都不换行。
  *   左区：侧栏开关（Ctrl/⌘+B）· 品牌标识（版本号只在悬停提示中；开发者模式下另显示版本徽标）· 只读盾牌徽标
  *   中区：三态分段导航（StageNav）
- *   右区：开发态 IPC 标识（仅 mock）· 设备在线圆环（悬停看设备明细，点击打开「设备与模型」）· 审计复盘 ·
+ *   右区：功能模块胶囊位（M1-F05 · 'topbar.capsule'，如模型独立性胶囊）· 开发态 IPC 标识（仅 mock）·
+ *         设备在线圆环（悬停看设备明细，点击打开「设备与模型」）· 审计复盘 ·
  *         开发者模式开关（低调图标，缺省关闭；开启后出现「开发者面板」入口）· 主题切换
  *
  * V1.1 M0 降噪（L0 常驻 / L1 悬停 / L2 开发者模式）：顶栏不再常驻版本号与内部代号，提示一律使用自然语言。
  */
 
+import { Suspense, lazy } from 'react';
 import { Bug, PanelLeftClose, PanelLeftOpen, ScrollText, ShieldCheck, Wrench } from 'lucide-react';
 import { Icon } from '../Icon';
 import { useBootReady, useShell } from '../../state/shell';
 import { useNodeStatus } from '../../state/nodes';
 import { modKeyLabel } from '../../state/shortcuts';
 import { DEVELOPER_DRAWER_PANEL, useUiStore } from '../../state/ui';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { ensureDeveloperDrawer } from '../developer/developerDrawer';
+import { preloadNodesModal } from './NodesModalSlot';
 import { StageNav } from './StageNav';
 import { ThemeSwitch } from './ThemeSwitch';
+
+// M1-F05 · 'topbar.capsule' 渲染位：插槽宿主（ctx 构造、已启用模块读取、「定位到席位小节」跳转）随独立 chunk
+// 按需加载，不计入入口包（M0·F07 R1 m6：入口 JS 余量）；加载失败时静默缺席，不影响顶栏其余操作
+const TopbarCapsules = lazy(() => import('./TopbarCapsules'));
 
 // 开发者面板（懒加载 chunk）注册为自定义抽屉面板；只注册轻量外壳，面板本体按需加载
 ensureDeveloperDrawer();
@@ -28,7 +36,7 @@ export const SIDEBAR_ID = 'app-sidebar';
 
 /** 只读盾牌徽标的悬停说明（自然语言，不含内部代号）。 */
 export const READONLY_HINT =
-  '快速直答只读：直答只回答问题，不会修改你的项目文件。Claude 只在远端 Mac 上运行，本机不会调用。';
+  '快速直答只读：直答只回答问题，不会修改你的项目文件。';
 
 function SidebarToggle() {
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
@@ -70,6 +78,9 @@ function NodeStatusButton() {
       data-node-tone={summary.tone}
       data-node-online={summary.online}
       data-node-total={summary.total}
+      // M1-F01：NodesModal 是独立 chunk，悬停 / 聚焦即预取，点击时通常已就绪
+      onPointerEnter={preloadNodesModal}
+      onFocus={preloadNodesModal}
       onClick={() => (open ? closeModal() : openModal('nodes'))}
     >
       <span className={`dot ${summary.tone}${summary.tone === 'run' ? ' pulse' : ''}`} aria-hidden="true" />
@@ -143,6 +154,11 @@ export function TopBar() {
       </nav>
 
       <div className="tb-right">
+        <ErrorBoundary name="顶栏胶囊" fallback={() => null}>
+          <Suspense fallback={null}>
+            <TopbarCapsules />
+          </Suspense>
+        </ErrorBoundary>
         {mode === 'mock' && (
           <span className="ipc-pill" title="开发调试用的模拟后端（正式版本中不存在）">
             DEV MOCK

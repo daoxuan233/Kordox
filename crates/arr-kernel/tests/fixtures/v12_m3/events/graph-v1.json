@@ -1,0 +1,14 @@
+{
+  "events": [
+    {"kind":"run.started","schema_version":1,"payload":{"engine":"graph","state":"planning"}},
+    {"kind":"graph.progress","schema_version":1,"payload":{"progress":{"version":1,"latest":[1,2],"verdicts":[null,null],"rounds":[0],"feedback":{},"failures":{}}}},
+    {"kind":"step.completed","schema_version":1,"payload":{"step":"step-1","progress":{"feedback":{"0":2},"latest":[2,2],"prereg_steps":[2,1]}}},
+    {"kind":"run.finished","schema_version":1,"payload":{"state":"completed"}}
+  ],
+  "progress": {
+    "version":1,"latest":[2,2],"verdicts":[null,null],"rounds":[0],
+    "feedback":{"0":2},"failures":{},"integration_reset_pending":false,
+    "skip_verification":false,"heals":{},"advisories":{},"excluded":{},
+    "hypotheses":{},"prereg_steps":[1,2],"dismissed":[]
+  }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "companion-test-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "test_gateway"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+arr-ccp = { path = "../../crates/arr-ccp" }
+arr-kernel = { path = "../../crates/arr-kernel" }
+arr-drivers = { path = "../../crates/arr-drivers" }
+arr-kernel-api = { path = "../../crates/arr-kernel-api" }
+arr-mod-companion = { path = "../../crates/modules/arr-mod-companion", features = ["test-hooks"] }
+arr-mod-isolation = { path = "../../crates/modules/arr-mod-isolation" }
+arr-types = { path = "../../crates/arr-types" }
+async-trait = "0.1"
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+url = "2"
+
+[dev-dependencies]
+dunce = "1"
+hex = "0.4"
+snow = { version = "0.10.3", default-features = false, features = ["default-resolver", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom", "std"] }

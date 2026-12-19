@@ -7,15 +7,34 @@
  *   ② 实时扫描与结果卡：自动执行免费体检（cli_probe live = false）并读取自定义 CLI（driver_list），
  *      统一 4 态色点：可用（绿）/ 需设置（琥珀）/ 未安装（灰）/ 检测中（蓝），悬停查看说明；
  *      授权了实测连通时可一键实测（需再次确认）；提供「接入自定义 CLI」入口。
- *   ③ 选择安全策略：默认推荐标准模式（允许使用已在本机登录的工具），可切换严格隔离（policy_update）。
- *   ④ 完成：展示推荐的角色匹配摘要；「完成并进入编排」切到编排画布，或留在工作台。
+ *   ③ 选择安全策略：默认推荐标准模式（不带放置规则，允许使用已在本机登录的工具），可切换严格隔离（policy_update）；
+ *      已配置自定义放置规则时额外提供「保留当前自定义规则」（缺省选中，不提交任何变更，避免重新运行向导时清掉规则）。
+ *      服务端要求两段确认时在本步内展开 PolicyConfirmGate；取消则回到原选择，可重新应用或返回上一步，不会卡住。
+ *   本机工具是否可用由安全策略的放置规则逐个判定（useLocalExecutableAllowed / useLocalPlacementResolver）；
+ *   远端通道只以中立的传输方式（SSH / 局域网 / 扩展通道）呈现。
+ *   ④ 协作方案（FE-N5）：复用 state/seatPresets 按设备 × 工具库存生成「全 Claude / 全 Codex / 全 Gemini / 混搭 / 自定义」，
+ *      缺工具的方案置灰并说明原因。缺省选中「自定义」（不写入任何席位，保留现有配置或按自动匹配，并展示推荐的角色匹配摘要）；
+ *      选择其他方案时，「完成并进入编排 / 留在工作台」先经 slot_seats_set 保存——服务端要求两段确认（T2）时在本步内展开
+ *      ConfirmGate，确认保存后才完成向导；取消则停留在本步，可改选或返回上一步。
  *
  * - 由 AppShell 以 React.lazy 按需加载（独立 chunk，不计入入口 JS，FA-13）；role="dialog" + aria-modal，
  *   Tab 在向导内循环，Esc 关闭（未做决定时下次启动仍会提示）。
  * - 只经 state 层访问后端（G0）；颜色只来自 tokens（FA-01），图标经 Icon 封装。
  */
 
-import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +45,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   X,
   Zap,
@@ -33,13 +53,25 @@ import {
 } from 'lucide-react';
 import { Icon } from '../Icon';
 import type { CliStatus, ConsentScope, Role } from '../../ipc/types';
-import { useAliasesStore } from '../../state/aliases';
+import { isRemoteRunner, useAliasesStore } from '../../state/aliases';
 import { useCliStatusStore } from '../../state/cliStatus';
 import { driverProbeTone, useCustomDriversStore } from '../../state/customDrivers';
-import { isLocallyLocked, liveProbeTargets, useProbeStore } from '../../state/nodes';
+import { isLocallyLocked, remoteTransportIds, transportKindLabel } from '../../state/nodes';
+import { PROBE_MODE_LABEL, liveProbeTargets, resetProbeStore, useProbeStore, type ProbeMode } from '../../state/probe';
+import { isPlacementOpen } from '../../state/preflight';
+import { PlacementConfirmPanel } from '../composer/placementConfirmLazy';
+import { LIVE_PROBE_MIXED_NOTE } from '../nodes/LiveProbeConfirm';
 import { CONSENT_SCOPES, RECOMMENDED_CONSENTS, useOnboardingStore } from '../../state/onboarding';
-import { useAllowLocalAnthropic, usePolicyStore } from '../../state/policy';
+import { useLocalExecutableAllowed, useLocalPlacementResolver, usePolicyStore } from '../../state/policy';
 import { useUiStore } from '../../state/ui';
+import { PolicyConfirmGate } from '../common/PolicyConfirmGate';
+import { ROLE_SLOT_LABEL } from '../canvas/workflowModel';
+import { SeatPresetPicker, SlotSeatsConfirmGate, seatText } from '../nodes/SeatsTab';
+import { buildSeatPresets, matchSeatPreset, presetPlan, type SeatPreset, type SeatPresetId } from '../../state/seatPresets';
+import { useSeatInventory } from '../../state/seatInventory';
+import { SLOT_ORDER, configuredSlotCount, planFromSlots, plansEqual, useSlotSeatsStore } from '../../state/slotSeats';
+// M1-F01：nodes.css 已移出入口；向导复用 .np-empty / .np-status / .np-confirm* 规则，按原层叠顺序先于 policy.css 引入
+import '../../styles/nodes.css';
 import '../../styles/policy.css';
 import '../../styles/onboarding.css';
 
@@ -47,7 +79,7 @@ const CustomDriverWizard = lazy(() =>
   import('../nodes/CustomDriverWizard').then((mod) => ({ default: mod.CustomDriverWizard })),
 );
 
-export const ONBOARDING_STEPS = ['授权范围', '检测结果', '安全策略', '完成'] as const;
+export const ONBOARDING_STEPS = ['授权范围', '检测结果', '安全策略', '协作方案'] as const;
 
 interface ConsentSpec {
   scope: ConsentScope;
@@ -92,10 +124,13 @@ export const TOOL_TONE_LABEL: Readonly<Record<ToolTone, string>> = {
   run: '检测中',
 };
 
-/** 本机工具的统一 4 态（纯函数）：检测中 / 可用 / 需设置 / 未安装。 */
-export function toolTone(status: CliStatus, probing: boolean, allowLocalAnthropic: boolean | null): ToolTone {
+/**
+ * 本机工具的统一 4 态（纯函数）：检测中 / 可用 / 需设置 / 未安装。
+ * localAllowed = 放置规则对该工具的本机判定（true 允许 / false 禁止 / null 策略未就绪，只看后端状态）。
+ */
+export function toolTone(status: CliStatus, probing: boolean, localAllowed: boolean | null = null): ToolTone {
   if (probing) return 'run';
-  if (isLocallyLocked(status.executable, status, null, allowLocalAnthropic)) return 'warn';
+  if (isLocallyLocked(status, null, localAllowed)) return 'warn';
   switch (status.state) {
     case 'ready':
       return 'ok';
@@ -107,14 +142,16 @@ export function toolTone(status: CliStatus, probing: boolean, allowLocalAnthropi
 }
 
 /** 悬停说明（自然中文）。 */
-export function toolHint(status: CliStatus, tone: ToolTone): string {
+export function toolHint(status: CliStatus, tone: ToolTone, localAllowed: boolean | null = null): string {
   switch (tone) {
     case 'run':
       return '正在检测，请稍候…';
     case 'ok':
       return `已找到 ${status.display}${status.version ? `（${status.version}）` : ''}，可以直接使用。`;
     case 'warn':
-      if (!status.localEnabled || status.state === 'unknown') return '当前安全策略未开放本机运行，可在下一步选择标准模式。';
+      if (localAllowed === false || !status.localEnabled || status.state === 'unknown') {
+        return '当前安全策略的放置规则未允许在本机运行：可在下一步选择标准模式，或稍后在「设备与模型 → 安全策略」中调整规则。';
+      }
       if (status.proxyEnv === 'missing') return '已安装，但没有检测到代理设置，可能无法连上模型服务。';
       return '已安装，但检测时出现异常，可能需要登录或检查配置。';
     default:
@@ -129,8 +166,159 @@ const ROLE_LABEL: Readonly<Record<Role, string>> = {
   codex: '执行（按任务卡落地）',
 };
 
+/** 本机工具结果卡：按放置规则判定该工具能否在本机运行。 */
+function ToolItem({ status, probing }: { status: CliStatus; probing: boolean }) {
+  const localAllowed = useLocalExecutableAllowed(status.executable);
+  const tone = toolTone(status, probing, localAllowed);
+  const hint = toolHint(status, tone, localAllowed);
+  return (
+    <li className="onb-tool" data-tool={status.executable} data-tone={tone} title={hint}>
+      <span className={`dot ${tone === 'run' ? 'run pulse' : tone}`} aria-hidden="true" />
+      <span className="onb-tool-name">{status.display}</span>
+      <span className="onb-tool-state">{TOOL_TONE_LABEL[tone]}</span>
+      <span className="sr-only">{hint}</span>
+    </li>
+  );
+}
+
+type WizardPreset = 'standard' | 'strict' | 'custom';
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** 放置确认面板中的操作对象：探测范围 + 工具名（只列工具 ID，不含路径、参数或任何凭据）。 */
+function probeTargetText(mode: ProbeMode, executables: readonly string[]): string {
+  const where = mode === 'live-remote' ? '本机与远端设备' : '本机';
+  return executables.length > 0 ? `${where} · ${executables.join('、')}` : `${where}工具`;
+}
+
+/**
+ * 向导卸载（关闭 / 完成 / 跳过）时收敛探针放置确认（M02）：仍有挂起的挑战或在途探测时撤销槽位所有权并清空确认状态，
+ * 迟到的挑战不会在「设备与模型」页残留弹出；保留最近一次探测结果。
+ */
+function releaseProbePlacement(scanned: { readonly current: boolean }): void {
+  const { placement, running, last } = useProbeStore.getState();
+  // 只收敛本向导发起的探测（从未进入第 2 步时不触碰「设备与模型」页自己的确认）
+  if (!scanned.current || (placement === null && running === null)) return;
+  resetProbeStore();
+  useProbeStore.setState({ last });
+}
+
+/** 第 4 步「协作方案」的提交句柄（由向导底栏的完成按钮调用）。 */
+export interface PlanStepHandle {
+  /**
+   * 提交所选方案：不需要写入时返回 null（「自定义」或与已保存配置一致），向导立即完成；
+   * 需要写入时返回保存结果（两段确认在本步内完成；取消 / 冲突 / 失败为 false，向导停留在本步）。
+   */
+  commit(): Promise<boolean> | null;
+}
+
+/**
+ * 第 4 步「协作方案」（FE-N5）：复用 seatPresets 生成的方案卡片与「角色与席位」页的两段确认。
+ * 只在第 4 步挂载——进入本步才读取设备库存与当前席位配置，前 3 步不发起这些请求。
+ */
+function PlanStep({ handleRef, autoSummary }: { handleRef: Ref<PlanStepHandle>; autoSummary: ReactNode }) {
+  const inventory = useSeatInventory();
+  const snapshot = useAliasesStore((state) => state.snapshot);
+  const view = useSlotSeatsStore((state) => state.view);
+  const loadSeats = useSlotSeatsStore((state) => state.load);
+  const saving = useSlotSeatsStore((state) => state.saving);
+  const saveError = useSlotSeatsStore((state) => state.saveError);
+  const conflict = useSlotSeatsStore((state) => state.conflict);
+  const clearFeedback = useSlotSeatsStore((state) => state.clearFeedback);
+  const busy = useSlotSeatsStore((state) => state.saving || state.pendingConfirm !== null);
+  const [choice, setChoice] = useState<SeatPresetId>('custom');
+
+  useEffect(() => {
+    void loadSeats({ force: true });
+  }, [loadSeats]);
+  // 离开本步（返回上一步 / 关闭向导）时放弃挂起的确认，配置保持原样
+  useEffect(() => () => useSlotSeatsStore.getState().cancelPending(), []);
+
+  const saved = useMemo(() => planFromSlots(view?.slots), [view]);
+  const configured = view ? configuredSlotCount(saved) : 0;
+  const presets = useMemo<SeatPreset[]>(() => {
+    const built = buildSeatPresets({ inventory, aliases: snapshot ? snapshot.aliases : null, executables: snapshot?.executables ?? null });
+    return built.map((preset) =>
+      preset.id !== 'custom'
+        ? preset
+        : {
+            ...preset,
+            description:
+              configured > 0
+                ? `保留当前的席位配置（已指定 ${configured} 个槽位），之后可在「设备与模型 → 角色与席位」中调整`
+                : '暂不指定，六个槽位按自动匹配；之后可在「设备与模型 → 角色与席位」中逐个指定',
+          },
+    );
+  }, [inventory, snapshot, configured]);
+  // 所选方案因库存刷新变得不可用时，回到「自定义」
+  const selected = presets.find((preset) => preset.id === choice && preset.available) ?? presets.find((preset) => preset.id === 'custom');
+  const effective: SeatPresetId = selected?.id ?? 'custom';
+  const current = view && configured > 0 ? matchSeatPreset(saved, presets) : null;
+  const plan = selected ? presetPlan(selected) : null;
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      commit() {
+        if (plan === null || (view !== null && plansEqual(plan, saved))) return null;
+        return useSlotSeatsStore
+          .getState()
+          .save(plan)
+          .then((outcome) => outcome === 'saved');
+      },
+    }),
+    [plan, view, saved],
+  );
+
+  return (
+    <div className="onb-plan" data-plan={effective}>
+      <SeatPresetPicker
+        presets={presets}
+        value={effective}
+        current={current}
+        disabled={busy}
+        onSelect={(preset) => {
+          clearFeedback();
+          setChoice(preset.id);
+        }}
+      />
+      {selected?.note && (
+        <p className="np-status" role="note">
+          {selected.note}
+        </p>
+      )}
+      {plan === null ? (
+        autoSummary
+      ) : (
+        <ul className="onb-roles" aria-label="方案预览">
+          {SLOT_ORDER.map((slot) => {
+            const seats = plan[slot];
+            return (
+              <li key={slot} className="onb-role" data-slot={slot} data-tone="ok">
+                <span className="dot ok" aria-hidden="true" />
+                <span className="onb-role-name">{ROLE_SLOT_LABEL[slot]}</span>
+                <span className="onb-role-tool">{seats.length > 0 ? seatText(seats[0], inventory) : '自动匹配'}</span>
+                <span className="onb-tool-state">{seats.length > 1 ? `另 ${seats.length - 1} 个备选` : '主席位'}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <SlotSeatsConfirmGate inventory={inventory} className="onb-policy-confirm" />
+      {conflict && (
+        <p className="onb-error" role="alert">
+          席位配置已在别处被修改，已重新读取最新配置；请再次点击完成，在最新版本上保存所选方案。
+        </p>
+      )}
+      {saveError && !saving && (
+        <p className="onb-error" role="alert">
+          协作方案没有保存成功，请稍后重试，或选择「自定义」先完成向导。
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function OnboardingWizard() {
   const base = useId();
@@ -138,9 +326,11 @@ export function OnboardingWizard() {
   const boxRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const scannedRef = useRef(false);
+  const planRef = useRef<PlanStepHandle>(null);
+  const seatsBusy = useSlotSeatsStore((state) => state.saving || state.pendingConfirm !== null);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [selection, setSelection] = useState<Record<ConsentScope, boolean>>({ ...RECOMMENDED_CONSENTS });
-  const [preset, setPreset] = useState<'standard' | 'strict'>('standard');
+  const [preset, setPreset] = useState<WizardPreset>('standard');
   const [confirmLive, setConfirmLive] = useState(false);
   const [driverWizard, setDriverWizard] = useState(false);
 
@@ -154,6 +344,10 @@ export function OnboardingWizard() {
   const running = useProbeStore((state) => state.running);
   const probePassive = useProbeStore((state) => state.probePassive);
   const probeLive = useProbeStore((state) => state.probeLive);
+  // M02：放置规则要求确认期间（挑战 / 已失效 / 携票在途）重新检测与实测一律占用，避免覆盖挂起的挑战
+  const placement = useProbeStore((state) => state.placement);
+  const placementOpen = isPlacementOpen(placement);
+  const lockTitle = placementOpen ? '请先在确认区中确认或放弃' : undefined;
   const drivers = useCustomDriversStore((state) => state.drivers);
   const driverProbes = useCustomDriversStore((state) => state.probes);
   const loadDrivers = useCustomDriversStore((state) => state.load);
@@ -162,8 +356,11 @@ export function OnboardingWizard() {
   const profile = usePolicyStore((state) => state.profile);
   const saving = usePolicyStore((state) => state.saving);
   const saveError = usePolicyStore((state) => state.saveError);
+  const confirmingPolicy = usePolicyStore((state) => state.pendingConfirm !== null);
+  const policyBusy = saving || confirmingPolicy;
   const setPolicyPreset = usePolicyStore((state) => state.setPreset);
-  const allow = useAllowLocalAnthropic();
+  const access = useLocalPlacementResolver();
+  const nodeStatus = useCliStatusStore((state) => state.nodes);
   const setView = useUiStore((state) => state.setView);
 
   const [restoreTarget] = useState<HTMLElement | null>(() =>
@@ -179,10 +376,18 @@ export function OnboardingWizard() {
     },
     [restoreTarget],
   );
-  // 已有策略时以其为准（只在 standard / strict 中二选一；自定义规则保持在「设备与模型」中调整）
+  // M02：向导卸载时收敛本向导发起的探针放置确认（不残留挂起的确认面板，迟到的挑战静默丢弃）
+  useEffect(() => () => releaseProbePlacement(scannedRef), []);
+  // 确认面板只在第 2 步呈现：离开第 2 步即放弃挂起的挑战（携票在途时由结果自然收敛）
+  useEffect(() => {
+    if (step !== 2 && scannedRef.current) useProbeStore.getState().placement?.dismiss();
+  }, [step]);
+  // 已有策略时以其为准：严格隔离 → 预选严格隔离；自定义规则 → 预选「保留当前自定义规则」（规则在「设备与模型」中调整）
   const profileId = profile?.id ?? null;
+  const customRuleCount = profile?.id === 'custom' ? profile.rules.placementRules.length : 0;
   useEffect(() => {
     if (profileId === 'strict') setPreset('strict');
+    else if (profileId === 'custom') setPreset('custom');
   }, [profileId]);
 
   // 第 2 步：进入即执行一次免费体检并读取自定义 CLI
@@ -197,14 +402,16 @@ export function OnboardingWizard() {
   const recommended = CONSENT_SCOPES.every((scope) => selection[scope] === RECOMMENDED_CONSENTS[scope]);
   const scanning = running === 'passive';
   const customIds = useMemo(() => new Set(drivers.map((item) => item.spec.id)), [drivers]);
+  // 远端传输（通道）在 cli_status 中以通道行出现：不算本机工具，单独以中立的传输方式呈现
+  const transportIds = useMemo(() => remoteTransportIds(snapshot?.runners, nodeStatus), [snapshot, nodeStatus]);
   const tools = useMemo(
-    () => (cli ?? []).filter((item) => item.executable !== 'mac-bridge' && !customIds.has(item.executable)),
-    [cli, customIds],
+    () => (cli ?? []).filter((item) => !transportIds.has(item.executable) && !customIds.has(item.executable)),
+    [cli, customIds, transportIds],
   );
-  const bridge = cli?.find((item) => item.executable === 'mac-bridge') ?? null;
+  const transports = useMemo(() => (cli ?? []).filter((item) => transportIds.has(item.executable)), [cli, transportIds]);
   const liveTargets = useMemo(
-    () => liveProbeTargets('local', cli, snapshot?.executables ?? null, snapshot?.runners ?? null, allow),
-    [cli, snapshot, allow],
+    () => liveProbeTargets('local', cli, snapshot?.executables ?? null, snapshot?.runners ?? null, access),
+    [cli, snapshot, access],
   );
   const takenIds = useMemo(
     () => [...(snapshot?.executables ?? []).map((item) => item.id), ...(snapshot?.aliases ?? []).map((item) => item.id), ...customIds],
@@ -217,14 +424,19 @@ export function OnboardingWizard() {
       const alias = snapshot?.aliases.find((item) => item.id === role.default.alias);
       const executable = alias?.executable ?? null;
       const node = snapshot?.nodes.find((item) => item.id === role.default.node);
-      const remote = node?.runner === 'mac-bridge';
+      const remote = isRemoteRunner(node?.runner);
       const status = executable ? cli?.find((item) => item.executable === executable) : undefined;
+      // 远端节点：所在传输通道自检就绪，或节点上报在线，即视为可用
+      const remoteReady =
+        remote &&
+        (cli?.some((item) => item.executable === node?.runner && item.state === 'ready') === true ||
+          nodeStatus?.some((item) => item.id === node?.id && item.online === true) === true);
       const tone: ToolTone = remote
-        ? bridge?.state === 'ready'
+        ? remoteReady
           ? 'ok'
           : 'warn'
         : status
-          ? toolTone(status, false, allow)
+          ? toolTone(status, false, access(status.executable))
           : 'idle';
       return {
         id: role.id,
@@ -233,7 +445,7 @@ export function OnboardingWizard() {
         tone,
       };
     });
-  }, [snapshot, cli, bridge, allow]);
+  }, [snapshot, cli, nodeStatus, access]);
 
   const submitConsent = async (choice: Record<ConsentScope, boolean>, skip: boolean): Promise<void> => {
     const ok = await grant(choice);
@@ -246,16 +458,37 @@ export function OnboardingWizard() {
   };
 
   const applyPolicy = async (): Promise<void> => {
-    if (profile?.id !== preset || profile === null) {
+    if (policyBusy) return;
+    // 「保留当前自定义规则」不提交任何变更
+    if (preset !== 'custom' && (profile?.id !== preset || profile === null)) {
       const saved = await setPolicyPreset(preset);
-      if (!saved) return;
+      if (!saved) {
+        // 两段确认被取消（没有保存错误）：回到当前生效的策略，用户可重新选择或返回上一步
+        const current = usePolicyStore.getState();
+        if (current.saveError === null && current.profile !== null) {
+          setPreset(current.profile.id);
+        }
+        return;
+      }
     }
     setStep(4);
   };
 
   const finish = (toCanvas: boolean): void => {
-    close();
-    if (toCanvas) setView('canvas');
+    if (seatsBusy) return;
+    const done = (): void => {
+      close();
+      if (toCanvas) setView('canvas');
+    };
+    // 第 4 步选择了需要写入的协作方案：先保存（两段确认在本步内完成），成功后才完成向导；其余情况立即完成
+    const pendingSave = step === 4 ? (planRef.current?.commit() ?? null) : null;
+    if (pendingSave === null) {
+      done();
+      return;
+    }
+    void pendingSave.then((ok) => {
+      if (ok) done();
+    });
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -353,24 +586,25 @@ export function OnboardingWizard() {
       </ul>
       <ul className="onb-tools" aria-label="本机工具检测结果">
         {tools.length === 0 && !scanning && <li className="np-empty">没有检测到常用工具，可以接入你自己订阅的命令行工具。</li>}
-        {tools.map((item) => {
-          const tone = toolTone(item, scanning, allow);
+        {tools.map((item) => (
+          <ToolItem key={item.executable} status={item} probing={scanning} />
+        ))}
+        {transports.map((item) => {
+          const ready = item.state === 'ready';
           return (
-            <li key={item.executable} className="onb-tool" data-tool={item.executable} data-tone={tone} title={toolHint(item, tone)}>
-              <span className={`dot ${tone === 'run' ? 'run pulse' : tone}`} aria-hidden="true" />
-              <span className="onb-tool-name">{item.display}</span>
-              <span className="onb-tool-state">{TOOL_TONE_LABEL[tone]}</span>
-              <span className="sr-only">{toolHint(item, tone)}</span>
+            <li
+              key={item.executable}
+              className="onb-tool onb-transport"
+              data-tool={item.executable}
+              data-transport="true"
+              data-tone={ready ? 'ok' : 'idle'}
+            >
+              <span className={`dot ${scanning ? 'run pulse' : ready ? 'ok' : 'idle'}`} aria-hidden="true" />
+              <span className="onb-tool-name">远端通道 · {transportKindLabel(item.executable)}</span>
+              <span className="onb-tool-state">{ready ? '可用' : '未连接'}</span>
             </li>
           );
         })}
-        {bridge && (
-          <li className="onb-tool" data-tool="mac-bridge" data-tone={bridge.state === 'ready' ? 'ok' : 'idle'}>
-            <span className={`dot ${scanning ? 'run pulse' : bridge.state === 'ready' ? 'ok' : 'idle'}`} aria-hidden="true" />
-            <span className="onb-tool-name">远端 Mac 通道</span>
-            <span className="onb-tool-state">{bridge.state === 'ready' ? '可用' : '未连接'}</span>
-          </li>
-        )}
         {drivers.map((driver) => {
           const tone = driverProbeTone(driverProbes[driver.spec.id]);
           return (
@@ -388,7 +622,7 @@ export function OnboardingWizard() {
           接入自定义 CLI
         </button>
         {consents.local_cli_scan === true && (
-          <button type="button" className="btn-subtle btn-sm" disabled={scanning} onClick={() => void probePassive()}>
+          <button type="button" className="btn-subtle btn-sm" disabled={scanning || placementOpen} title={lockTitle} onClick={() => void probePassive()}>
             重新检测
           </button>
         )}
@@ -396,7 +630,8 @@ export function OnboardingWizard() {
           <button
             type="button"
             className="btn-subtle btn-sm"
-            disabled={running !== null || liveTargets.length === 0}
+            disabled={running !== null || placementOpen || liveTargets.length === 0}
+            title={lockTitle}
             aria-expanded={confirmLive}
             onClick={() => setConfirmLive((value) => !value)}
           >
@@ -408,6 +643,10 @@ export function OnboardingWizard() {
       {confirmLive && (
         <div className="np-confirm" role="alertdialog" aria-modal="false" aria-label="确认实测连通">
           <p className="np-confirm-warn">将用一条极短的提示真实调用：{liveTargets.join('、')}，会消耗少量额度。</p>
+          {/* NEW-M02：整批实测中免确认工具在放置拦截前可能已被调用一次，确认重发整批会再次调用（与算力池确认区同文） */}
+          <p className="np-confirm-detail" data-testid="live-probe-mixed">
+            {LIVE_PROBE_MIXED_NOTE}
+          </p>
           <div className="np-confirm-actions">
             <button type="button" className="btn-subtle btn-sm" onClick={() => setConfirmLive(false)}>
               取消
@@ -425,27 +664,52 @@ export function OnboardingWizard() {
           </div>
         </div>
       )}
+      {placement && (
+        <Suspense fallback={null}>
+          <PlacementConfirmPanel
+            state={placement}
+            action={PROBE_MODE_LABEL[placement.mode]}
+            target={probeTargetText(placement.mode, placement.executables)}
+            liveBatch={placement.mode !== 'passive'}
+          />
+        </Suspense>
+      )}
     </div>
   );
 
   const stepPolicy = (
     <div className="onb-step" data-onboarding-step="policy">
-      <p className="onb-lead">选择本机工具的安全策略。之后随时可以在「设备与模型 → 安全策略」中修改。</p>
-      <div className="pol-presets" role="radiogroup" aria-label="安全策略">
+      <p className="onb-lead">
+        选择安全策略。之后随时可以在「设备与模型 → 安全策略」中修改，或添加放置规则限制工具可以在哪些设备上运行。
+      </p>
+      <div className="pol-presets" role="radiogroup" aria-label="安全策略" aria-busy={policyBusy || undefined}>
         {(
           [
             {
               id: 'standard',
               title: '标准模式（推荐）',
-              desc: '允许使用已在本机登录的工具（包括 Claude Code），开箱即用。',
+              desc: '使用已配置的命令行工具；凭据默认过滤，可按工具显式配置透传。',
               icon: ShieldCheck,
             },
             {
               id: 'strict',
               title: '严格隔离模式',
-              desc: '本机不运行只支持 Claude 的工具，Claude 只经远端设备运行。',
+              desc: '使用已配置的命令行工具，不透传已过滤的凭据变量。',
               icon: Shield,
             },
+            ...(profileId === 'custom'
+              ? [
+                  {
+                    id: 'custom',
+                    title: '保留当前自定义规则',
+                    desc:
+                      customRuleCount > 0
+                        ? `保留已配置的 ${customRuleCount} 条放置规则与透传白名单，不做任何修改。`
+                        : '保留当前的自定义策略与透传白名单，不做任何修改。',
+                    icon: SlidersHorizontal,
+                  } as const,
+                ]
+              : []),
           ] as const
         ).map((item) => (
           <button
@@ -455,7 +719,7 @@ export function OnboardingWizard() {
             aria-checked={preset === item.id}
             className={`pol-preset${preset === item.id ? ' is-selected' : ''}`}
             data-preset={item.id}
-            disabled={saving}
+            disabled={policyBusy}
             onClick={() => setPreset(item.id)}
           >
             <span className="pol-preset-ico" aria-hidden="true">
@@ -468,6 +732,12 @@ export function OnboardingWizard() {
           </button>
         ))}
       </div>
+      {preset !== 'custom' && customRuleCount > 0 && (
+        <p className="pol-warn" data-testid="onboarding-clears-rules">
+          标准模式与严格隔离不带放置规则：应用后当前 {customRuleCount} 条放置规则将被清除。
+        </p>
+      )}
+      <PolicyConfirmGate className="onb-policy-confirm" />
       {saveError && (
         <p className="onb-error" role="alert">
           安全策略没有保存成功，请稍后重试。
@@ -483,23 +753,33 @@ export function OnboardingWizard() {
           <Icon icon={Sparkles} size="md" />
         </span>
         <div>
-          <strong>准备就绪</strong>
-          <p className="onb-lead">下面是按默认协作模板推荐的角色分工。缺少的工具可以稍后补充，编排时会自动复用已就绪的工具。</p>
+          <strong>准备就绪 · 选择协作方案</strong>
+          <p className="onb-lead">
+            协作方案决定六个逻辑槽位（中控、规划、审查、综合、执行、验证）由哪些工具、在哪台设备上担任。缺少工具的方案会置灰并说明原因；
+            选择「自定义」则暂不改动，之后可在「设备与模型 → 角色与席位」中随时调整。
+          </p>
         </div>
       </div>
-      {roleSummary.length === 0 ? (
-        <p className="np-empty">角色配置尚未读取，完成后可在「设备与模型 → 模型映射」中查看。</p>
-      ) : (
-        <ul className="onb-roles" aria-label="推荐角色匹配">
-          {roleSummary.map((role) => (
-            <li key={role.id} className="onb-role" data-role={role.id} data-tone={role.tone}>
-              <span className={`dot ${role.tone}`} aria-hidden="true" />
-              <span className="onb-role-name">{role.label}</span>
-              <span className="onb-role-tool">{role.tool}</span>
-              <span className="onb-tool-state">{TOOL_TONE_LABEL[role.tone]}</span>
-            </li>
-          ))}
-        </ul>
+      {step === 4 && (
+        <PlanStep
+          handleRef={planRef}
+          autoSummary={
+            roleSummary.length === 0 ? (
+              <p className="np-empty">角色配置尚未读取，完成后可在「设备与模型 → 角色与席位」中查看。</p>
+            ) : (
+              <ul className="onb-roles" aria-label="推荐角色匹配">
+                {roleSummary.map((role) => (
+                  <li key={role.id} className="onb-role" data-role={role.id} data-tone={role.tone}>
+                    <span className={`dot ${role.tone}`} aria-hidden="true" />
+                    <span className="onb-role-name">{role.label}</span>
+                    <span className="onb-role-tool">{role.tool}</span>
+                    <span className="onb-tool-state">{TOOL_TONE_LABEL[role.tone]}</span>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        />
       )}
     </div>
   );
@@ -520,7 +800,7 @@ export function OnboardingWizard() {
         <div className="modal-head">
           <div>
             <h2 id={titleId}>{reason === 'manual' ? '重新运行初始化向导' : '欢迎使用 Kordox'}</h2>
-            <p>四步完成授权、检测与安全设置，然后就可以发起第一次编排。</p>
+            <p>四步完成授权、检测、安全设置与协作方案，然后就可以发起第一次编排。</p>
           </div>
           <button type="button" className="icon-btn sm" aria-label="关闭初始化向导（Esc）" onClick={close}>
             <Icon icon={X} size="sm" />
@@ -552,12 +832,15 @@ export function OnboardingWizard() {
               第 {step} / {ONBOARDING_STEPS.length} 步 · {ONBOARDING_STEPS[step - 1]}
             </span>
             <div className="modal-actions">
-              {step < 4 && (
-                <button type="button" className="btn-subtle btn-sm" onClick={() => setStep(step === 3 ? 2 : 1)} disabled={saving}>
-                  <Icon icon={ArrowLeft} size="xs" />
-                  上一步
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn-subtle btn-sm"
+                onClick={() => setStep(step === 4 ? 3 : step === 3 ? 2 : 1)}
+                disabled={policyBusy || seatsBusy}
+              >
+                <Icon icon={ArrowLeft} size="xs" />
+                上一步
+              </button>
               {step === 2 && (
                 <button type="button" className="btn-ink btn-sm" onClick={() => setStep(3)}>
                   下一步
@@ -565,17 +848,17 @@ export function OnboardingWizard() {
                 </button>
               )}
               {step === 3 && (
-                <button type="button" className="btn-ink btn-sm" onClick={() => void applyPolicy()} disabled={saving}>
-                  {saving ? '正在保存…' : '应用并继续'}
+                <button type="button" className="btn-ink btn-sm" onClick={() => void applyPolicy()} disabled={policyBusy}>
+                  {saving ? '正在保存…' : confirmingPolicy ? '等待确认…' : '应用并继续'}
                   <Icon icon={ArrowRight} size="xs" />
                 </button>
               )}
               {step === 4 && (
                 <>
-                  <button type="button" className="btn-subtle btn-sm" onClick={() => finish(false)}>
+                  <button type="button" className="btn-subtle btn-sm" disabled={seatsBusy} onClick={() => finish(false)}>
                     留在工作台
                   </button>
-                  <button type="button" className="btn-ink btn-sm" onClick={() => finish(true)}>
+                  <button type="button" className="btn-ink btn-sm" disabled={seatsBusy} onClick={() => finish(true)}>
                     完成并进入编排
                     <Icon icon={ArrowRight} size="xs" />
                   </button>

@@ -1,3 +1,4 @@
+#![cfg(feature = "mod-drivers")]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
@@ -5,7 +6,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 
 use arrangement_studio::runner::{
     contract::{AgentEvent, ShapeType},
-    parsers::{shapes::AGY_WRITE_TOOL_NAMES, ParserId},
+    parsers::{shapes::AGY_WRITE_TOOL_NAMES, ParserFactory, ParserId},
 };
 use sha2::{Digest, Sha256};
 

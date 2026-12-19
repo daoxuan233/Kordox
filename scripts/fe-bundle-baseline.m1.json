@@ -1,0 +1,194 @@
+{
+  "sourceCommit": "05ed072ae46",
+  "sourceRef": "M1-B15 结项提交（Merge M1-B15-P2）",
+  "sourceCommand": "npm run build && node scripts/fe-bundle-budget.mjs --json <file>",
+  "generatedAt": "2026-12-13T12:33:48.072Z",
+  "dist": "dist",
+  "gzipLevel": 9,
+  "budgets": {
+    "entryJs": 220000,
+    "entryCss": 30000,
+    "workBoard": 60000,
+    "topologyCanvas": 40000
+  },
+  "checks": [
+    {
+      "id": "entry-js",
+      "label": "入口 JS（入口 + 静态依赖）",
+      "gzip": 203706,
+      "raw": 619556,
+      "budget": 220000,
+      "pass": true,
+      "files": [
+        {
+          "file": "assets/index-DTMCP4wJ.js",
+          "raw": 619556,
+          "gzip": 203706
+        }
+      ]
+    },
+    {
+      "id": "entry-css",
+      "label": "入口 CSS",
+      "gzip": 21241,
+      "raw": 135387,
+      "budget": 30000,
+      "pass": true,
+      "files": [
+        {
+          "file": "assets/index-BYDIxNlS.css",
+          "raw": 135387,
+          "gzip": 21241
+        }
+      ]
+    },
+    {
+      "id": "workboard",
+      "label": "WorkBoard 系（JS + CSS）",
+      "gzip": 23396,
+      "raw": 78163,
+      "budget": 60000,
+      "pass": true,
+      "files": [
+        {
+          "file": "assets/WorkBoard-B0y3_DIE.js",
+          "raw": 54007,
+          "gzip": 17961
+        },
+        {
+          "file": "assets/arrow-left-BGo89JF6.js",
+          "raw": 333,
+          "gzip": 266
+        },
+        {
+          "file": "assets/gavel-BaN_nsZx.js",
+          "raw": 470,
+          "gzip": 317
+        },
+        {
+          "file": "assets/terminal-BNCYZsVT.js",
+          "raw": 360,
+          "gzip": 283
+        },
+        {
+          "file": "assets/WorkBoard-mjlVC-uM.css",
+          "raw": 22993,
+          "gzip": 4569
+        }
+      ]
+    },
+    {
+      "id": "topology-canvas",
+      "label": "TopologyCanvas 系（JS + CSS）",
+      "gzip": 34009,
+      "raw": 104311,
+      "budget": 40000,
+      "pass": true,
+      "files": [
+        {
+          "file": "assets/TopologyCanvas-dQYWzoF5.js",
+          "raw": 62667,
+          "gzip": 22510
+        },
+        {
+          "file": "assets/arrow-left-BGo89JF6.js",
+          "raw": 333,
+          "gzip": 266
+        },
+        {
+          "file": "assets/customDrivers-D5LpnxwP.js",
+          "raw": 2954,
+          "gzip": 1410
+        },
+        {
+          "file": "assets/sliders-horizontal-ZtIOC03N.js",
+          "raw": 753,
+          "gzip": 369
+        },
+        {
+          "file": "assets/workflow-model-Bdk9o3_e.js",
+          "raw": 9371,
+          "gzip": 4518
+        },
+        {
+          "file": "assets/TopologyCanvas-D_NQF8yr.css",
+          "raw": 28233,
+          "gzip": 4936
+        }
+      ]
+    }
+  ],
+  "fa13": {
+    "entryChunks": [
+      "assets/index-DTMCP4wJ.js"
+    ],
+    "entryModuleCount": 249,
+    "forbiddenModules": [],
+    "workBoardKey": "src/components/board/WorkBoard.tsx",
+    "topologyCanvasKey": "src/components/canvas/TopologyCanvas.tsx"
+  },
+  "illustrations": [
+    {
+      "src": "src/assets/illustrations/chat-empty-dark.svg",
+      "file": "assets/chat-empty-dark-Df6193Gs.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/chat-empty-light.svg",
+      "file": "assets/chat-empty-light-DLc7hZJ6.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/onboarding-strip-dark.svg",
+      "file": "assets/onboarding-strip-dark-Bwa7_MHR.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/onboarding-strip-light.svg",
+      "file": "assets/onboarding-strip-light-DzDTvD0V.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/board-empty-dark.svg",
+      "file": "assets/board-empty-dark-DztV8Q07.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/board-empty-light.svg",
+      "file": "assets/board-empty-light-BxJPK1wa.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/board-no-waiting-dark.svg",
+      "file": "assets/board-no-waiting-dark-Ds56Kcx8.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/board-no-waiting-light.svg",
+      "file": "assets/board-no-waiting-light-D96ByUoN.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/canvas-idle-dark.svg",
+      "file": "assets/canvas-idle-dark-Bvj4IkIt.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/canvas-idle-light.svg",
+      "file": "assets/canvas-idle-light-CtCR_jUA.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/remote-offline-dark.svg",
+      "file": "assets/remote-offline-dark-Cc6KNnRZ.svg",
+      "emitted": true
+    },
+    {
+      "src": "src/assets/illustrations/remote-offline-light.svg",
+      "file": "assets/remote-offline-light-CH8-9NIU.svg",
+      "emitted": true
+    }
+  ],
+  "violations": [],
+  "pass": true
+}

@@ -418,14 +418,15 @@ describe('节点状态摘要', () => {
   it('只统计 enabled 节点；在线 / 离线 / 运行中决定语气', () => {
     expect(summarizeNodes(null).tone).toBe('idle');
     const ok = summarizeNodes([
-      node({ id: 'local-win', display: 'Local Win' }),
-      node({ id: 'mac-1', display: 'mac-1', runner: 'mac-bridge' }),
-      node({ id: 'mac-2', display: 'mac-2', runner: 'mac-bridge', enabled: false, online: null }),
+      node({ id: 'local', display: 'Local' }),
+      node({ id: 'remote-mac-a', display: 'remote-mac-a', runner: 'ssh' }),
+      node({ id: 'remote-mac-b', display: 'remote-mac-b', runner: 'ssh', enabled: false, online: null }),
     ]);
     expect(ok).toMatchObject({ tone: 'ok', label: '节点 2/2 在线', total: 2, online: 2 });
-    expect(ok.detail).toContain('mac-2（mac-bridge）：未启用');
+    expect(ok.detail).toContain('Local（本机）：在线');
+    expect(ok.detail).toContain('remote-mac-b（ssh）：未启用');
 
-    expect(summarizeNodes([node({}), node({ id: 'mac-1', online: false })]).tone).toBe('warn');
+    expect(summarizeNodes([node({}), node({ id: 'remote-mac-a', online: false })]).tone).toBe('warn');
     expect(summarizeNodes([node({ online: false })]).tone).toBe('err');
     expect(summarizeNodes([node({ runningSpans: 2 })])).toMatchObject({
       tone: 'run',

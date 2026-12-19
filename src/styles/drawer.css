@@ -239,6 +239,161 @@
   padding-inline-start: 16px;
 }
 
+/* ── 审计复盘子页签：通用审计与复盘 / 审批与哈希链审计 ─────────────────── */
+.audit-subtabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+.audit-subtab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    box-shadow 0.14s;
+}
+.audit-subtab:hover {
+  color: var(--text-primary);
+}
+.audit-subtab[aria-selected="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-card);
+}
+.audit-subtab:focus-visible {
+  outline-offset: -2px;
+}
+.audit-subpanel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.audit-subpanel[hidden] {
+  display: none;
+}
+
+/* ── 审批审计（只读）：哈希链徽章 · 四维筛选 · 记录列表 · 加载更多 ───────── */
+.approval-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chain-badge code,
+.approval-hash code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.chain-badge.is-pending {
+  color: var(--text-muted);
+}
+.approval-filters > .approval-search {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+.approval-row {
+  min-width: 0;
+}
+/* 断点及之后的记录：左侧错误色竖线 + 极淡衬底（哈希链已无法为其背书） */
+.approval-row.is-untrusted {
+  padding-left: 8px;
+  box-shadow: inset 2px 0 0 var(--st-err);
+  background: color-mix(in srgb, var(--st-err) 5%, transparent);
+}
+.approval-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.approval-seq {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.approval-meta,
+.approval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+}
+.approval-meta {
+  gap: 2px 10px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.approval-tier {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.approval-webauthn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--st-ok);
+}
+.approval-target,
+.approval-hash {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.approval-chips {
+  gap: 4px;
+}
+.approval-chip {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.approval-chip.is-err {
+  color: var(--st-err);
+  background: var(--st-err-soft);
+  border-color: color-mix(in srgb, var(--st-err) 42%, transparent);
+}
+.approval-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
 /* ── 产物预览面板 ─────────────────────────────────────────────────────── */
 .ap {
   /* 在 .drawer-body（纵向 flex 滚动容器）中撑满剩余高度：文本区自身双向滚动 */
@@ -625,6 +780,7 @@
 @media (prefers-reduced-motion: reduce) {
   .drawer-resize::after,
   .drawer-tab,
+  .audit-subtab,
   .file-row.kind-file,
   .file-ref {
     transition: none;
@@ -638,5 +794,10 @@
   }
   .file-row.is-current {
     outline: 1px solid Highlight;
+  }
+  /* 选中子页签与不可信记录在强制色下不依赖背景色区分（描边取 currentColor） */
+  .audit-subtab[aria-selected="true"],
+  .approval-row.is-untrusted {
+    outline: 1px solid;
   }
 }

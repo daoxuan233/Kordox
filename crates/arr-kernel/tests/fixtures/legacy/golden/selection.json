@@ -1,0 +1,17 @@
+{
+  "engine": "standard",
+  "host": "legacy",
+  "kind": "run.started",
+  "review": {
+    "master": true,
+    "r1": true,
+    "r2": true,
+    "r3": false,
+    "r3Limit": 2
+  },
+  "template": {
+    "builtin": true,
+    "id": "builtin-layout-design",
+    "sha256": "d8e558b6ecaa9f80b3a52c877100e425b90c16b521560c5d7640d68c679e3b40"
+  }
+}

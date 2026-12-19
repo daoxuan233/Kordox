@@ -10,7 +10,7 @@ use arrangement_studio::{
     clock::now_utc_ms,
     error::ErrorCode,
     ipc::dto::{
-        BridgeProjectPatch, Effort, ParserCapabilities, ProgramKind, ProjectUpdateReq, Role,
+        Effort, ParserCapabilities, ProgramKind, ProjectUpdateReq, RemoteProjectPatch, Role,
         RunnerKind, SessionStatus, SessionUpdateReq, SettingsUpdateReq, ShapeType, SpanState,
         ThemePreference, TranscriptStream, WriteIsolationMode,
     },
@@ -57,6 +57,8 @@ async fn create_span(storage: &Storage, session_id: &str, runner: RunnerKind) ->
         .assert_value();
     storage
         .create_span(NewSpan {
+            slot: None,
+            seat: None,
             turn_id: turn.id,
             parent_span_id: None,
             role: Role::Controller,
@@ -164,7 +166,7 @@ async fn wal_foreign_keys_idempotent_migration_and_runner_check() {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .assert_value();
-        assert_eq!(version, 6);
+        assert_eq!(version, 14);
     }
 }
 
@@ -242,7 +244,7 @@ async fn restart_interrupts_active_spans_and_recomputes_only_affected_sessions()
         .create_session(&project_id, "Remote".into())
         .await
         .assert_value();
-    let running = create_span(&db, &remote_session.id, RunnerKind::MacBridge)
+    let running = create_span(&db, &remote_session.id, RunnerKind::from("test-remote"))
         .await
         .view;
     db.mark_span_dispatched(&running.id).await.assert_value();
@@ -250,7 +252,7 @@ async fn restart_interrupts_active_spans_and_recomputes_only_affected_sessions()
         .await
         .assert_value();
     let running = db.mark_span_running(&running.id, None).await.assert_value();
-    let waiting = create_span(&db, &remote_session.id, RunnerKind::MacBridge)
+    let waiting = create_span(&db, &remote_session.id, RunnerKind::from("test-remote"))
         .await
         .view;
     db.mark_span_running(&waiting.id, Some(42))
@@ -271,6 +273,7 @@ async fn restart_interrupts_active_spans_and_recomputes_only_affected_sessions()
                 state: SpanState::Done,
                 exit_code: Some(0),
                 error_code: None,
+                external_approval_only: false,
                 error_message: None,
                 final_text: Some("ok".into()),
             },
@@ -303,10 +306,10 @@ async fn restart_interrupts_active_spans_and_recomputes_only_affected_sessions()
         assert!((started..=ended).contains(&view.ended_at.assert_value()));
         assert_eq!(view.started_at, old.started_at);
         assert_eq!(view.rev, old.rev + 1);
-        assert_eq!(view.remote_task_id, old.remote_task_id);
+        assert_eq!(view.remote_job_id, old.remote_job_id);
         assert_eq!(
             view.remote_state.as_deref(),
-            old.remote_task_id.as_ref().map(|_| "unknown")
+            old.remote_job_id.as_ref().map(|_| "unknown")
         );
         let session = db
             .get_session(&view.session_id)
@@ -418,6 +421,7 @@ async fn transcript_hash_uses_exact_stdout_bytes_and_transaction_rolls_back() {
                 state: SpanState::Done,
                 exit_code: Some(0),
                 error_code: None,
+                external_approval_only: false,
                 error_message: None,
                 final_text: None,
             },
@@ -544,26 +548,26 @@ async fn repositories_round_trip_project_mapping_reply_artifact_audit_and_probe(
         name: None,
         ui_collapsed: Some(true),
         sort_order: Some(-1),
-        bridge_project_id: BridgeProjectPatch::Set("bridge-project".into()),
+        remote_project_id: RemoteProjectPatch::Set("remote-project".into()),
     };
     let project = db
         .update_project(project_patch.clone())
         .await
         .assert_value();
-    assert_eq!(project.bridge_project_id.as_deref(), Some("bridge-project"));
-    project_patch.bridge_project_id = BridgeProjectPatch::Unchanged;
+    assert_eq!(project.remote_project_id.as_deref(), Some("remote-project"));
+    project_patch.remote_project_id = RemoteProjectPatch::Unchanged;
     assert!(db
         .update_project(project_patch.clone())
         .await
         .assert_value()
-        .bridge_project_id
+        .remote_project_id
         .is_some());
-    project_patch.bridge_project_id = BridgeProjectPatch::Clear;
+    project_patch.remote_project_id = RemoteProjectPatch::Clear;
     assert!(db
         .update_project(project_patch)
         .await
         .assert_value()
-        .bridge_project_id
+        .remote_project_id
         .is_none());
     db.set_project_archived(&project.id, true)
         .await
@@ -659,29 +663,29 @@ async fn repositories_round_trip_project_mapping_reply_artifact_audit_and_probe(
     );
     let probe = db
         .record_cli_probe(CliProbe {
-            executable: "mac-bridge".into(),
+            executable: "test-remote".into(),
             resolved_path: None,
             program_kind: Some(ProgramKind::Other),
             version: None,
             ok: false,
             live: false,
-            error_code: Some(ErrorCode::BridgeUnavailable),
+            error_code: Some(ErrorCode::RemoteUnavailable),
             detail: Some(json!({"doctor": {"online": false}})),
             probed_at: 123,
         })
         .await
         .assert_value();
     let latest = db
-        .latest_cli_probe("mac-bridge", Some(false))
+        .latest_cli_probe("test-remote", Some(false))
         .await
         .assert_value()
         .assert_value();
     assert_eq!(latest.id, probe.id);
     assert_eq!(latest.probe.program_kind, Some(ProgramKind::Other));
-    assert_eq!(latest.probe.error_code, Some(ErrorCode::BridgeUnavailable));
+    assert_eq!(latest.probe.error_code, Some(ErrorCode::RemoteUnavailable));
     assert_eq!(latest.probe.detail, probe.probe.detail);
     assert!(db
-        .latest_cli_probe("mac-bridge", Some(true))
+        .latest_cli_probe("test-remote", Some(true))
         .await
         .assert_value()
         .is_none());

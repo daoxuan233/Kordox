@@ -2,4 +2,4 @@
 import type { IsoRefOrigin } from "./IsoRefOrigin";
 import type { IsoRefState } from "./IsoRefState";
 
-export type IsoRefView = { projectId: string, refName: string, spanId: string | null, baseSha: string, currentSha: string | null, state: IsoRefState, origin: IsoRefOrigin, remoteTaskId: string | null, remoteState: string | null, reason: string, };
+export type IsoRefView = { projectId: string, refName: string, spanId: string | null, baseSha: string, currentSha: string | null, state: IsoRefState, origin: IsoRefOrigin, remoteJobId: string | null, remoteState: string | null, reason: string, };

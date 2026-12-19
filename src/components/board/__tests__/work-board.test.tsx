@@ -2,8 +2,10 @@
  * FE-08 WorkBoard 组件与派生模型测试（CP §8.3 FE-08 / §8.4 · 定稿 §9.1 FE-08）。
  *
  * 覆盖：
- * - CLI 状态矩阵：agy · codex · claude（U-01 锁定卡，无任何启用 / 探测入口，活跃 span 与探活「不适用」）· mac-bridge ·
- *   Claude@mac-1；本机 / 远端活跃 span 合计（锁定的 claude 不计入）。
+ * - CLI 状态矩阵（buildLocalExecutorRows / describeRemoteTransports）：agy · codex · claude（本机锁定卡：后端报告或
+ *   安全策略的放置规则禁止，原因经 isPolicyLockReason 统一显示为「安全策略」；无任何启用 / 探测入口，活跃 span 与探活
+ *   「不适用」）· 远端传输卡 transport:ssh（中立的传输方式）· 远端算力池卡 claude@remote；本机 / 远端活跃 span 合计
+ *   （锁定的 claude 与远端传输通道行不计入本机）。数据未到时不凭空渲染锁定卡或写死的传输卡。
  * - 节点状态矩阵：启用态 / 在线状态 / 支持 Agent / 传输 runner / 活跃 span / 最近探活；online = null 与 lastProbeAt = null
  *   显示「未记录」，真实 0 显示 0。
  * - 缺失数据：cli_status / node_status / session_list 未就绪时显示读取中 /「未记录」，绝不以 0 代替。
@@ -23,6 +25,8 @@ import type {
   CliStatus,
   NodeStatus,
   ParserCapabilities,
+  PlacementRule,
+  PolicyProfile,
   SessionSummary,
   SpanState,
   SpanView,
@@ -32,6 +36,8 @@ import type {
 import { resetBoardStore, useBoardStore } from '../../../state/board';
 import { resetChatStore, useChatStore, type SpanLive } from '../../../state/chat';
 import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
+import { POLICY_DENIED_REASON, isPolicyLockReason } from '../../../state/nodes';
+import { resetPolicyStore, usePolicyStore } from '../../../state/policy';
 import { readInitialWorkspace, useWorkspaceStore } from '../../../state/projects';
 import { ShellContext, type ShellContextValue } from '../../../state/shell';
 import { resetUiStore, useUiStore } from '../../../state/ui';
@@ -97,17 +103,18 @@ const CLI: CliStatus[] = [
     version: null,
     state: 'unknown',
     lastProbeAt: null,
-    detail: 'U-01：本机禁用',
+    detail: '安全策略禁止本机运行：不探测、不调用',
     localEnabled: false,
-    disabledReason: 'U-01',
+    disabledReason: POLICY_DENIED_REASON,
   }),
-  cliRow({ executable: 'mac-bridge', display: 'sync-console mac-bridge', version: 'node v24.18.0' }),
+  // 远端传输的通道行（executable = 传输 ID）：描述传输本身，不属于本机 CLI
+  cliRow({ executable: 'ssh', display: 'SSH', version: 'node v24.18.0' }),
 ];
 
 const NODES: NodeStatus[] = [
   {
-    id: 'local-win',
-    display: 'Local Win',
+    id: 'local',
+    display: 'Local',
     runner: 'local',
     enabled: true,
     online: true,
@@ -118,21 +125,21 @@ const NODES: NodeStatus[] = [
     detail: null,
   },
   {
-    id: 'mac-1',
-    display: 'mac-1',
-    runner: 'mac-bridge',
+    id: 'remote-mac-a',
+    display: 'remote-mac-a',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: ['claude'],
     providers: ['anthropic'],
     runningSpans: 0,
     lastProbeAt: T,
-    detail: 'nodes list --json：mac-1 在线',
+    detail: 'nodes list --json：remote-mac-a 在线',
   },
   {
-    id: 'mac-2',
-    display: 'mac-2',
-    runner: 'mac-bridge',
+    id: 'remote-mac-b',
+    display: 'remote-mac-b',
+    runner: 'ssh',
     enabled: false,
     online: null,
     agents: [],
@@ -170,7 +177,7 @@ function span(id: string, state: SpanState, patch: Partial<SpanView> = {}): Span
     modelAlias: 'hydrogen',
     cliModel: 'gemini-4-hydrogen-low',
     effort: 'low',
-    execNode: 'local-win',
+    execNode: 'local',
     runner: 'local',
     state,
     queuedAt: T,
@@ -183,7 +190,7 @@ function span(id: string, state: SpanState, patch: Partial<SpanView> = {}): Span
     transcriptLines: 12,
     transcriptSha256: null,
     parserCaps: CAPS,
-    remoteTaskId: null,
+    remoteJobId: null,
     remoteState: null,
     rev: 1,
     ...patch,
@@ -240,6 +247,26 @@ function seedStatus(): void {
   useCliStatusStore.setState({ status: 'ready', cli: CLI, nodes: NODES, cliError: null, nodesError: null });
 }
 
+/** 安全策略的放置规则：禁止在本机运行 claude（设备范围 = 本机；看板经 useLocalPlacementResolver 逐工具判定）。 */
+const DENY_LOCAL_CLAUDE: PlacementRule = {
+  id: 'rule-local-claude',
+  enabled: true,
+  selector: { executable: 'claude', deviceScope: 'local' },
+  effect: 'deny',
+  origin: 'user',
+};
+
+function seedPolicy(rules: PlacementRule[]): void {
+  const profile: PolicyProfile = {
+    id: 'custom',
+    active: true,
+    rules: { placementRules: rules },
+    passthroughAllowlist: {},
+    updatedAt: T,
+  };
+  usePolicyStore.setState({ status: 'ready', profile });
+}
+
 function card(key: string): HTMLElement {
   const el = document.querySelector<HTMLElement>(`[data-cli="${key}"]`);
   if (!el) throw new Error(`CLI 卡片 ${key} 未渲染`);
@@ -267,18 +294,20 @@ beforeEach(() => {
   resetUiStore({ search: '', storage: null });
   resetBoardStore('');
   resetCliStatusStore();
+  resetPolicyStore();
   resetChatStore();
   useWorkspaceStore.setState(readInitialWorkspace({ search: '', storage: null }));
 });
 
 afterEach(() => {
   cleanup();
+  resetPolicyStore();
 });
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
 describe('WorkBoard · CLI 状态矩阵', () => {
-  it('五张读数卡：agy · codex · claude（U-01 锁定）· mac-bridge · Claude@mac-1', () => {
+  it('五张读数卡：agy · codex · claude（安全策略锁定）· 远端传输 ssh · Claude 远端算力池', () => {
     seedStatus();
     render(<WorkBoard />);
     expect(screen.getByRole('heading', { level: 1, name: '工作看板' })).toBeTruthy();
@@ -286,7 +315,9 @@ describe('WorkBoard · CLI 状态矩阵', () => {
     const keys = within(matrix)
       .getAllByRole('listitem')
       .map((item) => item.getAttribute('data-cli'));
-    expect(keys).toEqual(['agy', 'codex', 'claude', 'mac-bridge', 'claude@mac-1']);
+    expect(keys).toEqual(['agy', 'codex', 'claude', 'transport:ssh', 'claude@remote']);
+    // 远端传输的通道行不作为本机 CLI 卡出现
+    expect(document.querySelector('[data-cli="ssh"]')).toBeNull();
 
     const agy = card('agy');
     expect(within(agy).getByText('就绪')).toBeTruthy();
@@ -297,34 +328,73 @@ describe('WorkBoard · CLI 状态矩阵', () => {
     expect(within(card('codex')).getByText('运行 2')).toBeTruthy();
     expect(footValue(card('codex'), '活跃 span')).toBe('2');
 
-    const bridge = card('mac-bridge');
-    expect(within(bridge).getByText('node v24.18.0')).toBeTruthy();
-    expect(within(bridge).getByText('远端节点 1/1 在线')).toBeTruthy();
+    const claude = card('claude');
+    expect(claude.getAttribute('data-locked')).toBe('true');
+    expect(within(claude).getByText(/已禁用 · 安全策略/)).toBeTruthy(); // 后端报告的策略锁定原因统一显示为「安全策略」
+    expect(claude.textContent).not.toContain(POLICY_DENIED_REASON);
 
-    const remote = card('claude@mac-1');
-    expect(within(remote).getByText('Claude@mac-1')).toBeTruthy();
+    const transport = card('transport:ssh');
+    expect(within(transport).getByText('远端传输 · SSH')).toBeTruthy(); // 中立的传输方式
+    expect(within(transport).getByText('node v24.18.0')).toBeTruthy();
+    expect(within(transport).getByText('远端节点 1/1 在线')).toBeTruthy();
+    // F07 R1 m1：传输卡类名为 .wb-cli-card.is-transport（不再是旧的 is-bridge），编号 .cli-idx 命中 board.css 的
+    // `.wb-cli-card.is-transport .cli-idx` 信号色规则——与远端算力池卡 `.wb-cli-card.is-remote .cli-idx` 一样各命中恰好一个编号
+    expect(transport.classList.contains('wb-cli-card')).toBe(true);
+    expect(transport.classList.contains('is-transport')).toBe(true);
+    expect(transport.classList.contains('is-bridge')).toBe(false);
+    const transportIdx = Array.from(document.querySelectorAll<HTMLElement>('.wb-cli-card.is-transport .cli-idx'));
+    expect(transportIdx).toHaveLength(1);
+    expect(transportIdx[0].closest('[data-cli]')).toBe(transport);
+    expect(transportIdx[0].classList.contains('cli-idx')).toBe(true);
+    expect(transportIdx[0].textContent).toBe('RT-01');
+    expect(document.querySelector('.wb-cli-card.is-bridge')).toBeNull();
+
+    const remote = card('claude@remote');
+    expect(within(remote).getByText('Claude@remote-mac-a')).toBeTruthy();
     expect(within(remote).getByText('在线')).toBeTruthy();
-    expect(within(remote).getByText('Claude 角色 · via mac-bridge')).toBeTruthy();
+    expect(within(remote).getByText('Claude · 远端算力池 · 经 SSH')).toBeTruthy();
+    const remoteIdx = Array.from(document.querySelectorAll<HTMLElement>('.wb-cli-card.is-remote .cli-idx'));
+    expect(remoteIdx).toHaveLength(1);
+    expect(remoteIdx[0].closest('[data-cli]')).toBe(remote);
+    expect(remoteIdx[0].textContent).toBe('RT-02');
 
     const meta = document.querySelector('[data-stat="executor-spans"]');
     expect(meta?.textContent).toContain('本机 2');
     expect(meta?.textContent).toContain('远端 0');
   });
 
-  it('U-01：本机 claude 只显示锁定卡——无按钮 / 开关，活跃 span 与探活为「不适用 / 不探测」', () => {
-    // 纵深防御：即使 cli_status 被篡改为 localEnabled = true、state = ready，claude 仍然锁定
+  it('F08 R1 m1 · board.css 源码回归：传输卡编号规则是 `.wb-cli-card.is-transport .cli-idx`（信号色 token），不残留 .is-bridge 选择器', async () => {
+    // 读磁盘源码而非 `board.css?raw`：Vitest 未开启 test.css 时任何 .css 请求（含 ?raw）都被替换为空串，
+    // 否定断言会空转通过；先断言源码非空
+    const source = await readSource('../../../styles/board.css');
+    expect(source.length).toBeGreaterThan(10_000);
+    // 只看真实规则：去掉注释（注释里保留了 is-bridge → is-transport 的更名说明，不计入）
+    const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = /\.wb-cli-card\.is-transport\s+\.cli-idx\s*(?:,[^{]*)?\{([^}]*)\}/.exec(css);
+    expect(rule).not.toBeNull();
+    expect(rule?.[1]).toMatch(/color:\s*var\(--signal\)/);
+    expect(css).toMatch(/\.wb-cli-card\.is-remote\s+\.cli-idx/);
+    expect(css).not.toMatch(/\bis-bridge\b/);
+  });
+
+  it('安全策略：放置规则禁止本机运行 claude 时只显示锁定卡——无按钮 / 开关，活跃 span 与探活为「不适用 / 不探测」', () => {
+    // 纵深防御：即使 cli_status 被篡改为 localEnabled = true、state = ready，放置规则（useLocalPlacementResolver）仍然锁定 claude
+    seedPolicy([DENY_LOCAL_CLAUDE]);
     useCliStatusStore.setState({
       status: 'ready',
       cli: CLI.map(
         (row): CliStatus =>
-          row.executable === 'claude' ? { ...row, localEnabled: true, state: 'ready', runningSpans: 3 } : row,
+          row.executable === 'claude'
+            ? { ...row, localEnabled: true, disabledReason: null, state: 'ready', runningSpans: 3 }
+            : row,
       ),
       nodes: NODES,
     });
     render(<WorkBoard />);
     const claude = card('claude');
     expect(claude.getAttribute('data-locked')).toBe('true');
-    expect(within(claude).getByText(/已禁用 · U-01/)).toBeTruthy();
+    expect(within(claude).getByText(/已禁用 · 安全策略/)).toBeTruthy();
+    expect(claude.textContent).not.toContain(POLICY_DENIED_REASON); // 策略拒绝原因的原文不直接呈现
     expect(within(claude).getByText('不探测 · 不调用')).toBeTruthy();
     expect(footValue(claude, '活跃 span')).toBe('不适用');
     expect(footValue(claude, '最近探活')).toBe('不探测');
@@ -344,8 +414,11 @@ describe('WorkBoard · CLI 状态矩阵', () => {
     expect(footValue(agy, '活跃 span')).toBe('—');
     expect(footValue(agy, '最近探活')).toBe('—');
     expect(agy.querySelector('.wb-card-foot .unrecorded.is-dash')?.getAttribute('title')).toContain('尚未记录');
-    expect(footValue(card('claude@mac-1'), '活跃 span')).toBe('—');
-    expect(within(card('claude')).getByText(/已禁用 · U-01/)).toBeTruthy(); // 本机禁用显示不依赖数据
+    // M0·F07 R1 m3：节点快照未到时不以固定厂商名占远端算力池卡位
+    expect(document.querySelector('[data-cli$="@remote"]')).toBeNull();
+    // 本机锁定只按后端报告 / 安全策略判定：数据未到时不凭空渲染锁定卡，也不注入写死的远端传输卡
+    expect(document.querySelector('[data-cli="claude"]')).toBeNull();
+    expect(document.querySelector('[data-cli^="transport:"]')).toBeNull();
     expect(screen.getByText('正在读取设备状态…')).toBeTruthy();
     const meta = document.querySelector('[data-stat="executor-spans"]');
     expect(meta?.textContent).toBe('活跃 span · 本机 — · 远端 —');
@@ -376,32 +449,52 @@ describe('WorkBoard · 节点状态矩阵', () => {
     expect(headers).toEqual(['节点', '启用态', '在线状态', '支持 Agent', '传输 runner', '活跃 span', '最近探活']);
     expect(within(table).getAllByRole('row')).toHaveLength(1 + NODES.length);
 
-    const mac1 = nodeRow('mac-1');
-    expect(within(mac1).getByText('已启用')).toBeTruthy();
-    expect(within(mac1).getByText('在线')).toBeTruthy();
-    expect(within(mac1).getByRole('listitem').textContent).toBe('claude');
-    expect(within(mac1).getByText('mac-bridge')).toBeTruthy();
-    expect(within(mac1).getByText('sync-console')).toBeTruthy();
-    expect(mac1.querySelector('td[data-label="活跃 span"]')?.textContent).toBe('0');
+    const remoteA = nodeRow('remote-mac-a');
+    expect(within(remoteA).getByText('已启用')).toBeTruthy();
+    expect(within(remoteA).getByText('在线')).toBeTruthy();
+    expect(within(remoteA).getByRole('listitem').textContent).toBe('claude');
+    expect(remoteA.querySelector('td[data-label="传输 runner"] code')?.textContent).toBe('ssh');
+    expect(within(remoteA).getByText('SSH')).toBeTruthy(); // 中立的传输方式（transportKindLabel）
+    expect(remoteA.querySelector('td[data-label="活跃 span"]')?.textContent).toBe('0');
 
-    const local = nodeRow('local-win');
-    expect(within(local).getByText('local')).toBeTruthy();
-    expect(within(local).getByText('LocalCliRunner')).toBeTruthy();
+    const local = nodeRow('local');
+    expect(local.querySelector('td[data-label="传输 runner"] code')?.textContent).toBe('local');
+    expect(within(local).getByText('本机')).toBeTruthy();
     expect(local.querySelector('td[data-label="活跃 span"]')?.textContent).toBe('2');
   });
 
   it('online = null 与 lastProbeAt = null →「未记录」；未启用节点照常显示真实 0', () => {
     seedStatus();
     render(<WorkBoard />);
-    const mac2 = nodeRow('mac-2');
-    expect(mac2.className).toContain('is-disabled');
-    expect(within(mac2).getByText('未启用')).toBeTruthy();
-    expect(mac2.querySelector('td[data-label="在线状态"]')?.textContent).toBe('—');
-    expect(mac2.querySelector('td[data-label="最近探活"]')?.textContent).toBe('—');
-    expect(mac2.querySelector('td[data-label="在线状态"] .unrecorded')?.getAttribute('title')).toContain('尚未记录');
-    expect(mac2.querySelector('td[data-label="支持 Agent"]')?.textContent).toBe('无');
-    expect(mac2.querySelector('td[data-label="活跃 span"]')?.textContent).toBe('0');
-    expect(within(mac2).getByText('M3 启用')).toBeTruthy();
+    const remoteB = nodeRow('remote-mac-b');
+    expect(remoteB.className).toContain('is-disabled');
+    expect(within(remoteB).getByText('未启用')).toBeTruthy();
+    expect(remoteB.querySelector('td[data-label="在线状态"]')?.textContent).toBe('—');
+    expect(remoteB.querySelector('td[data-label="最近探活"]')?.textContent).toBe('—');
+    expect(remoteB.querySelector('td[data-label="在线状态"] .unrecorded')?.getAttribute('title')).toContain('尚未记录');
+    expect(remoteB.querySelector('td[data-label="支持 Agent"]')?.textContent).toBe('无');
+    expect(remoteB.querySelector('td[data-label="活跃 span"]')?.textContent).toBe('0');
+    expect(within(remoteB).getByText('M3 启用')).toBeTruthy();
+  });
+
+  it('本机节点上被放置规则禁止的 agent 以锁定芯片显示，提示可承载它的远端设备', () => {
+    seedPolicy([DENY_LOCAL_CLAUDE]);
+    useCliStatusStore.setState({
+      status: 'ready',
+      cli: CLI,
+      nodes: NODES.map((node) => (node.id === 'local' ? { ...node, agents: ['agy', 'claude'] } : node)),
+      cliError: null,
+      nodesError: null,
+    });
+    render(<WorkBoard />);
+    const chips = within(nodeRow('local')).getAllByRole('listitem');
+    expect(chips.map((chip) => [chip.textContent, chip.className])).toEqual([
+      ['agy', 'wb-chip'],
+      ['claude', 'wb-chip is-locked'],
+    ]);
+    expect(chips[1].getAttribute('title')).toBe('当前安全策略不允许在本机运行 claude：可经远端设备 remote-mac-a 运行');
+    // 远端节点不受本机放置规则约束
+    expect(within(nodeRow('remote-mac-a')).getByRole('listitem').className).toBe('wb-chip');
   });
 });
 
@@ -558,7 +651,7 @@ describe('WorkBoard · 读取与刷新', () => {
     await waitFor(() => expect(within(card('agy')).getByText('就绪')).toBeTruthy());
     expect(hub.ipc.cliStatus).toHaveBeenCalledTimes(1);
     expect(hub.ipc.nodeStatus).toHaveBeenCalledTimes(1);
-    expect(nodeRow('mac-1')).toBeTruthy();
+    expect(nodeRow('remote-mac-a')).toBeTruthy();
   });
 });
 
@@ -587,42 +680,105 @@ describe('MainStage · ?stage=board / ?stage=canvas', () => {
 /* ───────────────────────── 派生模型（纯函数） ───────────────────────── */
 
 describe('boardModel', () => {
-  it('buildCliCards：无数据时固定槽位在位，U-01 锁定卡不依赖数据', () => {
+  it('buildCliCards：无数据时固定槽位在位；不以固定厂商名占远端算力池卡位（M0·F07 R1 m3），也不凭空渲染锁定卡或写死的传输卡', () => {
     const cards = buildCliCards(null, null);
-    expect(cards.map((c) => c.key)).toEqual(['agy', 'codex', 'claude', 'mac-bridge', 'claude@mac-1']);
+    expect(cards.map((c) => c.key)).toEqual(['agy', 'codex']);
     expect(cards[0]).toMatchObject({ stateLabel: '读取中…', running: null, lastProbeAt: null, reading: null });
-    expect(cards[2]).toMatchObject({ kind: 'locked', tone: 'lock', stateLabel: '已禁用 · U-01', running: 'n/a' });
-    expect(cards.map((c) => c.index)).toEqual(['CLI-01', 'CLI-02', 'CLI-03', 'RT-01', 'RT-02']);
+    expect(cards.map((c) => c.index)).toEqual(['CLI-01', 'CLI-02']);
+    expect(cards.some((c) => c.kind === 'locked' || c.kind === 'transport' || c.kind === 'remote')).toBe(false);
   });
 
-  it('buildCliCards：主节点离线，仍显示 mac-2 可用并汇总运行数', () => {
-    const primary = NODES.find((node) => node.id === 'mac-1')!;
+  it('buildCliCards：后端策略锁定 →「已禁用 · 安全策略」锁定卡；远端传输卡 transport:<传输> 只呈现中立的传输方式', () => {
+    const cards = buildCliCards(CLI, NODES);
+    expect(cards.map((c) => c.key)).toEqual(['agy', 'codex', 'claude', 'transport:ssh', 'claude@remote']);
+    expect(cards.map((c) => c.index)).toEqual(['CLI-01', 'CLI-02', 'CLI-03', 'RT-01', 'RT-02']);
+    expect(isPolicyLockReason(POLICY_DENIED_REASON)).toBe(true);
+    expect(cards[2]).toMatchObject({
+      kind: 'locked',
+      tone: 'lock',
+      stateLabel: '已禁用 · 安全策略',
+      reading: '不探测 · 不调用',
+      running: 'n/a',
+      lastProbeAt: 'n/a',
+    });
+    expect(cards[2].note).not.toContain(POLICY_DENIED_REASON);
+    expect(cards[3]).toMatchObject({
+      kind: 'transport',
+      name: 'ssh',
+      sub: '远端传输 · SSH',
+      tone: 'ok',
+      stateLabel: '就绪',
+      reading: 'node v24.18.0',
+      running: 0,
+      note: '远端节点 1/1 在线',
+    });
+    expect(cards[4]).toMatchObject({
+      kind: 'remote',
+      name: 'Claude@remote-mac-a',
+      sub: 'Claude · 远端算力池 · 经 SSH',
+      tone: 'ok',
+      stateLabel: '在线',
+      reading: 'claude',
+    });
+  });
+
+  it('buildCliCards：放置规则逐工具判定——策略禁止即锁定；策略已允许时后端残留的策略锁定原因视为已解除', () => {
+    const fresh = CLI.map((row) =>
+      row.executable === 'claude' ? { ...row, localEnabled: true, disabledReason: null } : row,
+    );
+    const denied = buildCliCards(fresh, NODES, {}, (id) => id !== 'claude');
+    expect(denied.find((c) => c.key === 'claude')).toMatchObject({
+      kind: 'locked',
+      stateLabel: '已禁用 · 安全策略',
+      running: 'n/a',
+    });
+    const allowed = buildCliCards(CLI, NODES, {}, () => true);
+    expect(allowed.find((c) => c.key === 'claude')).toMatchObject({ kind: 'local', stateLabel: '未探测' });
+  });
+
+  it('buildCliCards：远端算力池汇总可承载该工具的任意远端节点——首选节点离线时显示其余可用节点并汇总运行数', () => {
+    const primary = NODES.find((node) => node.id === 'remote-mac-a')!;
     const cards = buildCliCards(CLI, [
       { ...primary, online: false, runningSpans: 0 },
-      { ...primary, id: 'mac-2', online: true, runningSpans: 2 },
+      { ...primary, id: 'remote-mac-b', online: true, runningSpans: 2 },
     ]);
-    expect(cards.find(({ key }) => key === 'claude@mac-1')).toMatchObject({
-      name: 'Claude@mac-1 / mac-2', tone: 'warn', stateLabel: 'mac-2 可用', running: 2,
-      note: 'mac-1：离线 · mac-2：在线',
+    expect(cards.find(({ key }) => key === 'claude@remote')).toMatchObject({
+      name: 'Claude · 远端', tone: 'warn', stateLabel: 'remote-mac-b 可用', running: 2,
+      note: 'remote-mac-a：离线 · remote-mac-b：在线',
     });
     expect(cards.find(({ key }) => key === 'claude')).toMatchObject({ kind: 'locked', running: 'n/a' });
   });
 
-  it('buildCliCards：其他本机 CLI 排在 claude 之前；localEnabled = false 的 CLI 同样只给锁定卡', () => {
+  it('buildCliCards：未锁定的其他本机 CLI 排在锁定卡之前；localEnabled = false 的 CLI 同样只给锁定卡', () => {
     const cards = buildCliCards(
       [
         ...CLI,
         cliRow({ executable: 'custom-deepseek', display: 'DeepSeek-Flash 自定义 CLI', localEnabled: false }),
+        cliRow({ executable: 'opencode', display: 'OpenCode CLI' }),
       ],
       NODES,
     );
-    expect(cards.map((c) => c.key)).toEqual(['agy', 'codex', 'custom-deepseek', 'claude', 'mac-bridge', 'claude@mac-1']);
-    const deepseek = cards[2];
-    expect(deepseek).toMatchObject({ kind: 'locked', stateLabel: '已禁用', running: 'n/a', lastProbeAt: 'n/a' });
+    expect(cards.map((c) => c.key)).toEqual([
+      'agy',
+      'codex',
+      'opencode',
+      'claude',
+      'custom-deepseek',
+      'transport:ssh',
+      'claude@remote',
+    ]);
+    const deepseek = cards[4];
+    expect(deepseek).toMatchObject({
+      kind: 'locked',
+      stateLabel: '已禁用',
+      reading: '本机禁用',
+      running: 'n/a',
+      lastProbeAt: 'n/a',
+    });
     expect(deepseek.note).toContain('不提供启用入口');
   });
 
-  it('computeActiveSpanStats：未就绪为 null（不是 0）；锁定的本机 CLI 不计入', () => {
+  it('computeActiveSpanStats：未就绪为 null（不是 0）；锁定的本机 CLI 与远端传输通道行不计入本机', () => {
     expect(computeActiveSpanStats(null, null, null)).toEqual({
       sessionSpans: null,
       runningSessions: null,
@@ -630,8 +786,14 @@ describe('boardModel', () => {
       localSpans: null,
       remoteSpans: null,
     });
-    const tampered = CLI.map((row) => (row.executable === 'claude' ? { ...row, runningSpans: 5 } : row));
-    const remoteBusy = NODES.map((node) => (node.id === 'mac-1' ? { ...node, runningSpans: 1 } : node));
+    const tampered = CLI.map((row) =>
+      row.executable === 'claude'
+        ? { ...row, runningSpans: 5 }
+        : row.executable === 'ssh'
+          ? { ...row, runningSpans: 4 }
+          : row,
+    );
+    const remoteBusy = NODES.map((node) => (node.id === 'remote-mac-a' ? { ...node, runningSpans: 1 } : node));
     expect(computeActiveSpanStats([], tampered, remoteBusy)).toEqual({
       sessionSpans: 0,
       runningSessions: 0,
@@ -641,19 +803,19 @@ describe('boardModel', () => {
     });
   });
 
-  it('buildNodeRows：online 三态；本机 runner 上的 claude agent 标为 U-01 锁定', () => {
-    const rows = buildNodeRows([
-      { ...NODES[0], agents: ['agy', 'claude'] },
-      { ...NODES[1], online: false },
-      NODES[2],
-    ]);
+  it('buildNodeRows：online 三态；中立的传输方式；本机节点上被放置规则禁止的 agent 标为锁定（策略未就绪不标）', () => {
+    const nodes: NodeStatus[] = [{ ...NODES[0], agents: ['agy', 'claude'] }, { ...NODES[1], online: false }, NODES[2]];
+    const rows = buildNodeRows(nodes, (id) => id !== 'claude');
     expect(rows.map((r) => r.onlineLabel)).toEqual(['在线', '离线', '未记录']);
     expect(rows[0].agents).toEqual([
       { id: 'agy', locked: false },
       { id: 'claude', locked: true },
     ]);
+    // 远端节点不受本机放置规则约束
     expect(rows[1].agents).toEqual([{ id: 'claude', locked: false }]);
-    expect(rows.map((r) => r.runnerSub)).toEqual(['LocalCliRunner', 'sync-console', 'sync-console']);
+    expect(rows.map((r) => r.runnerSub)).toEqual(['本机', 'SSH', 'SSH']);
+    // 策略未就绪（access 缺省）：不标锁定，由后端裁决
+    expect(buildNodeRows(nodes)[0].agents.every((agent) => !agent.locked)).toBe(true);
   });
 
   it('spanDotClass：CP §8.4 状态点映射', () => {
@@ -674,3 +836,21 @@ describe('boardModel', () => {
     expect(rows[0]).toMatchObject({ lines: 12, file: null, mcp: null, skill: null });
   });
 });
+
+/* ───────────────────────── 源码读取 ───────────────────────── */
+
+interface NodeFs {
+  readFileSync(path: string, encoding: 'utf8'): string;
+}
+interface NodeUrl {
+  fileURLToPath(url: string): string;
+}
+
+/** node 内置模块以非字面量说明符动态导入（与画布 / 审阅单测一致：jsdom 环境下绕开 Vite 对 node: 说明符的浏览器侧解析）。 */
+async function readSource(rel: string): Promise<string> {
+  const fsSpec = 'node:fs';
+  const urlSpec = 'node:url';
+  const fs = (await import(/* @vite-ignore */ fsSpec)) as NodeFs;
+  const url = (await import(/* @vite-ignore */ urlSpec)) as NodeUrl;
+  return fs.readFileSync(url.fileURLToPath(new URL(rel, import.meta.url).href), 'utf8');
+}

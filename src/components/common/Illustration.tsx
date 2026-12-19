@@ -17,8 +17,8 @@ import boardEmptyDark from '../../assets/illustrations/board-empty-dark.svg?url'
 import boardEmptyLight from '../../assets/illustrations/board-empty-light.svg?url';
 import boardNoWaitingDark from '../../assets/illustrations/board-no-waiting-dark.svg?url';
 import boardNoWaitingLight from '../../assets/illustrations/board-no-waiting-light.svg?url';
-import bridgeOfflineDark from '../../assets/illustrations/bridge-offline-dark.svg?url';
-import bridgeOfflineLight from '../../assets/illustrations/bridge-offline-light.svg?url';
+import remoteOfflineDark from '../../assets/illustrations/remote-offline-dark.svg?url';
+import remoteOfflineLight from '../../assets/illustrations/remote-offline-light.svg?url';
 import canvasIdleDark from '../../assets/illustrations/canvas-idle-dark.svg?url';
 import canvasIdleLight from '../../assets/illustrations/canvas-idle-light.svg?url';
 import chatEmptyDark from '../../assets/illustrations/chat-empty-dark.svg?url';
@@ -32,7 +32,7 @@ export const ILLUSTRATION_SCENES = [
   'board-empty',
   'board-no-waiting',
   'canvas-idle',
-  'bridge-offline',
+  'remote-offline',
 ] as const;
 
 export type IllustrationScene = (typeof ILLUSTRATION_SCENES)[number];
@@ -52,7 +52,7 @@ export const ILLUSTRATIONS: Readonly<Record<IllustrationScene, IllustrationAsset
   'board-empty': { width: 320, height: 200, src: { dark: boardEmptyDark, light: boardEmptyLight } },
   'board-no-waiting': { width: 320, height: 200, src: { dark: boardNoWaitingDark, light: boardNoWaitingLight } },
   'canvas-idle': { width: 320, height: 200, src: { dark: canvasIdleDark, light: canvasIdleLight } },
-  'bridge-offline': { width: 320, height: 200, src: { dark: bridgeOfflineDark, light: bridgeOfflineLight } },
+  'remote-offline': { width: 320, height: 200, src: { dark: remoteOfflineDark, light: remoteOfflineLight } },
 };
 
 export interface IllustrationProps {

@@ -274,7 +274,7 @@
   text-align: right;
 }
 
-/* U-01 锁定卡：虚线信号色边框 + 淡信号底，无任何操作入口 */
+/* 安全策略锁定卡（放置规则禁止本机运行）：虚线信号色边框 + 淡信号底，无任何操作入口 */
 .wb-cli-card.is-locked {
   border-style: dashed;
   border-color: var(--signal-border);
@@ -287,8 +287,9 @@
 .wb-cli-card.is-locked .cli-card-name > .wb-ellipsis {
   color: var(--text-secondary);
 }
-/* 远端通道（mac-bridge / Claude@mac-1）：编号用信号色区分 */
-.wb-cli-card.is-bridge .cli-idx,
+/* 远端传输通道卡（.is-transport，boardModel CliCardKind = 'transport'）与远端算力池卡（.is-remote）：
+   编号用信号色区分（F07 R1 m1：类名已由 is-bridge 更名为 is-transport） */
+.wb-cli-card.is-transport .cli-idx,
 .wb-cli-card.is-remote .cli-idx {
   color: var(--signal);
 }
@@ -572,18 +573,7 @@
    - FE-08 的 .topo-* 规则已由 M2-FE-06 清理（画布样式见 canvas.css）。
    ============================================================================ */
 
-/* ── 顶栏「等你 N」（StageNav · #nav-wait-badge） ───────────────────────── */
-.nav-count {
-  padding: 0.5px 5.5px;
-  border-radius: 4px;
-  background: var(--signal-soft);
-  color: var(--signal);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.5;
-  white-space: nowrap;
-}
+/* 顶栏「等你 N」徽标（.nav-count）属于入口外壳 StageNav，样式在入口 layout.css（M1-F01 R1 m1）。 */
 
 /* ── 头部读数与控件 ─────────────────────────────────────────────────────── */
 .wb-asof {

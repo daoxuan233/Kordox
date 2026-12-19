@@ -1,5 +1,5 @@
 /**
- * 壳层组件样例（FE-02 起 · FE-06 迁入 drawer/）：四种语气的 Toast、典型 ErrorCard（U-01 锁 / BRIDGE_* /
+ * 壳层组件样例（FE-02 起 · FE-06 迁入 drawer/）：四种语气的 Toast、典型 ErrorCard（放置规则锁 / 远端传输 /
  * FAILED_PRECONDITION）与 ErrorBoundary 的「崩溃 → 重试恢复」演示，供 VER-FE 目视验收。
  * 从运行状态卡的「壳层组件样例」或抽屉顶栏的面板切换进入（showcase 面板不写入 URL）。
  */
@@ -14,11 +14,11 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 import { ErrorCard } from '../common/ErrorCard';
 
 const SAMPLE_ERRORS: readonly AppError[] = [
-  new AppError('LOCAL_ANTHROPIC_FORBIDDEN', 'U-01：Claude（anthropic）模型禁止在本机运行', {
-    detail: { alias: 'opus', node: 'local-win', lock: 'L5' },
+  new AppError('PLACEMENT_RULE_DENIED', '放置规则不允许在本机运行该模型（示例）', {
+    detail: { alias: 'opus', node: 'local', ruleId: 'local-tool-compat' },
   }),
-  new AppError('BRIDGE_UNAVAILABLE', 'mac-bridge 传输未启用（示例）', {
-    detail: { runner: 'mac-bridge' },
+  new AppError('REMOTE_UNAVAILABLE', '远端传输未启用（示例）', {
+    detail: { transport: 'remote' },
     retryable: true,
   }),
   new AppError(
@@ -26,7 +26,7 @@ const SAMPLE_ERRORS: readonly AppError[] = [
     'agy 返回 FAILED_PRECONDITION (400)：多为子进程未拿到代理环境变量（示例）',
     { detail: { executable: 'agy', exitCode: 1 } },
   ),
-  new AppError('BRIDGE_RESULT_UNKNOWN', '写请求超时，远端是否已创建任务不确定（示例）', {
+  new AppError('REMOTE_RESULT_UNKNOWN', '写请求超时，远端是否已创建任务不确定（示例）', {
     detail: { exitCode: 4 },
     retryable: true,
   }),
@@ -36,7 +36,7 @@ const TOAST_SAMPLES: ReadonlyArray<{ tone: ToastTone; label: string; title: stri
   { tone: 'info', label: 'info', title: '已切换到工作看板', message: '视图状态已同步到 URL ?stage=。' },
   { tone: 'success', label: 'success', title: '诊断已复制', message: '内容已脱敏（凭据、用户目录已掩码）。' },
   { tone: 'warn', label: 'warn', title: '设置未能写入数据库', message: '已保存在本地镜像，下次启动仍会生效。' },
-  { tone: 'error', label: 'error', title: 'mac-bridge 鉴权失败', message: '请在 sync-console 侧刷新鉴权后复检。' },
+  { tone: 'error', label: 'error', title: '远端传输鉴权失败', message: '请重新登录远端并刷新会话凭据后复检。' },
 ];
 
 const TONE_DOT: Readonly<Record<ToastTone, string>> = {

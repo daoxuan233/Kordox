@@ -1,9 +1,9 @@
 /**
  * Agent 轮卡片（FE-04 · CP §8.3 / 定稿 §9.1 FE-04 / §9.3 · M2-FE-02 升级）。
  *
- *   头部：角色头像 · `角色 · 别名 · effort · 节点 · executable（远端为 via mac-bridge）` · step 徽标（编排步骤，
+ *   头部：角色头像 · `角色 · 别名 · effort · 节点 · executable（远端 span 为中性的 via <runner>）` · step 徽标（编排步骤，
  *         如「R3 · TC-01 · 2/2」）· 状态徽章 · 耗时 / Token（usage 三态：未记录 / 未上报 / 真实值，含 0）
- *   远端：RemoteStatusBar（阶段文案 + taskId 复制 + remoteState）
+ *   远端（runner ≠ local，见 spanMeta.isRemoteSpan）：RemoteStatusBar（阶段文案 + taskId 复制 + remoteState）
  *   正文：MarkdownView（finalText → 单 span 轮次的 replyText → 运行期增量文本）
  *   芯片：@引用 与工具事件中的目标文件 → 右侧抽屉预览
  *   提示：远端正文上限 8,000 字符（P-02）
@@ -247,7 +247,7 @@ export const AgentSpanCard = memo(function AgentSpanCard({ span, fallbackReply, 
   const active = isActiveSpanState(span.state);
   const now = useNowWhile(active);
   const remote = isRemoteSpan(span);
-  // FE-09：taskId 中途到达——run:span 迟到时以 AgentEvent::RemoteTask 兜底（只补空缺），阶段文案平滑切换
+  // FE-09：taskId 中途到达——run:span 迟到时以 AgentEvent::RemoteJob 兜底（只补空缺），阶段文案平滑切换
   const remoteView = useMemo(() => (remote ? withLiveRemote(span, live) : span), [remote, span, live]);
 
   // §0.8 第 6 条：面板展开期间登记过程事件订阅（终态 / 无运行期缓存时回读 span_tool_events）
@@ -312,7 +312,7 @@ export const AgentSpanCard = memo(function AgentSpanCard({ span, fallbackReply, 
           <MarkdownView source={body} />
         ) : active ? (
           <p className="sc-placeholder">
-            {remote ? `${span.execNode} 远端执行中：--wait 模式不推送增量正文，完成后一次性返回远端回复。` : '等待输出…'}
+            {remote ? `${span.execNode} 远端执行中：远端传输不推送增量正文，完成后一次性返回远端回复。` : '等待输出…'}
           </p>
         ) : span.errorCode === null ? (
           <p className="sc-placeholder">（没有回复正文）</p>

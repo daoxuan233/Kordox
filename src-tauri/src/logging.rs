@@ -29,7 +29,9 @@ pub fn init(log_dir: &Path) -> Result<WorkerGuard, AppError> {
         })?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
     tracing_subscriber::registry()
-        .with(EnvFilter::new("arrangement_studio=info"))
+        .with(EnvFilter::new(
+            "arrangement_studio=info,arr_kernel::runner::local_cli=info",
+        ))
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)

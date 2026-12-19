@@ -1,9 +1,13 @@
 /**
- * Arrangement Studio · IPC 契约前端镜像（M1–M3）
+ * Arrangement Studio · IPC 契约前端镜像（M1–M4）
  *
- * 规模：**77 Commands / 9 Events / 45 ErrorCode**（V1.1 新增 9 个策略 / 授权 / 自定义 CLI / 预检命令与
- * 5 个 workflow_* 编排模板命令；orch_start 新增可选 workflowId；V1.2 新增 plugin_list 与 9 个中立 remote_*
- * 命令，原 9 个 bridge_* 作为迁移兼容命令保留；V1.2 再新增 4 个 device_* 与 2 个 local_share_* 命令）。
+ * 规模：**123 Native Commands / 10 Events / 69 ErrorCode**（BE-N2 / BE-N5 新增 slot_seats_get / slot_seats_set /
+ * seat_network_get / seat_network_set；M1-B10 新增 exe_caps_list / exe_caps_probe，M1-B11 新增
+ * 7 个 Harness 只读 / 覆写命令；workflow_* 返回带 smdp 的模板文档。V1.1 新增 9 个策略 / 授权 / 自定义 CLI / 预检命令与
+ * 5 个 workflow_* 编排模板命令；orch_start 新增可选 workflowId；V1.2 新增 plugin_list 与 8 个中立 remote_*
+ * 命令，旧的远端迁移命令已全部退役；V1.2 再新增 4 个 device_* 与 2 个 local_share_* 命令；M0-B07 新增 2 个只读审批审计命令；
+ * M1-B06 / M1-B05：远端任务命令统一为 remote_job_*，错误码统一为 REMOTE_* 并新增 7 个验证 / 收割 / 供给 / 能力错误码，
+ * 新增 2 个遗留隔离引用两步清理命令 legacy_refs_preview / legacy_refs_cleanup）。
  *
  * 单一事实来源 = ts-rs 生成的 src/ipc/bindings/**（只读）：
  *   - M2 新增的全部 DTO / 枚举 **直接从 ./bindings/* 重新导出**，本文件不再手写任何字面量联合；
@@ -27,23 +31,54 @@ import type { AppErrorPayload as BindingAppErrorPayload } from './bindings/AppEr
 import type { AgentEventDto } from './bindings/AgentEventDto';
 import type { ArtifactContent as WireArtifactContent } from './bindings/ArtifactContent';
 import type { AuditLogQueryReq } from './bindings/AuditLogQueryReq';
+import type { ApprovalAuditListReq } from './bindings/ApprovalAuditListReq';
+import type { ApprovalAuditRecord } from './bindings/ApprovalAuditRecord';
+import type { AuditChainReport } from './bindings/AuditChainReport';
 import type { AuditLogQueryRes } from './bindings/AuditLogQueryRes';
 import type { BoardSnapshotReq } from './bindings/BoardSnapshotReq';
-import type { BridgeIsoGcReport } from './bindings/BridgeIsoGcReport';
-import type { BridgeIsoGcReq } from './bindings/BridgeIsoGcReq';
-import type { BridgeLegacySyncPauseReq } from './bindings/BridgeLegacySyncPauseReq';
-import type { BridgeRoutePreview } from './bindings/BridgeRoutePreview';
-import type { BridgeRoutePreviewReq } from './bindings/BridgeRoutePreviewReq';
-import type { BridgeTaskDiff } from './bindings/BridgeTaskDiff';
-import type { BridgeTaskDiscardReport } from './bindings/BridgeTaskDiscardReport';
-import type { BridgeTaskDiscardReq } from './bindings/BridgeTaskDiscardReq';
-import type { BridgeTaskInspect } from './bindings/BridgeTaskInspect';
-import type { BridgeTaskMergeReq } from './bindings/BridgeTaskMergeReq';
-import type { BridgeTaskReq } from './bindings/BridgeTaskReq';
-import type { BridgeTaskReviewReq } from './bindings/BridgeTaskReviewReq';
-import type { BridgeTaskSummary } from './bindings/BridgeTaskSummary';
+import type { CompanionDeviceUpdateReq } from './bindings/CompanionDeviceUpdateReq';
+import type { CompanionGatewaySetReq } from './bindings/CompanionGatewaySetReq';
+import type { CompanionPairBeginRes } from './bindings/CompanionPairBeginRes';
+import type { CompanionPairConfirmReq } from './bindings/CompanionPairConfirmReq';
+import type { CompanionRevokeReq } from './bindings/CompanionRevokeReq';
+import type { CompanionSessionInfo } from './bindings/CompanionSessionInfo';
+import type { CompanionSettingsSetReq } from './bindings/CompanionSettingsSetReq';
+import type { CompanionStatus } from './bindings/CompanionStatus';
 import type { ErrorCode as BindingErrorCode } from './bindings/ErrorCode';
 import type { EventEnvelope as BindingEventEnvelope } from './bindings/EventEnvelope';
+import type { InboxListReq } from './bindings/InboxListReq';
+import type { InboxListResult } from './bindings/InboxListResult';
+import type { MergeRollbackReq } from './bindings/MergeRollbackReq';
+import type { MergeQueueGetReq } from './bindings/MergeQueueGetReq';
+import type { RaceStartReq } from './bindings/RaceStartReq';
+import type { RaceScheduleListReq } from './bindings/RaceScheduleListReq';
+import type { RaceScheduleUpsertReq } from './bindings/RaceScheduleUpsertReq';
+import type { RaceScheduleConsentReq } from './bindings/RaceScheduleConsentReq';
+import type { RaceScheduleSetStateReq } from './bindings/RaceScheduleSetStateReq';
+import type { RaceScheduleFiresReq } from './bindings/RaceScheduleFiresReq';
+import type { RaceScheduleView } from './bindings/RaceScheduleView';
+import type { RaceScheduleFiresRes } from './bindings/RaceScheduleFiresRes';
+import type { RaceStarted } from './bindings/RaceStarted';
+import type { RaceReportGetReq } from './bindings/RaceReportGetReq';
+import type { RaceReportGetResult } from './bindings/RaceReportGetResult';
+import type { RaceWeeklyGetReq } from './bindings/RaceWeeklyGetReq';
+import type { RaceWeeklyDto } from './bindings/RaceWeeklyDto';
+import type { MemoryCandidatesListReq } from './bindings/MemoryCandidatesListReq';
+import type { MemoryCandidatesPage } from './bindings/MemoryCandidatesPage';
+import type { MemoryCandidateResolveReq } from './bindings/MemoryCandidateResolveReq';
+import type { MemoryResolveReceipt } from './bindings/MemoryResolveReceipt';
+import type { MemoryItemReq } from './bindings/MemoryItemReq';
+import type { MemoryItemView } from './bindings/MemoryItemView';
+import type { MemoryItemsListReq } from './bindings/MemoryItemsListReq';
+import type { MemoryItemsPage } from './bindings/MemoryItemsPage';
+import type { MemoryRetireReceipt } from './bindings/MemoryRetireReceipt';
+import type { MemoryRetireSuggestionsReq } from './bindings/MemoryRetireSuggestionsReq';
+import type { AstGrepProbeView } from './bindings/AstGrepProbeView';
+import type { RoutingSuggestionAcceptReq } from './bindings/RoutingSuggestionAcceptReq';
+import type { RoutingSuggestionAccepted } from './bindings/RoutingSuggestionAccepted';
+import type { MergeQueueApplyReq } from './bindings/MergeQueueApplyReq';
+import type { MergeQueueView } from './bindings/MergeQueueView';
+import type { MergeBatchReceipt } from './bindings/MergeBatchReceipt';
 import type { OrchCancelReq } from './bindings/OrchCancelReq';
 import type { OrchDecideReq } from './bindings/OrchDecideReq';
 import type { OrchExportReq } from './bindings/OrchExportReq';
@@ -55,6 +90,15 @@ import type { OrchInterruptReq } from './bindings/OrchInterruptReq';
 import type { OrchStartReq } from './bindings/OrchStartReq';
 import type { OrchStartRes } from './bindings/OrchStartRes';
 import type { OrchTriagePreviewReq } from './bindings/OrchTriagePreviewReq';
+import type { OrchWaitAndResumeReq } from './bindings/OrchWaitAndResumeReq';
+import type { EvalMetrics } from './bindings/EvalMetrics';
+import type { EvalReportReadReq } from './bindings/EvalReportReadReq';
+import type { EvalReportView } from './bindings/EvalReportView';
+import type { RunEventsPageReq } from './bindings/RunEventsPageReq';
+import type { RunEventsPageRes } from './bindings/RunEventsPageRes';
+export type { RunEventView } from './bindings/RunEventView';
+export type { EvalMetrics, EvalReportReadReq, EvalReportView };
+export type { OrchWaitAndResumeReq, RunEventsPageReq, RunEventsPageRes };
 import type { Page as WirePage } from './bindings/Page';
 import type { ProjectWorktreeDiscardReq } from './bindings/ProjectWorktreeDiscardReq';
 import type { ProjectWorktreeListReq } from './bindings/ProjectWorktreeListReq';
@@ -65,11 +109,16 @@ import type { ReviewConfig } from './bindings/ReviewConfig';
 import type { RoutePins } from './bindings/RoutePins';
 import type { SandboxArtifactReadReq } from './bindings/SandboxArtifactReadReq';
 import type { SandboxMergeReq } from './bindings/SandboxMergeReq';
+import type { SandboxMergePreviewReq } from './bindings/SandboxMergePreviewReq';
+import type { SandboxMergePreviewRes } from './bindings/SandboxMergePreviewRes';
+import type { SandboxMergeRecoverReq } from './bindings/SandboxMergeRecoverReq';
 import type { SandboxMergeRes } from './bindings/SandboxMergeRes';
 import type { SessionDetail as WireSessionDetail } from './bindings/SessionDetail';
 import type { SessionSummary as WireSessionSummary } from './bindings/SessionSummary';
 import type { Settings as BindingSettings } from './bindings/Settings';
 import type { SettingsUpdateReq as BindingSettingsUpdateReq } from './bindings/SettingsUpdateReq';
+import type { FeatureSettings } from './bindings/FeatureSettings';
+import type { EvidenceReportGetRes } from './bindings/EvidenceReportGetRes';
 import type { SpanToolEvent } from './bindings/SpanToolEvent';
 import type { SpanToolEventsReq } from './bindings/SpanToolEventsReq';
 import type { SpanView as BindingSpanView } from './bindings/SpanView';
@@ -93,22 +142,20 @@ import type { WorkflowCloneReq } from './bindings/WorkflowCloneReq';
 import type { WorkflowDeleteReq } from './bindings/WorkflowDeleteReq';
 import type { WorkflowGetReq } from './bindings/WorkflowGetReq';
 import type { WorkflowSaveReq } from './bindings/WorkflowSaveReq';
-import type { WorkflowTemplateSpec } from './bindings/WorkflowTemplateSpec';
 import type { PluginStatusView } from './bindings/PluginStatusView';
 import type { RemoteIsoGcReport } from './bindings/RemoteIsoGcReport';
 import type { RemoteIsoGcReq } from './bindings/RemoteIsoGcReq';
-import type { RemoteLegacySyncPauseReq } from './bindings/RemoteLegacySyncPauseReq';
 import type { RemoteRoutePreview } from './bindings/RemoteRoutePreview';
 import type { RemoteRoutePreviewReq } from './bindings/RemoteRoutePreviewReq';
-import type { RemoteTaskCancelReq } from './bindings/RemoteTaskCancelReq';
-import type { RemoteTaskDiff } from './bindings/RemoteTaskDiff';
-import type { RemoteTaskDiscardReport } from './bindings/RemoteTaskDiscardReport';
-import type { RemoteTaskDiscardReq } from './bindings/RemoteTaskDiscardReq';
-import type { RemoteTaskInspect } from './bindings/RemoteTaskInspect';
-import type { RemoteTaskMergeReq } from './bindings/RemoteTaskMergeReq';
-import type { RemoteTaskReq } from './bindings/RemoteTaskReq';
-import type { RemoteTaskReviewReq } from './bindings/RemoteTaskReviewReq';
-import type { RemoteTaskSummary } from './bindings/RemoteTaskSummary';
+import type { RemoteJobCancelReq } from './bindings/RemoteJobCancelReq';
+import type { RemoteJobDiff } from './bindings/RemoteJobDiff';
+import type { RemoteJobDiscardReport } from './bindings/RemoteJobDiscardReport';
+import type { RemoteJobDiscardReq } from './bindings/RemoteJobDiscardReq';
+import type { RemoteJobInspect } from './bindings/RemoteJobInspect';
+import type { RemoteJobMergeReq } from './bindings/RemoteJobMergeReq';
+import type { RemoteJobReq } from './bindings/RemoteJobReq';
+import type { RemoteJobReviewReq } from './bindings/RemoteJobReviewReq';
+import type { RemoteJobSummary } from './bindings/RemoteJobSummary';
 import type { RouteEntryView as BindingRouteEntryView } from './bindings/RouteEntryView';
 import type { RunnerKind } from './bindings/RunnerKind';
 import type { DeviceAddSshReq } from './bindings/DeviceAddSshReq';
@@ -117,6 +164,31 @@ import type { DeviceRemoveReq } from './bindings/DeviceRemoveReq';
 import type { DeviceView } from './bindings/DeviceView';
 import type { LocalShareStatus } from './bindings/LocalShareStatus';
 import type { LocalShareToggleReq } from './bindings/LocalShareToggleReq';
+import type { ConfirmGate } from './bindings/ConfirmGate';
+import type { SlotSeatsSetReq } from './bindings/SlotSeatsSetReq';
+import type { SlotSeatsView } from './bindings/SlotSeatsView';
+import type { LegacyRefPreview } from './bindings/LegacyRefPreview';
+import type { LegacyRefsCleanupReport } from './bindings/LegacyRefsCleanupReport';
+import type { LegacyRefsCleanupReq } from './bindings/LegacyRefsCleanupReq';
+import type { LegacyRefsPreviewReq } from './bindings/LegacyRefsPreviewReq';
+import type { LegacyRefTarget } from './bindings/LegacyRefTarget';
+import type { CardVerificationView } from './bindings/CardVerificationView';
+import type { CardVerificationsListReq } from './bindings/CardVerificationsListReq';
+import type { CardVerifyOverrideReq } from './bindings/CardVerifyOverrideReq';
+import type { CardWorktreeView } from './bindings/CardWorktreeView';
+import type { CardWorktreesListReq } from './bindings/CardWorktreesListReq';
+import type { ExeCapsEntry } from './bindings/ExeCapsEntry';
+import type { ExeCapsList } from './bindings/ExeCapsList';
+import type { ExeCapsProbeReq } from './bindings/ExeCapsProbeReq';
+import type { SeatNetworkSetReq } from './bindings/SeatNetworkSetReq';
+import type { SeatNetworkView } from './bindings/SeatNetworkView';
+import type { SeatRef as BindingSeatRef } from './bindings/SeatRef';
+import type { HarnessDecisionReq } from './bindings/HarnessDecisionReq';
+import type { HarvestFindingView } from './bindings/HarvestFindingView';
+import type { HarvestFindingsListReq } from './bindings/HarvestFindingsListReq';
+import type { VerifyProfileGetReq } from './bindings/VerifyProfileGetReq';
+import type { VerifyProfileView } from './bindings/VerifyProfileView';
+import type { WorkflowTemplateDocument } from './bindings/WorkflowTemplateDocument';
 
 /* ════════════════════════════ M2 DTO（直接重新导出 bindings） ════════════════════════════ */
 
@@ -161,6 +233,8 @@ export type { OrchStartRes } from './bindings/OrchStartRes';
 export type { OrchGetReq } from './bindings/OrchGetReq';
 export type { OrchDecideReq } from './bindings/OrchDecideReq';
 export type { OrchDecideOptions } from './bindings/OrchDecideOptions';
+export type { ConfirmGate } from './bindings/ConfirmGate';
+export type { ConfirmReason } from './bindings/ConfirmReason';
 export type { OrchCancelReq } from './bindings/OrchCancelReq';
 export type { StepView } from './bindings/StepView';
 export type { ReviewPoint } from './bindings/ReviewPoint';
@@ -187,33 +261,16 @@ export type { GroupPattern } from './bindings/GroupPattern';
 export type { ConcurrencySeries } from './bindings/ConcurrencySeries';
 export type { StepPoint } from './bindings/StepPoint';
 export type { ShapeCounts } from './bindings/ShapeCounts';
-// 沙箱与 N4（含 #34 bridge_task_discard）
+// 沙箱与隔离引用（远端隔离引用的盘点 / 清理走中立 remote_iso_gc / remote_job_discard）
 export type { SandboxArtifactReadReq } from './bindings/SandboxArtifactReadReq';
-export type { BridgeIsoGcReq } from './bindings/BridgeIsoGcReq';
-export type { BridgeIsoGcConfirmation } from './bindings/BridgeIsoGcConfirmation';
-export type { BridgeIsoGcReport } from './bindings/BridgeIsoGcReport';
-export type { BridgeLegacySyncPauseReq } from './bindings/BridgeLegacySyncPauseReq';
-export type { BridgeReviewDecision } from './bindings/BridgeReviewDecision';
-export type { BridgeRouteCandidate } from './bindings/BridgeRouteCandidate';
-export type { BridgeRoutePreview } from './bindings/BridgeRoutePreview';
-export type { BridgeRoutePreviewReq } from './bindings/BridgeRoutePreviewReq';
-export type { BridgeTaskDiff } from './bindings/BridgeTaskDiff';
-export type { BridgeTaskInspect } from './bindings/BridgeTaskInspect';
-export type { BridgeTaskReq } from './bindings/BridgeTaskReq';
-export type { BridgeTaskReviewReq } from './bindings/BridgeTaskReviewReq';
-export type { BridgeTaskSummary } from './bindings/BridgeTaskSummary';
 export type { IsoRefView } from './bindings/IsoRefView';
 export type { IsoRefState } from './bindings/IsoRefState';
 export type { IsoRefOrigin } from './bindings/IsoRefOrigin';
-export type { BridgeDiscardTarget } from './bindings/BridgeDiscardTarget';
-export type { BridgeTaskDiscardReq } from './bindings/BridgeTaskDiscardReq';
-export type { BridgeTaskDiscardReport } from './bindings/BridgeTaskDiscardReport';
-export type { BridgeTaskDiscardSkip } from './bindings/BridgeTaskDiscardSkip';
 export type { WriteIsolationMode } from './bindings/WriteIsolationMode';
 export type {
-  BridgeTaskMergeReq,
   ProjectWorktreeDiscardReq, ProjectWorktreeListReq, ProjectWorktreeView,
   ProjectWriteLockStatus, ProjectWriteLockStatusReq, SandboxMergeReq, SandboxMergeRes,
+  SandboxMergePreviewReq, SandboxMergePreviewRes, SandboxMergeRecoverReq,
 };
 // V1.1 · 策略引擎 / 授权账本 / 声明式 CLI 驱动 / 发送前预检（直接重新导出 bindings）
 export type { ConsentScope } from './bindings/ConsentScope';
@@ -222,6 +279,11 @@ export type { ConsentGetReq } from './bindings/ConsentGetReq';
 export type { ConsentGrantReq } from './bindings/ConsentGrantReq';
 export type { PolicyPresetId } from './bindings/PolicyPresetId';
 export type { PolicyRules } from './bindings/PolicyRules';
+export type { DeviceScope } from './bindings/DeviceScope';
+export type { PlacementEffect } from './bindings/PlacementEffect';
+export type { PlacementRule } from './bindings/PlacementRule';
+export type { PlacementSelector } from './bindings/PlacementSelector';
+export type { RuleOrigin } from './bindings/RuleOrigin';
 export type { PolicyProfile } from './bindings/PolicyProfile';
 export type { PolicyUpdateReq } from './bindings/PolicyUpdateReq';
 export type { DriverSource } from './bindings/DriverSource';
@@ -262,16 +324,71 @@ export type { WorkflowGetReq, WorkflowSaveReq, WorkflowCloneReq, WorkflowDeleteR
 export type { PluginState } from './bindings/PluginState';
 export type { TransportCapabilities } from './bindings/TransportCapabilities';
 export type { NodeCapabilities } from './bindings/NodeCapabilities';
-export type { RemoteTaskDiscardSkip } from './bindings/RemoteTaskDiscardSkip';
+export type { RemoteJobDiscardSkip } from './bindings/RemoteJobDiscardSkip';
 export type { RemoteDiscardTarget } from './bindings/RemoteDiscardTarget';
 export type { RemoteIsoGcConfirmation } from './bindings/RemoteIsoGcConfirmation';
 export type { RemoteRouteCandidate } from './bindings/RemoteRouteCandidate';
 export type { RemoteReviewDecision } from './bindings/RemoteReviewDecision';
 export type {
-  PluginStatusView, RemoteIsoGcReport, RemoteIsoGcReq, RemoteLegacySyncPauseReq, RemoteRoutePreview,
-  RemoteRoutePreviewReq, RemoteTaskCancelReq, RemoteTaskDiff, RemoteTaskDiscardReport, RemoteTaskDiscardReq,
-  RemoteTaskInspect, RemoteTaskMergeReq, RemoteTaskReq, RemoteTaskReviewReq, RemoteTaskSummary, RunnerKind,
+  PluginStatusView, RemoteIsoGcReport, RemoteIsoGcReq, RemoteRoutePreview,
+  RemoteRoutePreviewReq, RemoteJobCancelReq, RemoteJobDiff, RemoteJobDiscardReport, RemoteJobDiscardReq,
+  RemoteJobInspect, RemoteJobMergeReq, RemoteJobReq, RemoteJobReviewReq, RemoteJobSummary, RunnerKind,
 };
+// M1-B05 · UD-10 遗留隔离引用两步清理（legacy_refs_preview → legacy_refs_cleanup；标准 { req } 命令）
+export type {
+  LegacyRefPreview, LegacyRefsCleanupReport, LegacyRefsCleanupReq, LegacyRefsPreviewReq, LegacyRefTarget,
+};
+// M1-B06 · 槽位 / 席位与验证状态（SpanView.slot / seat、TaskCardView.verifyState 等增量字段）
+export type { Slot } from './bindings/Slot';
+export type { VerifyMode } from './bindings/VerifyMode';
+export type { VerifyState } from './bindings/VerifyState';
+// M1-B10 · 六槽位 / 执行席位 / 可执行文件能力（exe_caps_*；RouteEntryView.slot / seat / adjustments）
+export type { WorkflowSlot } from './bindings/WorkflowSlot';
+export type { ExecutionSeat } from './bindings/ExecutionSeat';
+export type { SeatRef } from './bindings/SeatRef';
+// BE-N4 · 槽位席位全量配置（slot_seats_get / slot_seats_set；CAS revision + 两段确认）
+export type { SlotSeats } from './bindings/SlotSeats';
+export type { SlotSeatIssue } from './bindings/SlotSeatIssue';
+export type { SlotSeatsEntryView } from './bindings/SlotSeatsEntryView';
+export type { SlotSeatsSetReq, SlotSeatsView };
+export type { RouteAdjustment } from './bindings/RouteAdjustment';
+export type { DataDrivenMode } from './bindings/DataDrivenMode';
+export type { RoutingSuggestionAcceptReq, RoutingSuggestionAccepted };
+export type { UnavailableReason } from './bindings/UnavailableReason';
+export type { ExeCaps } from './bindings/ExeCaps';
+export type { ExeCapsProbeKind } from './bindings/ExeCapsProbeKind';
+export type { Verified } from './bindings/Verified';
+export type { VerifiedBy } from './bindings/VerifiedBy';
+export type { SandboxCap } from './bindings/SandboxCap';
+export type { LaunchKind } from './bindings/LaunchKind';
+export type { PromptDelivery } from './bindings/PromptDelivery';
+export type { ModelFamilyKey } from './bindings/ModelFamilyKey';
+export type { Persona } from './bindings/Persona';
+export type { ExeCapsEntry, ExeCapsList, ExeCapsProbeReq };
+// V1.2 BE-N5 · 席位级联网策略（seat_network_get / seat_network_set；enforcement 由后端按载体实时判定，none = 不受控）
+export type { NetworkLevel } from './bindings/NetworkLevel';
+export type { NetworkEnforcement } from './bindings/NetworkEnforcement';
+export type { SeatNetworkSetReq, SeatNetworkView };
+/** seat_network_get 的 Tauri 参数：Rust 形参为 `seat: SeatRef`（顶层参数，不包一层 `req`）。 */
+export interface SeatNetworkGetReq {
+  seat: BindingSeatRef;
+}
+// M1-B11 · 卡级验证 / 收割发现 / 卡级工作树 / 模板级多模型独立性（verify_* / card_* / harvest_*）
+export type { SmdpConfig } from './bindings/SmdpConfig';
+export type { SmdpView } from './bindings/SmdpView';
+export type { SmdpMode } from './bindings/SmdpMode';
+export type { SmdpLayer } from './bindings/SmdpLayer';
+export type { SmdpIndependenceEvent } from './bindings/SmdpIndependenceEvent';
+export type { WorkflowSaveTemplate } from './bindings/WorkflowSaveTemplate';
+export type {
+  CardVerificationView, CardVerificationsListReq, CardVerifyOverrideReq, CardWorktreeView, CardWorktreesListReq,
+  HarnessDecisionReq, HarvestFindingView, HarvestFindingsListReq, VerifyProfileGetReq, VerifyProfileView,
+  WorkflowTemplateDocument,
+};
+// M1-B14 · 上下文 MCP 注入（DriverSpec.mcpInjection / ContextConfig）
+export type { McpInjection } from './bindings/McpInjection';
+export type { ContextConfig } from './bindings/ContextConfig';
+export type { ContextMcpConfig } from './bindings/ContextMcpConfig';
 // V1.2 · 跨端算力设备与本机算力共享（device_* / local_share_*；直接重新导出 bindings）
 export type { DeviceEndpoint } from './bindings/DeviceEndpoint';
 export type { NodeDriverProbeResult } from './bindings/NodeDriverProbeResult';
@@ -283,9 +400,11 @@ export type {
 export type {
   BindingSpanView as WireSpanView,
   BindingTurnView as WireTurnView,
-  BindingSettings as WireSettings,
   WireSessionDetail,
 };
+
+// The legacy mock seed predates M4. WireCommandMap still requires the full response.
+export type WireSettings = WithOptional<BindingSettings, 'features'>;
 
 /* ════════════════════════════ 基础枚举 ════════════════════════════ */
 
@@ -319,11 +438,11 @@ export function isActiveSpanState(state: SpanState): boolean {
   return state === 'queued' || state === 'running' || state === 'waiting_user';
 }
 
-/** `bridge_task_cancel` 只允许用于 remoteState 属于此集合的 span（定稿 §6.3 #24）。 */
+/** `remote_job_cancel` 只允许用于 remoteState 属于此集合的 span（定稿 §6.3 #24）。 */
 export const REMOTE_CANCELLABLE_STATES: ReadonlySet<string> = new Set(['unknown', 'created', 'running']);
 
 export const LIMITS = {
-  /** 与 sync-console 128k 对齐（V-13）。 */
+  /** 与远端传输的 128k 提示上限对齐（V-13）。 */
   maxPromptBytes: 131072,
   historyMaxTurns: 6,
   historyMaxBytes: 24576,
@@ -343,8 +462,8 @@ export const LIMITS = {
   decisionNoteMaxChars: 2000,
 } as const;
 
-/** `project_update.bridgeProjectId` 格式（定稿 §4.4.6）。 */
-export const BRIDGE_PROJECT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+/** `project_update.remoteProjectId` 格式（定稿 §4.4.6）。 */
+export const REMOTE_PROJECT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 /* ════════════════════════════ 编排辅助（运行时常量；类型均来自 bindings） ════════════════════════════ */
 
@@ -400,7 +519,7 @@ export function defaultRoutePins(): RoutePins {
  */
 export const BUILTIN_WORKFLOW_ID = 'builtin-layout-design';
 
-/* ════════════════════════════ 错误码（44） ════════════════════════════ */
+/* ════════════════════════════ 错误码（69） ════════════════════════════ */
 
 /** 后端 error.rs ErrorCode 的序列化名（= bindings/ErrorCode.ts）。 */
 export type ErrorCode = BindingErrorCode;
@@ -435,15 +554,11 @@ export const ERROR_CODES = [
   'PROJECT_ALREADY_REGISTERED',
   'PATH_OUTSIDE_PROJECT',
   'FILE_TOO_LARGE',
-  // 定稿 §6.6 新增 · 9 个
+  // 定稿 §6.6 新增（M1-UD-11：远端链路错误码统一为 REMOTE_ 前缀；远端人工确认并入 CONFIRMATION_REQUIRED）
   'EXECUTABLE_DISABLED',
-  'LOCAL_ANTHROPIC_FORBIDDEN',
-  'BRIDGE_UNAVAILABLE',
-  'BRIDGE_AUTH_FAILED',
-  'BRIDGE_PROJECT_UNMAPPED',
-  'BRIDGE_CONFIRM_REQUIRED',
-  'BRIDGE_RESULT_UNKNOWN',
-  'BRIDGE_TASK_FAILED',
+  'REMOTE_UNAVAILABLE',
+  'REMOTE_AUTH_FAILED',
+  'REMOTE_RESULT_UNKNOWN',
   'REMOTE_NODE_OFFLINE',
   // M2 §0.5 新增 · 5 个（38–42）
   'ORCH_INVALID_TRANSITION',
@@ -454,12 +569,42 @@ export const ERROR_CODES = [
   'INTERRUPT_GUARD_TRIGGERED',
   'PROJECT_WRITE_LOCKED',
   'MERGE_CONFLICT',
+  'PLACEMENT_RULE_DENIED',
+  'CONFIRMATION_REQUIRED',
+  'CONFIRM_DIGEST_MISMATCH',
+  'GUARD_FORBIDDEN',
+  'IDEMPOTENCY_CONFLICT',
+  'SANDBOX_MERGE_STALE',
+  'SANDBOX_MERGE_DUPLICATE',
+  // M1-B06 · 验证 / 收割 / 工作树供给 / 上下文包 / 协议版本 / 能力核验 · 7 个
+  'VERIFY_FAILED',
+  'VERIFY_UNTRUSTED',
+  'HARVEST_INTEGRITY_VIOLATION',
+  'WORKTREE_PROVISION_FAILED',
+  'CONTEXT_BUNDLE_INCOMPLETE',
+  'CNP_VERSION_UNSUPPORTED',
+  'CAPABILITY_UNVERIFIED',
+  // M2 Companion
+  'PROTOCOL_VERSION',
+  'DEVICE_NOT_PROVISIONED',
+  'DEVICE_REVOKED',
+  'SESSION_EXPIRED',
+  'SIGNATURE_INVALID',
+  'REQUEST_EXPIRED',
+  'REQUEST_REPLAYED',
+  'RUN_STATE_STALE',
+  'ROLLBACK_TARGET_DRIFTED',
+  'SHADOW_MISSING',
+  'WEBAUTHN_ALG_UNSUPPORTED',
+  'RATE_LIMITED',
+  'MERGE_QUEUED',
+  'LEGACY',
 ] as const satisfies readonly ErrorCode[];
 
-/** 编译期断言：ERROR_CODES 覆盖 bindings 的全部 45 个错误码（缺一个即类型错误）。 */
+/** Compile-time check against the 69 generated error codes. */
 export const ERROR_CODES_EXHAUSTIVE: [
   Exclude<ErrorCode, (typeof ERROR_CODES)[number]>, typeof ERROR_CODES.length,
-] extends [never, 45] ? true : never = true;
+] extends [never, 69] ? true : never = true;
 
 /** 后端 `AppError` 的序列化形状（CP §6.4；= bindings/AppErrorPayload.ts）。 */
 export type AppErrorPayload = BindingAppErrorPayload;
@@ -483,7 +628,14 @@ export interface AppInfo {
  * 设置（bindings/Settings.ts 派生）。M2 增量 review / routeMode / routePins 读取时缺失取默认值
  * （defaultReviewConfig() / DEFAULT_ROUTE_MODE / defaultRoutePins()）。
  */
-export type Settings = WithOptional<BindingSettings, 'review' | 'routeMode' | 'routePins' | 'writeIsolation'>;
+export type Settings = WithOptional<BindingSettings, 'review' | 'routeMode' | 'routePins' | 'writeIsolation' | 'features'>;
+export type { FeatureSettings };
+export type { EvidenceReportGetRes };
+export type { EvidenceReportView } from './bindings/EvidenceReportView';
+export type { AstGrepSource } from './bindings/AstGrepSource';
+export type { EvidenceReportSetting } from './bindings/EvidenceReportSetting';
+export type { RoutingLearningMode } from './bindings/RoutingLearningMode';
+export type { RoutingLearningSetting } from './bindings/RoutingLearningSetting';
 
 export interface Project {
   id: string;
@@ -492,8 +644,8 @@ export interface Project {
   uiCollapsed: boolean;
   sortOrder: number;
   createdAt: number;
-  /** sync-console 项目 ID（P-17 自动映射或手动关联）；本机运行不使用。 */
-  bridgeProjectId: string | null;
+  /** 远端项目 ID（P-17 自动映射或手动关联）；本机运行不使用。 */
+  remoteProjectId: string | null;
 }
 
 /** `project_files` 的条目形状。 */
@@ -590,7 +742,7 @@ export interface AliasEffortView {
   cliModel: string | null;
   verified: VerifiedLevel;
   verifiedAt: string | null;
-  /** 证据路径，如 'local'、'mac-bridge@mac-1'。 */
+  /** 证据路径，如 'local'、'<传输>@<节点>'。 */
   verifiedVia: string | null;
 }
 
@@ -629,9 +781,8 @@ export interface ExecutableView extends Pick<import('./bindings/ExecutableView')
   display: string;
   enabled: boolean;
   localEnabled: boolean;
-  /** 例如 'U-01'。 */
+  /** 例如策略锁定代号（内部代号只在开发者模式中显示）。 */
   localDisabledReason: string | null;
-  bridgeAgent: string | null;
   supportsProviders: string[];
 }
 
@@ -642,7 +793,6 @@ export interface NodeConfigView {
   enabled: boolean;
   providers: string[];
   agents: string[];
-  bridgeNode: string | null;
 }
 
 export interface RunnerView {
@@ -651,14 +801,7 @@ export interface RunnerView {
   enabled: boolean;
 }
 
-export interface AliasPolicies {
-  /** U-01 总开关，默认 false。 */
-  allowLocalAnthropic: boolean;
-  envStripPatterns: string[];
-  envStripNames: string[];
-}
-
-export interface AliasSnapshot extends Pick<import('./bindings/AliasSnapshot').AliasSnapshot, 'bridgeFallbackAuto'> {
+export interface AliasSnapshot extends Pick<import('./bindings/AliasSnapshot').AliasSnapshot, 'remoteFallbackAuto' | 'policies'> {
   schemaVersion: string;
   revision: string;
   sourcePath: string;
@@ -666,7 +809,6 @@ export interface AliasSnapshot extends Pick<import('./bindings/AliasSnapshot').A
   loadedAt: number;
   /** 最近一次加载 / 重载的校验问题（error 时保留上一版快照）。 */
   issues: AliasIssue[];
-  policies: AliasPolicies;
   limits: {
     maxPromptBytes: number;
     defaultTimeoutSec: number;
@@ -683,7 +825,7 @@ export interface AliasSnapshot extends Pick<import('./bindings/AliasSnapshot').A
 export interface CommandPreview {
   program: string;
   resolvedPath: string | null;
-  /** 运行期占位符显示为 `<promptFile>`、`<bridgeProject>`。 */
+  /** 运行期占位符显示为 `<promptFile>`、`<remoteProject>`。 */
   args: string[];
   promptDelivery: string;
   envRemoved: string[];
@@ -705,7 +847,7 @@ export interface CliStatus {
   detail: string | null;
   /** 定稿 §6.5 新增：本机是否允许拉起该 CLI。 */
   localEnabled: boolean;
-  /** 定稿 §6.5 新增：例如 'U-01'。 */
+  /** 定稿 §6.5 新增：例如策略锁定代号。 */
   disabledReason: string | null;
 }
 
@@ -737,7 +879,7 @@ export interface NodeStatus extends Pick<import('./bindings/NodeStatus').NodeSta
   detail: string | null;
 }
 
-/** 归一化 Agent 事件（CP §5.4 + 定稿 §6.1 的 RemoteTask），以 `kind` 作为判别字段。 */
+/** 归一化 Agent 事件（CP §5.4 + 定稿 §6.1 的 RemoteJob），以 `kind` 作为判别字段。 */
 export type { AgentEventDto } from './bindings/AgentEventDto';
 
 /* ════════════════════════════ 命令请求 / 响应 ════════════════════════════ */
@@ -759,8 +901,8 @@ export interface ProjectUpdateReq {
   name?: string;
   uiCollapsed?: boolean;
   sortOrder?: number;
-  /** 定稿 §6.3 #7 新增；null 表示清除关联。格式见 BRIDGE_PROJECT_ID_RE。 */
-  bridgeProjectId?: string | null;
+  /** 定稿 §6.3 #7 新增；null 表示清除关联。格式见 REMOTE_PROJECT_ID_RE。 */
+  remoteProjectId?: string | null;
 }
 
 export interface ProjectUnregisterReq {
@@ -799,7 +941,7 @@ export interface RunTarget {
   role: Role;
   alias?: string;
   effort?: Effort;
-  /** Claude 只允许选择远端 Mac 节点（U-01）。 */
+  /** 策略不允许本机运行时，Claude 只允许选择远端节点。 */
   node?: string;
 }
 
@@ -808,6 +950,8 @@ export interface RunStartReq {
   prompt: string;
   refs: string[];
   target: RunTarget;
+  /** M1-B06 PlacementConfirm：首次调用返回 CONFIRMATION_REQUIRED 挑战后，用户确认的门票原样回传（= bindings/RunStartReq.ts）。 */
+  confirm?: ConfirmGate;
 }
 
 export interface RunStartRes {
@@ -853,23 +997,51 @@ export interface AliasesPreviewReq {
 
 export interface CliProbeReq {
   live: boolean;
-  /** 可以包含 'mac-bridge'；被动探针永不包含本机禁用的 CLI（U-01）。 */
+  /** 可以包含远端传输的可执行项；被动探针永不包含策略禁用的本机 CLI。 */
   executables?: string[];
+  /** M1-B06 PlacementConfirm：放置规则要求确认时回传的确认门票（= bindings/CliProbeReq.ts）。 */
+  confirm?: ConfirmGate;
 }
 
-export interface BridgeTaskCancelReq {
-  spanId: string;
-}
-
-/* ════════════════════════════ Commands（47） ════════════════════════════ */
+/* ════════════════════════════ Commands（123） ════════════════════════════ */
 
 export type { AuditLogQueryReq, AuditLogQueryRes, OrchExportReq, OrchExportRes, OrchInterruptReq };
+export type { ApprovalAuditListReq, ApprovalAuditRecord, AuditChainReport };
+export type {
+  CompanionDeviceUpdateReq, CompanionGatewaySetReq, CompanionPairBeginRes, CompanionPairConfirmReq,
+  CompanionRevokeReq, CompanionSessionInfo, CompanionSettingsSetReq, CompanionStatus,
+  InboxListReq, InboxListResult, MergeRollbackReq,
+  MergeQueueGetReq, MergeQueueApplyReq, MergeQueueView, MergeBatchReceipt,
+  RaceStartReq, RaceStarted, RaceScheduleView, RaceScheduleListReq, RaceScheduleUpsertReq,
+  RaceScheduleConsentReq, RaceScheduleSetStateReq, RaceScheduleFiresReq, RaceScheduleFiresRes,
+  RaceReportGetReq, RaceReportGetResult, RaceWeeklyGetReq, RaceWeeklyDto,
+  MemoryCandidatesListReq, MemoryCandidatesPage, MemoryCandidateResolveReq, MemoryResolveReceipt,
+  MemoryItemReq, MemoryItemView, MemoryItemsListReq, MemoryItemsPage, MemoryRetireReceipt, MemoryRetireSuggestionsReq,
+  AstGrepProbeView,
+};
+export type { BundledAstGrep } from './bindings/BundledAstGrep';
+export type { ExternalAstGrep } from './bindings/ExternalAstGrep';
+export type { MemoryCandidateKind } from './bindings/MemoryCandidateKind';
+export type { MemoryCandidateView } from './bindings/MemoryCandidateView';
+export type { MemoryCaptureFailureView } from './bindings/MemoryCaptureFailureView';
+export type { MemoryScope } from './bindings/MemoryScope';
+export type { MemorySyncState } from './bindings/MemorySyncState';
+export type { MemoryBlockState } from './bindings/MemoryBlockState';
+export type { MemoryBlockView } from './bindings/MemoryBlockView';
+export type { MemoryItemState } from './bindings/MemoryItemState';
+export type { RaceReportDto } from './bindings/RaceReportDto';
+export type { RaceSpecDto } from './bindings/RaceSpecDto';
+export type { RaceScheduleFireView } from './bindings/RaceScheduleFireView';
+export type { BudgetLimitsV2 } from './bindings/BudgetLimitsV2';
+export type { AdversarialSpec } from './bindings/AdversarialSpec';
+export type { RaceSeat } from './bindings/RaceSeat';
+export type { RaceRefresh } from './bindings/RaceRefresh';
 export type { AuditLogView } from './bindings/AuditLogView';
 export type { InterruptScope } from './bindings/InterruptScope';
 
 /**
  * 中立远端任务命令（`remote_*`）的请求：Rust 签名为 `(transport_id: String, req: T)`，client.ts 把该对象原样作为
- * Tauri invoke 参数（`{ transportId, req }`）；其余带参命令仍包装为 `{ req }`。
+ * Tauri invoke 参数（`{ transportId, req }`）；cli_state_import 和 trace_* 也直接传原始参数。
  */
 export interface RemoteReq<T> {
   transportId: string;
@@ -910,25 +1082,44 @@ export interface CommandMap {
   driver_upsert: { req: DriverUpsertReq; res: CustomDriver };
   driver_delete: { req: DriverDeleteReq; res: void };
   driver_probe: { req: DriverProbeReq; res: DriverProbeResult };
+  // M1-B10 · 可执行文件能力（lib.rs 中紧随 driver_probe；exe_caps_list 无参）
+  exe_caps_list: { req: void; res: ExeCapsList };
+  exe_caps_probe: { req: ExeCapsProbeReq; res: ExeCapsEntry };
+  // BE-N2 · 槽位席位（lib.rs 中紧随 exe_caps_probe；始终返回 6 个槽位，SET 全量替换，省略的槽位恢复自动路由）
+  slot_seats_get: { req: void; res: SlotSeatsView };
+  slot_seats_set: { req: SlotSeatsSetReq; res: SlotSeatsView };
+  // V1.2 BE-N5 · 席位级联网策略（lib.rs 中位于 slot_seats_set 之后、preflight_check 之前；seat_network_get 直传顶层 { seat }）
+  seat_network_get: { req: SeatNetworkGetReq; res: SeatNetworkView };
+  seat_network_set: { req: SeatNetworkSetReq; res: SeatNetworkView };
   preflight_check: { req: PreflightReq; res: PreflightReport };
-  // V1.1 · 开放式自定义编排模板（lib.rs 中紧随 preflight_check 注册）
-  workflow_list: { req: void; res: WorkflowTemplateSpec[] };
-  workflow_get: { req: WorkflowGetReq; res: WorkflowTemplateSpec };
-  workflow_save: { req: WorkflowSaveReq; res: WorkflowTemplateSpec };
-  workflow_clone: { req: WorkflowCloneReq; res: WorkflowTemplateSpec };
+  // V1.1 · 开放式自定义编排模板（lib.rs 中紧随 preflight_check 注册；M1-B11 起返回带 smdp 的模板文档）
+  workflow_list: { req: void; res: WorkflowTemplateDocument[] };
+  workflow_get: { req: WorkflowGetReq; res: WorkflowTemplateDocument };
+  workflow_save: { req: WorkflowSaveReq; res: WorkflowTemplateDocument };
+  workflow_clone: { req: WorkflowCloneReq; res: WorkflowTemplateDocument };
   workflow_delete: { req: WorkflowDeleteReq; res: void };
+  // M1-B11 · 卡级验证 / 收割发现 / 卡级工作树（lib.rs 中紧随 workflow_delete）
+  verify_profile_get: { req: VerifyProfileGetReq; res: VerifyProfileView | null };
+  verify_profile_trust: { req: HarnessDecisionReq; res: OrchestrationRunView };
+  card_verifications_list: { req: CardVerificationsListReq; res: CardVerificationView[] };
+  card_verify_override: { req: CardVerifyOverrideReq; res: void };
+  harvest_findings_list: { req: HarvestFindingsListReq; res: HarvestFindingView[] };
+  harvest_findings_accept: { req: HarnessDecisionReq; res: OrchestrationRunView };
+  card_worktrees_list: { req: CardWorktreesListReq; res: CardWorktreeView[] };
   // V1.2 · 外部传输插件状态 + 9 个中立远端任务命令（Rust 形参为 `(transport_id, req)`，见 RemoteReq）
   plugin_list: { req: void; res: PluginStatusView[] };
-  remote_task_inspect: { req: RemoteReq<RemoteTaskReq>; res: RemoteTaskInspect };
-  remote_task_diff: { req: RemoteReq<RemoteTaskReq>; res: RemoteTaskDiff };
-  remote_task_review: { req: RemoteReq<RemoteTaskReviewReq>; res: RemoteTaskSummary };
-  remote_task_merge: { req: RemoteReq<RemoteTaskMergeReq>; res: RemoteTaskSummary };
-  remote_task_discard: { req: RemoteReq<RemoteTaskDiscardReq>; res: RemoteTaskDiscardReport };
-  remote_task_cancel: { req: RemoteReq<RemoteTaskCancelReq>; res: void };
+  remote_job_inspect: { req: RemoteReq<RemoteJobReq>; res: RemoteJobInspect };
+  remote_job_diff: { req: RemoteReq<RemoteJobReq>; res: RemoteJobDiff };
+  remote_job_review: { req: RemoteReq<RemoteJobReviewReq>; res: RemoteJobSummary };
+  remote_job_merge: { req: RemoteReq<RemoteJobMergeReq>; res: RemoteJobSummary };
+  remote_job_discard: { req: RemoteReq<RemoteJobDiscardReq>; res: RemoteJobDiscardReport };
+  remote_job_cancel: { req: RemoteReq<RemoteJobCancelReq>; res: void };
   remote_route_preview: { req: RemoteReq<RemoteRoutePreviewReq>; res: RemoteRoutePreview };
-  remote_legacy_sync_pause: { req: RemoteReq<RemoteLegacySyncPauseReq>; res: void };
   remote_iso_gc: { req: RemoteReq<RemoteIsoGcReq>; res: RemoteIsoGcReport };
-  // V1.2 · 跨端算力设备 + 本机算力共享（lib.rs 中紧随 remote_iso_gc；均为标准 { req } / 无参形式）
+  // M1-B05 · UD-10 遗留隔离引用两步清理（lib.rs 中紧随 remote_iso_gc；标准 { req } 形式，与传输无关）
+  legacy_refs_preview: { req: LegacyRefsPreviewReq; res: LegacyRefPreview[] };
+  legacy_refs_cleanup: { req: LegacyRefsCleanupReq; res: LegacyRefsCleanupReport };
+  // V1.2 · 跨端算力设备 + 本机算力共享（lib.rs 中紧随 legacy_refs_cleanup；均为标准 { req } / 无参形式）
   device_list: { req: void; res: DeviceView[] };
   device_add_ssh: { req: DeviceAddSshReq; res: DeviceView };
   device_pair_lan: { req: DevicePairLanReq; res: DeviceView };
@@ -936,7 +1127,6 @@ export interface CommandMap {
   local_share_status: { req: void; res: LocalShareStatus };
   local_share_toggle: { req: LocalShareToggleReq; res: LocalShareStatus };
   node_status: { req: void; res: NodeStatus[] };
-  bridge_task_cancel: { req: BridgeTaskCancelReq; res: void };
   // 25–34 · M2（G0-M2）
   orch_triage_preview: { req: OrchTriagePreviewReq; res: TriagePreview };
   orch_start: { req: OrchStartReq; res: OrchStartRes };
@@ -946,23 +1136,55 @@ export interface CommandMap {
   span_tool_events: { req: SpanToolEventsReq; res: Page<SpanToolEvent> };
   board_snapshot: { req: BoardSnapshotReq; res: WorkBoardSnapshot };
   sandbox_artifact_read: { req: SandboxArtifactReadReq; res: ArtifactContent };
-  bridge_iso_gc: { req: BridgeIsoGcReq; res: BridgeIsoGcReport };
-  bridge_task_discard: { req: BridgeTaskDiscardReq; res: BridgeTaskDiscardReport };
-  // 35–39 · M3
-  bridge_task_inspect: { req: BridgeTaskReq; res: BridgeTaskInspect };
-  bridge_task_diff: { req: BridgeTaskReq; res: BridgeTaskDiff };
-  bridge_route_preview: { req: BridgeRoutePreviewReq; res: BridgeRoutePreview };
-  bridge_task_review: { req: BridgeTaskReviewReq; res: BridgeTaskSummary };
-  bridge_legacy_sync_pause: { req: BridgeLegacySyncPauseReq; res: void };
-  // 40–47 · M4
+  // M4
   orch_interrupt: { req: OrchInterruptReq; res: void };
   audit_logs_query: { req: AuditLogQueryReq; res: AuditLogQueryRes };
+  approval_audit_list: { req: ApprovalAuditListReq; res: ApprovalAuditRecord[] };
+  approval_audit_verify: { req: void; res: AuditChainReport };
   orch_export_bundle: { req: OrchExportReq; res: OrchExportRes };
   project_write_lock_status: { req: ProjectWriteLockStatusReq; res: ProjectWriteLockStatus };
   project_worktree_list: { req: ProjectWorktreeListReq; res: ProjectWorktreeView[] };
   project_worktree_discard: { req: ProjectWorktreeDiscardReq; res: void };
   sandbox_merge_outputs: { req: SandboxMergeReq; res: SandboxMergeRes };
-  bridge_task_merge: { req: BridgeTaskMergeReq; res: BridgeTaskSummary };
+  sandbox_merge_preview: { req: SandboxMergePreviewReq; res: SandboxMergePreviewRes };
+  sandbox_merge_recover: { req: SandboxMergeRecoverReq; res: void };
+  companion_status: { req: void; res: CompanionStatus };
+  companion_gateway_set: { req: CompanionGatewaySetReq; res: void };
+  companion_settings_set: { req: CompanionSettingsSetReq; res: void };
+  companion_pair_begin: { req: void; res: CompanionPairBeginRes };
+  companion_pair_confirm: { req: CompanionPairConfirmReq; res: void };
+  companion_device_update: { req: CompanionDeviceUpdateReq; res: void };
+  companion_revoke: { req: CompanionRevokeReq; res: void };
+  companion_sessions_list: { req: void; res: CompanionSessionInfo[] };
+  merge_rollback: { req: MergeRollbackReq; res: void };
+  inbox_list: { req: InboxListReq; res: InboxListResult };
+  cli_state_import: { req: { driverId: string; confirmed: boolean }; res: void };
+  trace_record_enabled_get: { req: { projectId: string }; res: boolean };
+  trace_record_enabled_set: { req: { projectId: string; enabled: boolean }; res: boolean };
+  trace_inspect: { req: { projectId: string; runId: string }; res: string };
+  orch_wait_and_resume: { req: OrchWaitAndResumeReq; res: OrchestrationRunView };
+  run_events_page: { req: RunEventsPageReq; res: RunEventsPageRes };
+  eval_report_read: { req: EvalReportReadReq; res: EvalReportView };
+  feature_setting_set: { req: { key: string; value: unknown }; res: FeatureSettings };
+  merge_queue_get: { req: MergeQueueGetReq; res: MergeQueueView };
+  merge_queue_apply: { req: MergeQueueApplyReq; res: MergeBatchReceipt };
+  evidence_report_get: { req: { batchId: string }; res: EvidenceReportGetRes };
+  race_start: { req: RaceStartReq; res: RaceStarted };
+  race_schedule_list: { req: RaceScheduleListReq; res: RaceScheduleView[] };
+  race_schedule_upsert: { req: RaceScheduleUpsertReq; res: RaceScheduleView };
+  race_schedule_consent: { req: RaceScheduleConsentReq; res: RaceScheduleView };
+  race_schedule_set_state: { req: RaceScheduleSetStateReq; res: RaceScheduleView };
+  race_schedule_fires: { req: RaceScheduleFiresReq; res: RaceScheduleFiresRes };
+  routing_suggestion_accept: { req: RoutingSuggestionAcceptReq; res: RoutingSuggestionAccepted };
+  race_report_get: { req: RaceReportGetReq; res: RaceReportGetResult };
+  race_weekly_get: { req: RaceWeeklyGetReq; res: RaceWeeklyDto };
+  memory_candidates_list: { req: MemoryCandidatesListReq; res: MemoryCandidatesPage };
+  memory_candidate_resolve: { req: MemoryCandidateResolveReq; res: MemoryResolveReceipt };
+  ast_grep_probe: { req: void; res: AstGrepProbeView };
+  memory_items_list: { req: MemoryItemsListReq; res: MemoryItemsPage };
+  memory_item_sync: { req: MemoryItemReq; res: MemoryItemView };
+  memory_retire_suggestions: { req: MemoryRetireSuggestionsReq; res: MemoryItemView[] };
+  memory_item_retire: { req: MemoryItemReq; res: MemoryRetireReceipt };
 }
 
 export type CommandName = keyof CommandMap;
@@ -974,6 +1196,8 @@ export type WireCommandMap = Omit<CommandMap, 'settings_get' | 'settings_update'
   session_detail: { req: SessionDetailReq; res: WireSessionDetail };
 };
 export type WireCommandRes<C extends CommandName> = WireCommandMap[C]['res'];
+
+export const M3_B21_COMMANDS = ['orch_wait_and_resume', 'run_events_page'] as const satisfies readonly CommandName[];
 
 export const COMMANDS = [
   'app_info',
@@ -1006,22 +1230,36 @@ export const COMMANDS = [
   'driver_upsert',
   'driver_delete',
   'driver_probe',
+  'exe_caps_list',
+  'exe_caps_probe',
+  'slot_seats_get',
+  'slot_seats_set',
+  'seat_network_get',
+  'seat_network_set',
   'preflight_check',
   'workflow_list',
   'workflow_get',
   'workflow_save',
   'workflow_clone',
   'workflow_delete',
+  'verify_profile_get',
+  'verify_profile_trust',
+  'card_verifications_list',
+  'card_verify_override',
+  'harvest_findings_list',
+  'harvest_findings_accept',
+  'card_worktrees_list',
   'plugin_list',
-  'remote_task_inspect',
-  'remote_task_diff',
-  'remote_task_review',
-  'remote_task_merge',
-  'remote_task_discard',
-  'remote_task_cancel',
+  'remote_job_inspect',
+  'remote_job_diff',
+  'remote_job_review',
+  'remote_job_merge',
+  'remote_job_discard',
+  'remote_job_cancel',
   'remote_route_preview',
-  'remote_legacy_sync_pause',
   'remote_iso_gc',
+  'legacy_refs_preview',
+  'legacy_refs_cleanup',
   'device_list',
   'device_add_ssh',
   'device_pair_lan',
@@ -1029,7 +1267,6 @@ export const COMMANDS = [
   'local_share_status',
   'local_share_toggle',
   'node_status',
-  'bridge_task_cancel',
   'orch_triage_preview',
   'orch_start',
   'orch_get',
@@ -1038,13 +1275,6 @@ export const COMMANDS = [
   'span_tool_events',
   'board_snapshot',
   'sandbox_artifact_read',
-  'bridge_iso_gc',
-  'bridge_task_discard',
-  'bridge_task_inspect',
-  'bridge_task_diff',
-  'bridge_route_preview',
-  'bridge_task_review',
-  'bridge_legacy_sync_pause',
   'orch_interrupt',
   'audit_logs_query',
   'orch_export_bundle',
@@ -1052,15 +1282,101 @@ export const COMMANDS = [
   'project_worktree_list',
   'project_worktree_discard',
   'sandbox_merge_outputs',
-  'bridge_task_merge',
+  'sandbox_merge_preview',
+  'sandbox_merge_recover',
+  'approval_audit_list',
+  'approval_audit_verify',
+  'companion_status',
+  'companion_gateway_set',
+  'companion_settings_set',
+  'companion_pair_begin',
+  'companion_pair_confirm',
+  'companion_device_update',
+  'companion_revoke',
+  'companion_sessions_list',
+  'merge_rollback',
+  'inbox_list',
+  'cli_state_import',
+  'trace_record_enabled_get',
+  'trace_record_enabled_set',
+  'trace_inspect',
+  ...M3_B21_COMMANDS,
+  'eval_report_read',
+  'feature_setting_set',
+  'merge_queue_get',
+  'merge_queue_apply',
+  'evidence_report_get',
+  'race_start',
+  'race_schedule_list',
+  'race_schedule_upsert',
+  'race_schedule_consent',
+  'race_schedule_set_state',
+  'race_schedule_fires',
+  'routing_suggestion_accept',
+  'race_report_get',
+  'race_weekly_get',
+  'memory_candidates_list',
+  'memory_candidate_resolve',
+  'ast_grep_probe',
+  'memory_items_list',
+  'memory_item_sync',
+  'memory_retire_suggestions',
+  'memory_item_retire',
 ] as const satisfies readonly CommandName[];
 
-/** 编译期断言：COMMANDS 覆盖 CommandMap 的全部键（缺一个即类型错误）。 */
+/** 运行期校验：只有 COMMANDS 中登记的原生命令才会交给 Tauri invoke（未知字符串一律拒绝）。 */
+export function isNativeCommand(cmd: string): cmd is CommandName {
+  return COMMANDS.some((name) => name === cmd);
+}
+
+/** 编译期断言：COMMANDS 与 CommandMap 的键一一对应且恰为 123 个（缺一个或多一个即类型错误）。 */
 export const COMMANDS_EXHAUSTIVE: [
   Exclude<CommandName, (typeof COMMANDS)[number]>, typeof COMMANDS.length,
-] extends [never, 77] ? true : never = true;
+] extends [never, 123] ? true : never = true;
 
-/** V1.2 跨端算力设备与本机算力共享的 6 个命令（lib.rs 中紧随 remote_iso_gc、位于 node_status 之前）。 */
+/** M1-B10 可执行文件能力的 2 个命令（lib.rs 中紧随 driver_probe、位于 preflight_check 之前）。 */
+export const EXE_CAPS_COMMANDS = [
+  'exe_caps_list',
+  'exe_caps_probe',
+] as const satisfies readonly CommandName[];
+
+/**
+ * V1.2 BE-N5 席位级联网策略的 2 个命令（lib.rs 中位于 slot_seats_set 之后、preflight_check 之前）。
+ * seat_network_get 的 Rust 形参为 `seat`（顶层参数 `{ seat }`），seat_network_set 为标准 `{ req }`。
+ */
+export const SEAT_NETWORK_COMMANDS = [
+  'seat_network_get',
+  'seat_network_set',
+] as const satisfies readonly CommandName[];
+
+/** BE-N2 槽位席位 2 个命令 + BE-N5 席位级网络策略 2 个命令（lib.rs 中紧随 exe_caps_probe、位于 preflight_check 之前）。 */
+export const SEAT_COMMANDS = [
+  'slot_seats_get',
+  'slot_seats_set',
+  ...SEAT_NETWORK_COMMANDS,
+] as const satisfies readonly CommandName[];
+
+/** M1-B11 卡级验证 / 收割发现 / 卡级工作树的 7 个命令（lib.rs 中紧随 workflow_delete、位于 plugin_list 之前）。 */
+export const HARNESS_COMMANDS = [
+  'verify_profile_get',
+  'verify_profile_trust',
+  'card_verifications_list',
+  'card_verify_override',
+  'harvest_findings_list',
+  'harvest_findings_accept',
+  'card_worktrees_list',
+] as const satisfies readonly CommandName[];
+
+/**
+ * M1-B05 · UD-10 遗留隔离引用两步清理命令（lib.rs 中紧随 remote_iso_gc、位于 device_list 之前）。
+ * 与传输插件无关（只作用于本机仓库的历史命名空间），因此不属于 REMOTE_PLUGIN_COMMANDS。
+ */
+export const LEGACY_REFS_COMMANDS = [
+  'legacy_refs_preview',
+  'legacy_refs_cleanup',
+] as const satisfies readonly CommandName[];
+
+/** V1.2 跨端算力设备与本机算力共享的 6 个命令（lib.rs 中紧随 legacy_refs_cleanup、位于 node_status 之前）。 */
 export const DEVICE_COMMANDS = [
   'device_list',
   'device_add_ssh',
@@ -1070,17 +1386,16 @@ export const DEVICE_COMMANDS = [
   'local_share_toggle',
 ] as const satisfies readonly CommandName[];
 
-/** V1.2 新增的 10 个命令：plugin_list + 9 个中立 remote_*（lib.rs 中紧随 workflow_delete、位于 node_status 之前）。 */
+/** plugin_list + 8 个中立 remote_*（lib.rs 中紧随 card_worktrees_list、位于 legacy_refs_preview 之前）。 */
 export const REMOTE_PLUGIN_COMMANDS = [
   'plugin_list',
-  'remote_task_inspect',
-  'remote_task_diff',
-  'remote_task_review',
-  'remote_task_merge',
-  'remote_task_discard',
-  'remote_task_cancel',
+  'remote_job_inspect',
+  'remote_job_diff',
+  'remote_job_review',
+  'remote_job_merge',
+  'remote_job_discard',
+  'remote_job_cancel',
   'remote_route_preview',
-  'remote_legacy_sync_pause',
   'remote_iso_gc',
 ] as const satisfies readonly CommandName[];
 
@@ -1096,7 +1411,10 @@ export const WORKFLOW_COMMANDS = [
   'workflow_delete',
 ] as const satisfies readonly CommandName[];
 
-/** V1.1 新增的 9 个策略 / 授权 / 自定义 CLI / 预检命令（lib.rs 中紧随 cli_probe）。 */
+/**
+ * V1.1 新增的 9 个策略 / 授权 / 自定义 CLI / 预检命令（lib.rs 中紧随 cli_probe；M1-B10 起 exe_caps_list /
+ * exe_caps_probe 插在 driver_probe 与 preflight_check 之间，见 EXE_CAPS_COMMANDS）。
+ */
 export const POLICY_CLI_COMMANDS = [
   'consent_get',
   'consent_grant',
@@ -1109,7 +1427,7 @@ export const POLICY_CLI_COMMANDS = [
   'preflight_check',
 ] as const satisfies readonly CommandName[];
 
-/** M2 新增的 10 个命令。 */
+/** M2 保留的 8 个命令。 */
 export const M2_COMMANDS = [
   'orch_triage_preview',
   'orch_start',
@@ -1119,11 +1437,9 @@ export const M2_COMMANDS = [
   'span_tool_events',
   'board_snapshot',
   'sandbox_artifact_read',
-  'bridge_iso_gc',
-  'bridge_task_discard',
 ] as const satisfies readonly CommandName[];
 
-/* ════════════════════════════ Events（9） ════════════════════════════ */
+/* ════════════════════════════ Events（10） ════════════════════════════ */
 
 export interface AgentEventPayload {
   spanId: string;
@@ -1156,6 +1472,7 @@ export interface EventPayloadMap {
   'node:status': NodeStatus[];
   /** M2 §0.5 #9：run 每次落库转移后推送；rev 单调递增，前端丢弃旧版本。 */
   'orch:run': OrchestrationRunView;
+  'companion:status': CompanionStatus;
 }
 
 export type EventName = keyof EventPayloadMap;
@@ -1170,11 +1487,12 @@ export const EVENTS = [
   'app:error',
   'node:status',
   'orch:run',
+  'companion:status',
 ] as const satisfies readonly EventName[];
 
 export const EVENTS_EXHAUSTIVE: [
   Exclude<EventName, (typeof EVENTS)[number]>, typeof EVENTS.length,
-] extends [never, 9] ? true : never = true;
+] extends [never, 10] ? true : never = true;
 
 /** 事件信封 `{ v: 1, ts, data }`（= bindings/EventEnvelope.ts）。 */
 export type EventEnvelope<T> = BindingEventEnvelope<T>;
@@ -1205,7 +1523,8 @@ export const BINDINGS_MIRROR_CHECK: {
   settings: KeysEqual<Settings, BindingSettings> &
     Assignable<BindingSettings, Settings> &
     Assignable<Required<Settings>, BindingSettings>;
-  settingsUpdate: KeysEqual<SettingsUpdateReq, Settings>;
+  /** M1-B10：`revokeSeat` 是一次性指令（撤销某个席位的未验证授权），不回写为设置字段。 */
+  settingsUpdate: KeysEqual<Omit<SettingsUpdateReq, 'revokeSeat'>, Omit<Settings, 'features'>>;
   sessionDetail: Assignable<WireSessionDetail, SessionDetail>;
   sessionSummary: Assignable<WireSessionSummary, SessionSummary> & Assignable<SessionSummary, WireSessionSummary>;
   page: Assignable<WirePage<string>, Page<string>> & Assignable<Page<string>, WirePage<string>>;

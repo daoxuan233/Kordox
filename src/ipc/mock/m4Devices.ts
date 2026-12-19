@@ -21,7 +21,7 @@ import type {
   SshMode,
   WireCommandRes,
 } from '../types';
-import { T0, sha256Hex } from './fixtures';
+import { T0, sha256Hex, type MockState } from './fixtures';
 
 export type DeviceCommand =
   | 'device_list'
@@ -119,10 +119,21 @@ export function createDeviceState(): DeviceMockState {
   };
 }
 
-/** 本机设备：执行器 = cli_status 中本机已就绪、允许本机运行的 CLI（不含远端通道本身）。 */
-function localDevice(cli: readonly CliStatus[]): DeviceView {
+/**
+ * 远端传输 ID：别名快照中的非本机 runner 与节点上报的非本机 runner（与 index.ts · remoteTransportsOf、
+ * state/nodes · remoteTransportIds 同口径，不写死任何特定传输）。它们在 cli_status 中以通道行出现，不是本机 CLI。
+ */
+function remoteTransports(state: Pick<MockState, 'aliases' | 'nodes'>): Set<string> {
+  const ids = new Set<string>();
+  for (const runner of state.aliases.runners) if (runner.id !== 'local') ids.add(runner.id);
+  for (const node of state.nodes) if (node.runner !== 'local') ids.add(node.runner);
+  return ids;
+}
+
+/** 本机设备：执行器 = cli_status 中本机已就绪、允许本机运行的 CLI（不含远端传输的通道行）。 */
+function localDevice(cli: readonly CliStatus[], transports: ReadonlySet<string>): DeviceView {
   const executors = cli
-    .filter((row) => row.state === 'ready' && row.localEnabled && row.executable !== 'mac-bridge')
+    .filter((row) => row.state === 'ready' && row.localEnabled && !transports.has(row.executable))
     .map((row): NodeDriverProbeResult => ({
       driverId: row.executable,
       resolvedPath: row.resolvedPath ?? '',
@@ -162,7 +173,7 @@ function nodeOf(device: DeviceView): NodeStatus {
 }
 
 export function createDeviceHandlers(
-  state: { cli: CliStatus[]; nodes: NodeStatus[] },
+  state: Pick<MockState, 'cli' | 'nodes' | 'aliases'>,
   devices: DeviceMockState,
   publishNodes: () => void,
 ): DeviceHandlers {
@@ -182,7 +193,7 @@ export function createDeviceHandlers(
   };
 
   return {
-    device_list: () => [localDevice(state.cli), ...devices.devices],
+    device_list: () => [localDevice(state.cli, remoteTransports(state)), ...devices.devices],
 
     device_add_ssh: (req) => {
       const target = typeof req?.target === 'string' ? req.target.trim() : '';
@@ -223,7 +234,7 @@ export function createDeviceHandlers(
       if (!ADDRESS_RE.test(address)) fail('INVALID_ARGUMENT', 'LAN address must look like host:port', { address });
       const pairCode = typeof req.pairCode === 'string' ? req.pairCode.trim() : '';
       if (!PAIR_CODE_RE.test(pairCode)) fail('INVALID_ARGUMENT', 'Pair code must be 6 digits');
-      if (pairCode === '000000') fail('BRIDGE_AUTH_FAILED', 'Pair code was rejected or has expired (mock)');
+      if (pairCode === '000000') fail('REMOTE_AUTH_FAILED', 'Pair code was rejected or has expired (mock)');
       const fingerprint = req.fingerprint?.trim() || null;
       if (fingerprint !== null && !FINGERPRINT_RE.test(fingerprint)) {
         fail('INVALID_ARGUMENT', 'Fingerprint must be 64 hexadecimal characters');

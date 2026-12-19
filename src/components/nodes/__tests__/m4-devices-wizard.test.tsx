@@ -8,18 +8,23 @@
  * - 向导：SSH 主机（校验 / 连接模式 / 暂不立即探测 / 失败排查建议）、局域网 6 位配对码（前端校验 / 鉴权失败提示 / 指纹归一化）、
  *   更多外部通道（随 plugin_list 动态适配未安装与已加载）。
  *
+ * - F08 R1 m3：自定义非本机 runner（扩展通道）与本机执行器隔离——state/nodes 纯函数口径 + 设备列表呈现。
+ *
  * IPC 经 vi.mock 替换 src/ipc/client（不引用开发态 mock 目录，G0）；内存中的假后端只模拟本文件用到的 6 + 2 个命令。
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  CliStatus,
   DeviceAddSshReq,
   DevicePairLanReq,
   DeviceView,
   LocalShareStatus,
   LocalShareToggleReq,
+  NodeStatus,
   PluginStatusView,
+  RunnerView,
 } from '../../../ipc/types';
 import { resetAliasesStore } from '../../../state/aliases';
 import { resetCliStatusStore } from '../../../state/cliStatus';
@@ -33,7 +38,15 @@ import {
   validateLanDraft,
   validateSshDraft,
 } from '../../../state/devices';
-import { resetProbeStore } from '../../../state/nodes';
+import {
+  buildLocalExecutorRows,
+  describeRemoteTransports,
+  liveProbeTargets,
+  lockedExecutables,
+  remoteTransportIds,
+  resetProbeStore,
+} from '../../../state/nodes';
+import { DEFAULT_REMOTE_TRANSPORT } from '../../../state/remoteTransport';
 import { useToastStore } from '../../../state/toast';
 import { EXTERNAL_NONE_NOTE } from '../AddDeviceWizard';
 import { ComputeDevicesPanel } from '../ComputeDevicesPanel';
@@ -53,15 +66,38 @@ const { ipc } = vi.hoisted(() => ({
     nodeStatus: vi.fn(),
     cliProbe: vi.fn(),
     remoteRoutePreview: vi.fn(),
-    remoteLegacySyncPause: vi.fn(),
   },
 }));
 vi.mock('../../../ipc/client', () => ({ ipc }));
 
 vi.setConfig({ testTimeout: 15_000 });
 
+/** 迁移期的缺省远端通道（只经常量引用，界面不得展示其原始 ID）。 */
+const CHANNEL = DEFAULT_REMOTE_TRANSPORT;
+/** 夹具中的外部扩展通道 ID（任意稳定字符串，界面统一显示为「扩展通道」）。 */
+const EXT_TRANSPORT = 'relay-ext';
+/** 缺省通道插件的内部类名（只用于验证界面不展示它）。 */
+const INTERNAL_PLUGIN_NAME = 'RemoteChannelCliRunner';
+
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** 非开发者界面中不得出现的工程内部标识。 */
-const INTERNAL = /asnode|\bCNP\b|sync-console|mac-bridge|daemon|ts-rs|\bM[0-9]\b|device_|local_share/;
+const INTERNAL = new RegExp(
+  [
+    'asnode',
+    '\\bCNP\\b',
+    escapeRe(EXT_TRANSPORT),
+    escapeRe(CHANNEL),
+    'CliRunner',
+    'daemon',
+    'ts-rs',
+    '\\bM[0-9]\\b',
+    'device_',
+    'local_share',
+  ].join('|'),
+);
 const FP = 'c0ffee'.repeat(10) + '1234';
 const T = Date.UTC(2026, 11, 1, 8, 0, 0);
 
@@ -88,8 +124,8 @@ const BOX: DeviceView = {
   endpoint: { kind: 'lan', address: '192.168.1.77:49210' }, pubkey: FP, enabled: true, lastSeenAt: T, executors: [],
 };
 const RELAY: DeviceView = {
-  id: 'relay-1', displayName: '机房节点', os: 'linux', arch: 'x86_64', transportKind: 'sync-console',
-  endpoint: { kind: 'sync-console' }, pubkey: null, enabled: false, lastSeenAt: null, executors: [],
+  id: 'relay-1', displayName: '机房节点', os: 'linux', arch: 'x86_64', transportKind: EXT_TRANSPORT,
+  endpoint: { kind: 'lan', address: '127.0.0.1:9000' }, pubkey: null, enabled: false, lastSeenAt: null, executors: [],
 };
 
 const backend = {
@@ -101,7 +137,7 @@ const backend = {
 function plugin(patch: Partial<PluginStatusView> & Pick<PluginStatusView, 'id'>): PluginStatusView {
   return {
     name: patch.id, state: 'loaded', transports: [patch.id],
-    capabilities: { invoke: true, abort: true, remoteTasks: [] }, detail: null, ...patch,
+    capabilities: { invoke: true, abort: true, remoteJobs: [] }, detail: null, ...patch,
   };
 }
 
@@ -134,7 +170,7 @@ function installFake(): void {
     return clone(device);
   });
   ipc.devicePairLan.mockImplementation(async (req: DevicePairLanReq) => {
-    if (req.pairCode === '000000') throw { code: 'BRIDGE_AUTH_FAILED', message: 'Pair code rejected', retryable: false };
+    if (req.pairCode === '000000') throw { code: 'REMOTE_AUTH_FAILED', message: 'Pair code rejected', retryable: false };
     backend.serial += 1;
     const device: DeviceView = {
       id: `dev-lan-${backend.serial}`, displayName: '局域网设备', os: 'linux', arch: 'x86_64', transportKind: 'lan',
@@ -188,7 +224,7 @@ afterEach(() => {
 describe('state/devices 文案与校验', () => {
   it('系统 / 接入方式标签：外部传输一律称扩展通道；指纹短显示前 16 位', () => {
     expect([osLabel('windows'), osLabel('macos'), osLabel('linux'), osLabel('')]).toEqual(['Windows', 'macOS', 'Linux', '未知系统']);
-    expect(['local', 'ssh', 'lan', 'sync-console', 'wan-x'].map(transportLabel)).toEqual(['本机', 'SSH', '局域网配对', '扩展通道', '扩展通道']);
+    expect(['local', 'ssh', 'lan', EXT_TRANSPORT, 'wan-x'].map(transportLabel)).toEqual(['本机', 'SSH', '局域网配对', '扩展通道', '扩展通道']);
     expect(shortFingerprint(FP)).toBe(`${FP.slice(0, 16)}…`);
     expect(shortFingerprint(null)).toBe('—');
   });
@@ -206,7 +242,7 @@ describe('state/devices 文案与校验', () => {
       address: '192.168.1.88:49210', pairCode: '482915', fingerprint: FP,
     });
     for (const action of ['ssh', 'lan', 'remove', 'share'] as const) {
-      for (const code of ['BRIDGE_AUTH_FAILED', 'NODE_UNAVAILABLE', 'INVALID_ARGUMENT', 'DB_ERROR']) {
+      for (const code of ['REMOTE_AUTH_FAILED', 'NODE_UNAVAILABLE', 'INVALID_ARGUMENT', 'DB_ERROR']) {
         expect(describeDeviceError({ code, message: 'x' }, action)).not.toMatch(INTERNAL);
       }
     }
@@ -421,7 +457,7 @@ describe('添加算力设备向导', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /配对并添加/ }));
     const error = await within(dialog).findByTestId('device-add-error');
     expect(error.textContent).toContain('配对码不正确或已过期');
-    expect(error.getAttribute('data-error-code')).toBe('BRIDGE_AUTH_FAILED');
+    expect(error.getAttribute('data-error-code')).toBe('REMOTE_AUTH_FAILED');
 
     fireEvent.change(code, { target: { value: '482915' } });
     fireEvent.change(within(dialog).getByLabelText(/^节点指纹/), {
@@ -435,7 +471,7 @@ describe('添加算力设备向导', () => {
   });
 
   it('更多外部通道：未安装外部插件 → 温和说明并可改用内置方式；已加载 → 列出可用通道', async () => {
-    ipc.pluginList.mockResolvedValue([plugin({ id: 'mac-bridge', state: 'not-installed' })]);
+    ipc.pluginList.mockResolvedValue([plugin({ id: CHANNEL, state: 'not-installed' })]);
     render(<ComputeDevicesPanel />);
     let dialog = await openWizard();
     fireEvent.click(within(dialog).getByRole('tab', { name: '更多外部通道' }));
@@ -448,7 +484,7 @@ describe('添加算力设备向导', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
 
     ipc.pluginList.mockResolvedValue([
-      plugin({ id: 'mac-bridge', name: 'MacBridgeCliRunner' }),
+      plugin({ id: CHANNEL, name: INTERNAL_PLUGIN_NAME }),
       plugin({ id: 'wan-tunnel', name: '广域网穿透', state: 'not-installed' }),
     ]);
     dialog = await openWizard();
@@ -462,5 +498,60 @@ describe('添加算力设备向导', () => {
     expect(within(dialog).queryByText(EXTERNAL_NONE_NOTE)).toBeNull();
     expect(dialog.textContent).not.toMatch(INTERNAL);
     expect(ipc.pluginList).toHaveBeenCalledTimes(2);
+  });
+});
+
+/* ───────────────────────── F08 R1 m3 · 自定义非本机 runner 隔离 ───────────────────────── */
+
+describe('F08 R1 m3 · 自定义非本机 runner 与本机执行器隔离', () => {
+  function cliRow(executable: string): CliStatus {
+    return {
+      executable, display: executable, resolvedPath: null, programKind: null, version: '1.0.0', state: 'ready',
+      proxyEnv: 'n/a', apiKeyEnvMasked: [], runningSpans: 0, lastProbeAt: T, detail: null, localEnabled: true, disabledReason: null,
+    };
+  }
+  /** 自定义通道在 cli_status 中以「已就绪、允许本机运行」的通道行出现——最容易被误当成本机 CLI 的形态。 */
+  const CLI_ROWS: CliStatus[] = [cliRow('codex'), cliRow(EXT_TRANSPORT)];
+  const RUNNERS: RunnerView[] = [
+    { id: 'local', display: '本机', enabled: true },
+    { id: EXT_TRANSPORT, display: '机房中继', enabled: true },
+  ];
+  const RELAY_NODE: NodeStatus = {
+    id: 'relay-1', display: '机房节点', runner: EXT_TRANSPORT, enabled: true, online: true, agents: ['codex'],
+    providers: ['openai'], runningSpans: 0, maxConcurrent: 4, lastProbeAt: T, detail: null,
+  };
+
+  it('别名快照或节点上报的自定义 runner 一律视为远端通道：即使通道行 ready 且允许本机运行，也不进入本机执行器', () => {
+    expect([...remoteTransportIds(RUNNERS)]).toEqual([EXT_TRANSPORT]);
+    expect([...remoteTransportIds(null, [RELAY_NODE])]).toEqual([EXT_TRANSPORT]);
+    expect(buildLocalExecutorRows(CLI_ROWS, null, null, RUNNERS).map(({ id }) => id)).toEqual(['codex']);
+    expect(buildLocalExecutorRows(CLI_ROWS, null, null, null, [RELAY_NODE]).map(({ id }) => id)).toEqual(['codex']);
+    // 只声明本机 runner 时不凭空隔离任何 ID（不写死特定通道）
+    expect(buildLocalExecutorRows(CLI_ROWS, null, null, [RUNNERS[0]]).map(({ id }) => id)).toEqual(['codex', EXT_TRANSPORT]);
+
+    // M1-F01 R1 m3：本机实测目标与「不在范围」清单同样按节点上报的 runner 隔离（ComputePoolTab 传入 nodes）
+    expect(liveProbeTargets('local', CLI_ROWS, null, [RUNNERS[0]], null)).toEqual(['codex', EXT_TRANSPORT]);
+    expect(liveProbeTargets('local', CLI_ROWS, null, [RUNNERS[0]], null, [RELAY_NODE])).toEqual(['codex']);
+    const disabledRelay: CliStatus[] = [cliRow('codex'), { ...cliRow(EXT_TRANSPORT), localEnabled: false, disabledReason: 'Disabled' }];
+    expect(lockedExecutables(disabledRelay, null, null, [RUNNERS[0]])).toEqual([EXT_TRANSPORT]);
+    expect(lockedExecutables(disabledRelay, null, null, [RUNNERS[0]], [RELAY_NODE])).toEqual([]);
+
+    // 它只出现在远端通道行：中立标签「扩展通道」，并挂上自己的节点
+    const transports = describeRemoteTransports(CLI_ROWS, RUNNERS, [RELAY_NODE]);
+    expect(transports.map(({ id }) => id)).toEqual([EXT_TRANSPORT]);
+    expect(transports[0]?.kind).toBe('扩展通道');
+    expect(transports[0]?.status?.executable).toBe(EXT_TRANSPORT);
+    expect(transports[0]?.nodes.map(({ id }) => id)).toEqual(['relay-1']);
+  });
+
+  it('设备列表：本机设备只列本机执行器，扩展通道设备独立成行，界面不出现通道原始 ID', async () => {
+    render(<ComputeDevicesPanel />);
+    const section = await devicesSection();
+    const local = row('local');
+    expect(within(local).getByText('codex · codex-cli 0.171.0')).toBeTruthy();
+    expect(within(local).queryByText('扩展通道')).toBeNull();
+    expect(local.textContent).not.toContain(EXT_TRANSPORT);
+    expect(within(row('relay-1')).getByText('扩展通道')).toBeTruthy();
+    expect(section.textContent).not.toMatch(INTERNAL);
   });
 });

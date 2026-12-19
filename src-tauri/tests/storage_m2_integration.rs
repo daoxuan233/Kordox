@@ -96,6 +96,8 @@ fn run(session_id: &str) -> NewRun {
 
 fn span(turn_id: &str, executable: &str, runner: RunnerKind, usage: bool) -> NewSpan {
     NewSpan {
+        slot: None,
+        seat: None,
         turn_id: turn_id.into(),
         parent_span_id: None,
         role: Role::Claude,
@@ -150,6 +152,9 @@ fn err<T>(result: Result<T, AppError>) -> ErrorCode {
 
 fn card(id: &str) -> TaskCardView {
     TaskCardView {
+        verify_state: None,
+        verify_round: None,
+        verify_mode: None,
         id: id.into(),
         card_key: "TC-01".into(),
         seq: 1,
@@ -164,6 +169,7 @@ fn card(id: &str) -> TaskCardView {
         r2_result: None,
         r2_note: None,
         exec_state: CardExecState::Running,
+        risk_flags: vec![],
         attempts: 1,
         r3_limit: R3Limit::Two,
         r3_extra_rounds: 0,
@@ -176,6 +182,7 @@ fn card(id: &str) -> TaskCardView {
 fn step(id: &str, card_id: &str, span_id: &str) -> StepWrite {
     StepWrite {
         step: StepView {
+            slot: None,
             workflow_node_id: None,
             id: id.into(),
             seq: 1,
@@ -203,6 +210,7 @@ fn completion(text: &str) -> SpanCompletion {
         state: SpanState::Done,
         exit_code: Some(0),
         error_code: None,
+        external_approval_only: false,
         error_message: None,
         final_text: Some(text.into()),
     }
@@ -273,16 +281,17 @@ async fn concurrent_run_creation_and_transition_use_revision_and_rollback() -> T
                 RunPatch::default(),
                 vec![],
                 vec![card(&invalid_id)],
-                vec![decision("one"), decision("two")],
+                vec![decision("duplicate-id"), decision("duplicate-id")],
                 vec![]
             )
             .await),
-        ErrorCode::DecisionStale,
+        ErrorCode::DbError,
     );
     let after = db.get_run_view(id).await?;
     assert_eq!(after.rev, 1);
     assert!(after.task_cards.is_empty());
     assert!(after.decisions.is_empty());
+    assert_eq!(after.queued_decision_count, 0);
     db.apply_transition(
         id,
         1,
@@ -376,7 +385,12 @@ async fn complete_span_isolates_reply_and_round_trips_history() -> TestResult {
         .view
         .id;
     let summary = db
-        .create_span(span(&record.turn_id, "bridge", RunnerKind::MacBridge, true))
+        .create_span(span(
+            &record.turn_id,
+            "remote",
+            RunnerKind::from("test-remote"),
+            true,
+        ))
         .await?
         .view
         .id;
@@ -396,6 +410,7 @@ async fn complete_span_isolates_reply_and_round_trips_history() -> TestResult {
         vec![card(&card_id)],
         vec![decision("decision")],
         vec![ReviewRoundView {
+            reviewer_slot: None,
             id: "review".into(),
             gate: ReviewGate::R3,
             round: 1,
@@ -571,7 +586,7 @@ async fn complete_span_isolates_reply_and_round_trips_history() -> TestResult {
 async fn tool_event_cursor_is_stable_and_hides_only_migrated_usage() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.sql()?.execute_batch(concat!(
-        include_str!("../../crates/arr-core/migrations/0001_init.sql"),
+        include_str!("../../crates/arr-kernel/migrations/0001_init.sql"),
         r#"
         PRAGMA user_version = 1;
         INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Project','root',0);
@@ -692,8 +707,8 @@ async fn startup_recovery_is_atomic_and_idempotent() -> TestResult {
     let span = db
         .create_span(span(
             &paused.turn_id,
-            "bridge",
-            RunnerKind::MacBridge,
+            "remote",
+            RunnerKind::from("test-remote"),
             false,
         ))
         .await?
@@ -767,7 +782,7 @@ async fn startup_recovery_is_atomic_and_idempotent() -> TestResult {
     let interrupted = db.get_span(&span.id).await?.ok_or("span missing")?.view;
     assert_eq!(interrupted.state, SpanState::Interrupted);
     assert_eq!(interrupted.error_code.as_deref(), Some("APP_RESTARTED"));
-    assert_eq!(interrupted.remote_task_id.as_deref(), Some("remote-123"));
+    assert_eq!(interrupted.remote_job_id.as_deref(), Some("remote-123"));
     assert_eq!(interrupted.remote_state.as_deref(), Some("unknown"));
     let active_view = to_value(db.get_run_view(&active.id).await?)?;
     drop(db);

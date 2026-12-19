@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Kordox",
-  "version": "1.2.0",
+  "version": "0.2.1-public",
   "identifier": "com.daoxuan233.kordox",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,7 +30,7 @@
     "active": true,
     "windows": {
       "wix": {
-        "version": "1.2.0.0"
+        "version": "0.2.1.0"
       }
     },
     "icon": [

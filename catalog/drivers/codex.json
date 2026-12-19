@@ -1,9 +1,13 @@
 {
   "display": "OpenAI Codex CLI",
   "command": "codex",
+  "network": {
+    "apiHosts": ["api.openai.com", "chatgpt.com"]
+  },
+  "resumeArgs": ["resume", "{session_ref}"],
+  "state": { "envVar": ["CODEX_HOME"], "homeRelative": ".codex", "login": "env_credential" },
   "enabled": true,
   "localEnabled": true,
-  "bridgeAgent": null,
   "supportsProviders": [
     "openai"
   ],
@@ -33,6 +37,8 @@
   },
   "profiles": {
     "readonly-chat": {
+      "readsWorkspace": true,
+      "nodeTail": [],
       "extraArgs": [
         "--sandbox",
         "read-only",
@@ -41,6 +47,11 @@
       ]
     },
     "sandbox-write": {
+      "carrier": "native",
+      "nodeTail": [
+        "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+        "-c", "sandbox_workspace_write.exclude_slash_tmp=true"
+      ],
       "extraArgs": [
         "--sandbox",
         "workspace-write",

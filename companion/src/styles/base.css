@@ -1,0 +1,136 @@
+/* 应用壳基础样式：只引用 tokens.css 中的变量，不写颜色字面量。
+   固定底栏高度（不含底部安全区）= 上内边距 var(--space-3) + 导航项触控目标 var(--touch-target)
+   + 下内边距 var(--space-4) + 上边框 1px。html 的 scroll-padding-bottom、.shell 的底部留白与
+   screens.css 中 .diag 的 bottom 都按这一算式避让底栏（tests/unit/shell-layout.test.tsx 断言三处一致）。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+html {
+  /* 软键盘弹出（如 MCComposer 的输入框）或 Tab 聚焦时，浏览器把聚焦控件滚到固定底栏之上，而不是停在底栏后面。 */
+  scroll-padding-bottom: calc(var(--space-3) + var(--touch-target) + var(--space-4) + 1px + env(safe-area-inset-bottom));
+}
+
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+a {
+  color: var(--color-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  /* 动态视口：100dvh 随移动浏览器地址栏 / WebView 可视区伸缩，不支持 dvh 的内核回退到上一条 100vh；
+     扣除 body 的上下安全区内边距，内容不足一屏时不会多出一截滚动。 */
+  min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-width: 560px;
+  margin: 0 auto;
+  /* 为固定底栏让出等高留白（底部安全区已由 body 的下内边距承担）：长页滚到底时最后一张卡片完整露出、不被底栏遮挡。 */
+  padding-bottom: calc(var(--space-3) + var(--touch-target) + var(--space-4) + 1px);
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.shell-title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.shell-main {
+  flex: 1;
+  padding: 0 var(--space-4) var(--space-6);
+}
+
+.card {
+  /* 卡片在 360px 窄屏下收缩换行：长标识 / 说明就地折行，绝不撑出横向滚动。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card + .card {
+  margin-top: var(--space-3);
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: 50%;
+  background: var(--color-disabled);
+}
+
+/* 底部导航固定在视口底部、不随页面内容滚动（Android WebView / 移动浏览器长页下始终可点）。
+   left / right 取左右安全区，max-width 与 margin 同 .shell：与居中的 560px 内容列等宽对齐；
+   背景铺到屏幕底边，导航项经下内边距让出底部安全区（手势条 / Home 指示条）；
+   四列 minmax(0, 1fr) 等分，窄屏下标签与徽标不把底栏撑出横向溢出。 */
+.shell-nav {
+  position: fixed;
+  right: env(safe-area-inset-right);
+  bottom: 0;
+  left: env(safe-area-inset-left);
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.shell-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.shell-nav a[aria-current='page'] {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+  font-weight: 600;
+}

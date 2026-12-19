@@ -1,0 +1,5 @@
+{
+  "kind": "nodeScript",
+  "node": "install/node_modules/.bin/node.exe",
+  "script": "install/node_modules/npm-golden/bin/cli.js"
+}

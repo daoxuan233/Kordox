@@ -1,0 +1,5 @@
+{
+  "kind": "nodeScript",
+  "node": "install/node_modules/.bin/node.exe",
+  "script": "install/node_modules/.pnpm/pnpm-golden@file+..+pnpm-golden/node_modules/pnpm-golden/bin/cli.cjs"
+}

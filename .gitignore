@@ -15,6 +15,7 @@ coverage/
 # ---- Rust / Tauri 构建缓存 ----
 target/
 src-tauri/target/
+/src-tauri/binaries/
 
 # ---- 日志 ----
 *.log
@@ -42,3 +43,27 @@ desktop.ini
 # Historical verification scripts can generate machine-local output here.
 /docs/V1.0/verify-logs/*
 !/docs/V1.0/verify-logs/README.md
+
+# Android shell build outputs and synchronized copies.
+/companion-shell/android/.gradle/
+/companion-shell/android/.kotlin/
+/companion-shell/android/.cxx/
+/companion-shell/android/build/
+/companion-shell/android/app/build/
+/companion-shell/android/local.properties
+/companion-shell/android/gradlew
+/companion-shell/android/gradlew.bat
+/companion-shell/android/gradle/wrapper/gradle-wrapper.jar
+/companion-shell/android/capacitor-cordova-android-plugins/
+/companion-shell/android/app/src/main/assets/public/
+/companion-shell/android/app/src/main/assets/capacitor.config.json
+/companion-shell/android/app/src/main/assets/capacitor.plugins.json
+/companion-shell/android/app/src/main/res/xml/config.xml
+*.apk
+*.aab
+
+# Signing files and service configuration must never be tracked.
+*.jks
+*.keystore
+keystore.properties
+google-services.json

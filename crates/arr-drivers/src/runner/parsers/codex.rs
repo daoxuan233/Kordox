@@ -75,6 +75,11 @@ impl StreamParser for CodexParser {
 }
 
 impl CodexParser {
+    #[cfg(test)]
+    pub(in crate::runner) fn pending_diagnostic(&self) -> Option<&str> {
+        self.pending_error.as_deref()
+    }
+
     fn item(&mut self, item: &Value, completed: bool) -> Vec<AgentEvent> {
         self.operands = match item["type"].as_str() {
             Some("command_execution") if !completed => item["command"]
@@ -225,10 +230,23 @@ impl CodexParser {
         }
         let pending_error = self.pending_error.take();
         if is_error {
-            let message = nonempty(&line["error"]["message"])
-                .or(pending_error.as_deref())
-                .unwrap_or("Codex reported a failed turn");
-            events.push(terminal_error(message));
+            use arr_types::execution::TextSource;
+            let error = &line["error"];
+            let (source, text) = match (nonempty(&error["message"]), pending_error.as_deref()) {
+                (Some(text), _) => (TextSource::Terminal, Some(text)),
+                (None, Some(text)) => (TextSource::PendingDiagnostic, Some(text)),
+                _ => (TextSource::None, None),
+            };
+            let mut event = terminal_error(text.unwrap_or("Codex reported a failed turn"));
+            if let AgentEvent::Error { provider, .. } = &mut event {
+                *provider = crate::runner::classify::failure(
+                    super::ParserId::CodexExecJson,
+                    source,
+                    text,
+                    error,
+                );
+            }
+            events.push(event);
         }
         events.extend(self.result.complete(is_error, None));
         events

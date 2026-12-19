@@ -1,0 +1,27 @@
+// companion-shell/android —— 顶层构建脚本（M4-M02；S01-D2：AGP 8.13.0，Gradle 8.14.3 由 CI 的 setup-gradle 提供，
+// 不入库 wrapper 二进制与脚本）。Kotlin Gradle 插件与 Capacitor 8.7.1 CLI 的缺省 Kotlin 版本一致（2.2.20，
+// 不低于 UnifiedPush connector 3.3.6 所需的 kotlin-stdlib 2.2.10）。不得加入任何第三方服务插件的 classpath。
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20'
+    }
+}
+
+apply from: "variables.gradle"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

@@ -1,0 +1,17 @@
+{
+  "name": "kordox-companion-shell",
+  "version": "0.2.1-public",
+  "private": true,
+  "description": "Kordox companion Android shell (Capacitor wrapper around target/companion-dist)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=24.18.0" },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/core": "8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1",
+    "typescript": "5.9.3"
+  }
+}

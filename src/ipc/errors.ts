@@ -1,7 +1,7 @@
 /**
  * AppError：前端统一错误类型。
  *
- * - 后端错误：`code` 属于 45 个稳定 ErrorCode（types.ts ERROR_CODES = bindings/ErrorCode.ts），
+ * - 后端错误：`code` 属于 68 个稳定 ErrorCode（types.ts ERROR_CODES = bindings/ErrorCode.ts），
  *   由 `toAppError` 从 Tauri invoke 的 reject 值（序列化对象或 JSON 字符串）还原。
  * - 前端错误：`code` 属于 CLIENT_ERROR_CODES（不进入后端枚举，不写库），用于 IPC 不可用、协议不符等本地情形。
  */
@@ -55,7 +55,7 @@ export class AppError extends Error {
     this.code = code;
     this.detail = init.detail;
     this.retryable = init.retryable ?? false;
-    this.origin = isErrorCode(code) ? 'backend' : 'client';
+    this.origin = isErrorCode(this.code) ? 'backend' : 'client';
   }
 
   static fromPayload(payload: AppErrorPayload): AppError {
@@ -147,23 +147,46 @@ export function hasErrorCode(error: unknown, ...codes: readonly AppErrorCode[]):
 
 /* ── 错误码分组（ErrorCard 与 UI 文案按组处理） ── */
 
-/** mac-bridge 远端链路相关（定稿 §4.4.3 / §9.3）。 */
-export const BRIDGE_ERROR_CODES = [
-  'BRIDGE_UNAVAILABLE',
-  'BRIDGE_AUTH_FAILED',
-  'BRIDGE_PROJECT_UNMAPPED',
-  'BRIDGE_CONFIRM_REQUIRED',
-  'BRIDGE_RESULT_UNKNOWN',
-  'BRIDGE_TASK_FAILED',
+/**
+ * 远端传输链路相关（M1-UD-11：错误码已统一为 REMOTE_ 前缀；定稿 §4.4.3 / §9.3）。
+ * 远端「需人工确认」不再是独立错误码：后端以 CONFIRMATION_REQUIRED + detail.reason = remote_redispatch
+ * 且不带 digest 表达（只能在远端管理端批准，见 {@link isExternalApprovalError}）。
+ */
+export const REMOTE_ERROR_CODES = [
+  'REMOTE_UNAVAILABLE',
+  'REMOTE_AUTH_FAILED',
+  'REMOTE_RESULT_UNKNOWN',
   'REMOTE_NODE_OFFLINE',
 ] as const satisfies readonly ErrorCode[];
 
-export const BRIDGE_AUTH_RECOVERY =
-  '请重新登录远端桥接服务并刷新会话和 CSRF，再到「算力池」一键复检。继续前请先核对已有远端任务，避免重复提交。';
+/** 外部审批原因：远端任务需在远端管理端明确批准后才能继续（= arr_cnp::rpc::remote_redispatch_required）。 */
+export const EXTERNAL_APPROVAL_REASON = 'remote_redispatch';
 
-/** U-01「Claude 不走本机」锁触发时的错误码。 */
+function confirmDetailOf(detail: unknown): Record<string, unknown> | null {
+  if (!isRecord(detail)) return null;
+  // 兼容 { confirm: {...} } 包裹形状（部分调用方把确认挑战放在 detail.confirm 下）
+  const inner = isRecord(detail.confirm) ? detail.confirm : detail;
+  return inner;
+}
+
+/**
+ * 是否为「只能外部审批」的确认错误：CONFIRMATION_REQUIRED 且 reason = remote_redispatch，且没有可在本机签名的 digest。
+ * 这类错误不能在本机一键补传确认，只能引导用户去远端管理端核对并批准（C-14）。
+ */
+export function isExternalApprovalError(error: Pick<AppError, 'code' | 'detail'>): boolean {
+  if (error.code !== 'CONFIRMATION_REQUIRED') return false;
+  const detail = confirmDetailOf(error.detail);
+  if (detail === null || detail.reason !== EXTERNAL_APPROVAL_REASON) return false;
+  const digest = detail.digest;
+  return typeof digest !== 'string' || digest.trim() === '';
+}
+
+export const REMOTE_AUTH_RECOVERY =
+  '请重新完成远端传输的登录并刷新会话凭据，再到「算力池」一键复检。继续前请先核对已有远端任务，避免重复提交。';
+
+/** Placement errors rendered by the existing locked-state UI. */
 export const U01_ERROR_CODES = [
-  'LOCAL_ANTHROPIC_FORBIDDEN',
+  'PLACEMENT_RULE_DENIED',
   'EXECUTABLE_DISABLED',
 ] as const satisfies readonly ErrorCode[];
 
@@ -177,7 +200,8 @@ export const RESOLVE_ERROR_CODES = [
   'MODEL_UNVERIFIED',
   'CROSS_PROVIDER_FORBIDDEN',
   'NODE_UNAVAILABLE',
-  'LOCAL_ANTHROPIC_FORBIDDEN',
+  'PLACEMENT_RULE_DENIED',
+  'CONFIRMATION_REQUIRED',
   'EXECUTABLE_DISABLED',
   'EXECUTABLE_NOT_FOUND',
 ] as const satisfies readonly ErrorCode[];
@@ -204,7 +228,7 @@ export const SANDBOX_ERROR_CODES = [
   'EXECUTION_MODE_FORBIDDEN',
 ] as const satisfies readonly ErrorCode[];
 
-const BRIDGE_SET: ReadonlySet<string> = new Set<string>(BRIDGE_ERROR_CODES);
+const REMOTE_SET: ReadonlySet<string> = new Set<string>(REMOTE_ERROR_CODES);
 const U01_SET: ReadonlySet<string> = new Set<string>(U01_ERROR_CODES);
 const RESOLVE_SET: ReadonlySet<string> = new Set<string>(RESOLVE_ERROR_CODES);
 const ORCH_SET: ReadonlySet<string> = new Set<string>(ORCH_ERROR_CODES);
@@ -218,8 +242,8 @@ export function isSandboxErrorCode(code: unknown): boolean {
   return typeof code === 'string' && SANDBOX_SET.has(code);
 }
 
-export function isBridgeErrorCode(code: unknown): boolean {
-  return typeof code === 'string' && BRIDGE_SET.has(code);
+export function isRemoteErrorCode(code: unknown): boolean {
+  return typeof code === 'string' && REMOTE_SET.has(code);
 }
 
 export function isU01ErrorCode(code: unknown): boolean {
@@ -231,13 +255,14 @@ export function isResolveErrorCode(code: unknown): boolean {
 }
 
 /**
- * 是否允许 UI 提供「重试」入口。BRIDGE_RESULT_UNKNOWN / BRIDGE_CONFIRM_REQUIRED 永远不可一键重试
+ * 是否允许 UI 提供「重试」入口。REMOTE_RESULT_UNKNOWN 与需外部审批的 CONFIRMATION_REQUIRED 永远不可一键重试
  * （C-14：禁止重放 tasks create、禁止代替用户补传 --confirm）。
  * M2：DECISION_STALE / ORCH_INVALID_TRANSITION 应刷新 run 快照后重新决策；SANDBOX_VIOLATION /
  * EXECUTION_MODE_FORBIDDEN 属于 A2 安全边界（C-15），同样不提供一键重试。
  */
 export function canOfferRetry(error: AppError): boolean {
-  if (error.is('BRIDGE_RESULT_UNKNOWN', 'BRIDGE_CONFIRM_REQUIRED', 'BRIDGE_AUTH_FAILED')) return false;
+  if (error.is('PLACEMENT_RULE_DENIED', 'CONFIRMATION_REQUIRED', 'CONFIRM_DIGEST_MISMATCH', 'LEGACY')) return false;
+  if (error.is('REMOTE_RESULT_UNKNOWN', 'REMOTE_AUTH_FAILED')) return false;
   if (error.is('DECISION_STALE', 'ORCH_INVALID_TRANSITION', 'SANDBOX_VIOLATION', 'EXECUTION_MODE_FORBIDDEN', 'INTERRUPT_GUARD_TRIGGERED')) {
     return false;
   }

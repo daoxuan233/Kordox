@@ -1,11 +1,11 @@
 /**
- * 开发态 mock：workflow_* 编排模板（V1.1 · 开放式自定义编排）。
+ * 开发态 mock：workflow_* 编排模板（V1.1 · 开放式自定义编排；M1-B11 起返回带 smdp 的模板文档）。
  *
  * - 内置黄金模板逐字段复刻 src-tauri/src/orchestrator/workflow.rs `builtin_layout_design_template()`
- *   （9 个节点 / 13 条连线 / 4 个门禁，updatedAt = 0）；
+ *   （9 个节点 / 13 条连线 / 4 个门禁，updatedAt = 0；节点槽位为六槽位规范名）；
  * - 语义对齐 storage/repo/workflow_templates.rs：list 按「内置优先 → 名称 → ID」排序；内置模板不可保存 / 删除
  *   （INVALID_ARGUMENT）；clone 生成新 ID、去除首尾空白的名称、builtin = false；保存前按后端规则校验
- *   （src/lib/workflowGraph.ts）；不存在 → NOT_FOUND。
+ *   （src/lib/workflowGraph.ts）；不存在 → NOT_FOUND；保存时省略 smdp ≡ 沿用已存值（新模板取默认值）。
  * - 这是开发态模拟，**不是事实来源**。
  */
 
@@ -15,13 +15,16 @@ import {
   type ErrorCode,
   type ReviewGateSpec,
   type Role,
+  type SmdpConfig,
   type StepKind,
   type StepPhase,
   type WorkflowEdge,
   type WorkflowEdgeCondition,
   type WorkflowNode,
   type WorkflowNodeKind,
-  type WorkflowTemplateSpec,
+  type WorkflowSaveTemplate,
+  type WorkflowSlot,
+  type WorkflowTemplateDocument,
 } from '../types';
 import { workflowIssue, type WorkflowIssue } from '../../lib/workflowGraph';
 
@@ -35,20 +38,27 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-type NodeSeed = [id: string, label: string, kind: WorkflowNodeKind, slot: string, prompt: string, x: number, y: number];
+/** = arr_types::template::SmdpConfig::default()（mode auto、无显式层、L3 自动消解）。 */
+export function defaultSmdpConfig(): SmdpConfig {
+  return { mode: 'auto', layers: [], l3AutoDismiss: true };
+}
+
+type NodeSeed = [
+  id: string, label: string, kind: WorkflowNodeKind, slot: WorkflowSlot, prompt: string, x: number, y: number,
+];
 
 const BUILTIN_NODES: readonly NodeSeed[] = [
   ['dispatcher', 'Dispatcher', 'triage', 'controller', 'Assess the request and dispatch independent planning.', 380, 0],
-  ['lead', 'Lead', 'proposal', 'lead', 'Develop the architecture and design proposal.', 130, 150],
-  ['collaborator', 'Collaborator', 'proposal', 'collaborator', 'Develop an independent counterproposal.', 630, 150],
-  ['r1', 'R1', 'review', 'collaborator', 'Cross-review both proposals and identify unresolved differences.', 380, 300],
-  ['synthesis', 'Synthesis', 'synthesis', 'lead', 'Compare proposals, synthesize the design and issue task cards.', 380, 450],
-  ['r2', 'R2', 'review', 'collaborator', 'Review each task card for scope and acceptance criteria.', 380, 600],
+  ['lead', 'Lead', 'proposal', 'planner', 'Develop the architecture and design proposal.', 130, 150],
+  ['collaborator', 'Collaborator', 'proposal', 'reviewer', 'Develop an independent counterproposal.', 630, 150],
+  ['r1', 'R1', 'review', 'reviewer', 'Cross-review both proposals and identify unresolved differences.', 380, 300],
+  ['synthesis', 'Synthesis', 'synthesis', 'planner', 'Compare proposals, synthesize the design and issue task cards.', 380, 450],
+  ['r2', 'R2', 'review', 'reviewer', 'Review each task card for scope and acceptance criteria.', 380, 600],
   [
     'executor', 'Executor', 'execute', 'executor',
     'Implement the approved task cards in the sandbox, including requested image assets.', 380, 750,
   ],
-  ['r3', 'R3', 'review', 'lead', 'Review the delivered changes against the approved task cards.', 380, 900],
+  ['r3', 'R3', 'review', 'planner', 'Review the delivered changes against the approved task cards.', 380, 900],
   ['summarize', 'Summarize', 'summarize', 'controller', 'Produce a single account of the results and outstanding decisions.', 380, 1050],
 ];
 
@@ -75,13 +85,13 @@ const BUILTIN_GATES: ReadonlyArray<[id: string, label: string, review: string, t
   ['r3', 'R3', 'r3', 'executor'],
 ];
 
-/** = workflow.rs `builtin_layout_design_template()`。 */
-export function builtinLayoutDesignTemplate(): WorkflowTemplateSpec {
+/** = workflow.rs `builtin_layout_design_template()`（文档形态：附默认 smdp）。 */
+export function builtinLayoutDesignTemplate(): WorkflowTemplateDocument {
   const nodes: WorkflowNode[] = BUILTIN_NODES.map(([id, label, kind, slot, prompt, x, y]) => ({
     id,
     label,
     kind,
-    roleSlot: slot,
+    slot,
     writePermission: kind === 'execute' ? 'sandbox_write' : 'read_only',
     promptTemplate: prompt,
     binding: null,
@@ -114,6 +124,7 @@ export function builtinLayoutDesignTemplate(): WorkflowTemplateSpec {
     gates,
     isolation: { execution: 'sandbox', writeIsolation: 'write_lock' },
     updatedAt: 0,
+    smdp: defaultSmdpConfig(),
   };
 }
 
@@ -163,17 +174,23 @@ export function mockStepKind(node: Pick<WorkflowNode, 'kind' | 'writePermission'
   }
 }
 
+/** 槽位 → 角色：六槽位规范名与旧模板中的历史槽位名（= arr_types::template::workflow_slot 的别名表）。 */
 const SLOT_ROLE: Readonly<Record<string, Role>> = {
   controller: 'controller',
+  dispatcher: 'controller',
+  planner: 'claude',
   lead: 'claude',
+  reviewer: 'gemini',
   collaborator: 'gemini',
+  synthesizer: 'claude',
   executor: 'codex',
+  verifier: 'codex',
 };
 
 /** 逻辑槽位 → 角色（mock 近似 effects.rs `workflow_role`）。 */
-export function mockWorkflowRole(node: Pick<WorkflowNode, 'kind' | 'roleSlot' | 'writePermission'>): Role {
+export function mockWorkflowRole(node: Pick<WorkflowNode, 'kind' | 'slot' | 'writePermission'>): Role {
   const slot: Role | undefined =
-    node.roleSlot !== null && Object.hasOwn(SLOT_ROLE, node.roleSlot) ? SLOT_ROLE[node.roleSlot] : undefined;
+    node.slot !== null && Object.hasOwn(SLOT_ROLE, node.slot) ? SLOT_ROLE[node.slot] : undefined;
   if (slot) return slot;
   if (node.writePermission === 'sandbox_write' || node.kind === 'execute') return 'codex';
   if (node.kind === 'review') return 'gemini';
@@ -184,7 +201,7 @@ export function mockWorkflowRole(node: Pick<WorkflowNode, 'kind' | 'roleSlot' | 
 const BUILTIN_IMMUTABLE = 'Built-in workflow templates are immutable. Clone the template to make changes.';
 
 export interface WorkflowMockState {
-  templates: Map<string, WorkflowTemplateSpec>;
+  templates: Map<string, WorkflowTemplateDocument>;
   serial: number;
 }
 
@@ -193,19 +210,19 @@ export function createWorkflowState(): WorkflowMockState {
   return { templates: new Map([[builtin.id, builtin]]), serial: 0 };
 }
 
-function requireTemplate(state: WorkflowMockState, id: unknown): WorkflowTemplateSpec {
+function requireTemplate(state: WorkflowMockState, id: unknown): WorkflowTemplateDocument {
   const template = typeof id === 'string' ? state.templates.get(id) : undefined;
   if (!template) fail('NOT_FOUND', 'Workflow template was not found', { id: id ?? null });
   return template;
 }
 
-function validate(template: WorkflowTemplateSpec): void {
+function validate(template: WorkflowTemplateDocument): void {
   const issue = workflowIssue(template);
   if (issue) fail('INVALID_ARGUMENT', workflowIssueMessage(issue), { kind: issue.kind, ref: issue.ref });
 }
 
-function isTemplate(value: unknown): value is WorkflowTemplateSpec {
-  const t = value as WorkflowTemplateSpec | null;
+function isTemplate(value: unknown): value is WorkflowSaveTemplate {
+  const t = value as WorkflowSaveTemplate | null;
   return (
     typeof t === 'object' && t !== null && typeof t.id === 'string' && typeof t.name === 'string' &&
     Array.isArray(t.nodes) && Array.isArray(t.edges) && Array.isArray(t.gates) &&
@@ -213,7 +230,7 @@ function isTemplate(value: unknown): value is WorkflowTemplateSpec {
   );
 }
 
-export function workflowList(state: WorkflowMockState): WorkflowTemplateSpec[] {
+export function workflowList(state: WorkflowMockState): WorkflowTemplateDocument[] {
   return [...state.templates.values()].sort(
     (a, b) =>
       Number(b.builtin) - Number(a.builtin) ||
@@ -222,25 +239,32 @@ export function workflowList(state: WorkflowMockState): WorkflowTemplateSpec[] {
   );
 }
 
-export function workflowGet(state: WorkflowMockState, id: unknown): WorkflowTemplateSpec {
+export function workflowGet(state: WorkflowMockState, id: unknown): WorkflowTemplateDocument {
   return requireTemplate(state, id);
 }
 
-export function workflowSave(state: WorkflowMockState, raw: unknown): WorkflowTemplateSpec {
+export function workflowSave(state: WorkflowMockState, raw: unknown): WorkflowTemplateDocument {
   if (!isTemplate(raw)) fail('INVALID_ARGUMENT', 'A workflow template is required');
   if (raw.builtin || raw.id === BUILTIN_WORKFLOW_ID) fail('INVALID_ARGUMENT', BUILTIN_IMMUTABLE);
-  if (state.templates.get(raw.id)?.builtin) fail('INVALID_ARGUMENT', BUILTIN_IMMUTABLE);
-  const template: WorkflowTemplateSpec = { ...clone(raw), description: raw.description ?? '', builtin: false };
+  const previous = state.templates.get(raw.id);
+  if (previous?.builtin) fail('INVALID_ARGUMENT', BUILTIN_IMMUTABLE);
+  const { smdp, ...graph } = clone(raw);
+  const template: WorkflowTemplateDocument = {
+    ...graph,
+    description: raw.description ?? '',
+    builtin: false,
+    smdp: smdp ?? previous?.smdp ?? defaultSmdpConfig(),
+  };
   validate(template);
   template.updatedAt = Date.now();
   state.templates.set(template.id, template);
   return template;
 }
 
-export function workflowClone(state: WorkflowMockState, sourceId: unknown, name: unknown): WorkflowTemplateSpec {
+export function workflowClone(state: WorkflowMockState, sourceId: unknown, name: unknown): WorkflowTemplateDocument {
   const source = requireTemplate(state, sourceId);
   state.serial += 1;
-  const template: WorkflowTemplateSpec = {
+  const template: WorkflowTemplateDocument = {
     ...clone(source),
     id: `wf-mock-${Date.now().toString(36)}-${state.serial}`,
     name: typeof name === 'string' ? name.trim() : '',

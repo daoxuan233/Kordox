@@ -1,0 +1,109 @@
+/* 节点属性懒加载小节：颜色只引用 tokens.css 变量（FA-01），不含颜色字面量。 */
+
+.dsx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 分段选择（写入权限 / 写入隔离 / 评审多样性 / 验证要求）：随小节自身加载——小节也会在对话任务卡中独立展开（验证要求，M08），
+   不依赖编辑器样式（workflow-editor.css）是否已加载，选中态冷启动即可见。 */
+.wfe-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wfe-seg-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.wfe-seg-opt.is-on {
+  border-color: transparent;
+  background: var(--solid-bg);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+
+.dsx-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dsx-seats {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dsx-seat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dsx-seat-main,
+.dsx-badges,
+.dsx-seat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.dsx-checks {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.dsx-layers,
+.dsx-seat-add {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.dsx-seat-add > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+/* SeatPicker（FE-N1）：所选设备的可用性状态行；语气色只取状态 tokens。 */
+.dsx-seat-device {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.dsx-seat-device > .ico {
+  flex-shrink: 0;
+}
+
+.dsx-seat-device.is-ok {
+  color: var(--st-ok);
+}
+
+.dsx-seat-device.is-warn {
+  color: var(--st-warn);
+}
+
+.dsx-seat-device.is-idle {
+  color: var(--text-muted);
+}

@@ -4,7 +4,8 @@
  * - 输入：AppError、后端序列化负载 `{ code, message, detail?, retryable }` 或任意异常（经 toAppError 归一化）。
  * - 展示：语气图标 + 友好中文标题（errorCatalog）+ 错误码徽章 + 来源（后端 / 前端）+ 说明 + 原文 + 操作指引。
  * - 重试：缺省只在 canOfferRetry(error) 时提供（retryable = true）；retryMode = 'always' 用于只读操作的重试
- *   （如重新连接后端）。BRIDGE_RESULT_UNKNOWN / BRIDGE_CONFIRM_REQUIRED 在任何模式下都不提供重试（C-14）。
+ *   （如重新连接后端）。REMOTE_RESULT_UNKNOWN 与需远端人工批准的 CONFIRMATION_REQUIRED（remote_redispatch）
+ *   在任何模式下都不提供重试（C-14）。
  * - 复制诊断：脱敏 JSON（diagnostics.ts），复制结果经 aria-live 播报。
  * - 颜色全部来自 token（FA-01）；图标按钮都带文字或 aria-label（FA-15）。
  */
@@ -23,7 +24,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Icon } from '../Icon';
-import { canOfferRetry, toAppError } from '../../ipc/errors';
+import { canOfferRetry, isExternalApprovalError, toAppError } from '../../ipc/errors';
 import { describeError, type ErrorTone } from './errorCatalog';
 import { buildErrorDiagnostics, copyText } from './diagnostics';
 import { confirmationCopy } from './confirmationCopy';
@@ -36,7 +37,8 @@ const TONE_ICON: Readonly<Record<ErrorTone, LucideIcon>> = {
 };
 
 /** 永远不提供重试入口的错误码（C-14：禁止重放 tasks create、禁止代替用户补传 --confirm）。 */
-const NEVER_RETRY = ['BRIDGE_RESULT_UNKNOWN', 'BRIDGE_CONFIRM_REQUIRED'] as const;
+/** 结果不明的远端错误不能盲目重试；LEGACY 只读展示历史记录，同样不提供重试。 */
+const NEVER_RETRY = ['REMOTE_RESULT_UNKNOWN', 'LEGACY'] as const;
 
 const COPY_FEEDBACK_MS = 2400;
 
@@ -85,7 +87,8 @@ export function ErrorCard({
     [],
   );
 
-  const retryBlocked = appError.is(...NEVER_RETRY);
+  // 需在远端管理端人工批准的确认（remote_redispatch，无本机摘要）在任何模式下都不提供重试（C-14）
+  const retryBlocked = appError.is(...NEVER_RETRY) || isExternalApprovalError(appError);
   const showRetry =
     onRetry !== undefined && !retryBlocked && (retryMode === 'always' || canOfferRetry(appError));
   const showNodes = copy.action === 'openNodes' && onOpenNodes !== undefined;

@@ -8,7 +8,8 @@
  * - 6 种形状：鼠标悬停与键盘聚焦两条路径都出现全局唯一详卡；字段三态（缺失「未记录」、真实 0 为 0、无伪造 0）；
  *   点击打开 'event' 抽屉（DrawerSlot 按注册表渲染 BoardEventDrawer）、◆「去拍板」定位对话中的决策卡。
  * - 表格三态与「只看等你」过滤；board-no-waiting / board-empty 空态。
- * - CLI「绑定任务」：活跃 CLI 卡显示所属会话与阶段并可跳转；U-01 锁定卡无任何入口。
+ * - CLI「绑定任务」：活跃 CLI 卡显示所属会话与阶段并可跳转；远端泳道归属传输通道卡（transport:<传输>）与远端算力池卡
+ *   （<工具>@remote），不绑定节点 ID；本机锁定卡（安全策略）无任何入口。
  * - StageNav「等你 N」徽标（#nav-wait-badge）：快照计数 / orchestration 派生 / N = 0 隐藏。
  * - FA-01：渲染出的 SVG 与看板源码中没有颜色字面量。
  * - FA-06b：20 组 / 2,000 事件——派生模型 < 50 ms；jsdom 首帧提交给出稳健预算；悬停只重渲染详卡。
@@ -36,8 +37,9 @@ import type {
 } from '../../../ipc/types';
 import { resetBoardStore, useBoardStore } from '../../../state/board';
 import { resetChatStore, useChatStore } from '../../../state/chat';
-import { resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
+import { remotePillId, resetCliStatusStore, useCliStatusStore } from '../../../state/cliStatus';
 import { getDrawerPanel } from '../../../state/drawerRegistry';
+import { POLICY_DENIED_REASON } from '../../../state/nodes';
 import { resetOrchestrationStore, useOrchestrationStore } from '../../../state/orchestration';
 import { readInitialWorkspace, useWorkspaceStore } from '../../../state/projects';
 import { resetUiStore, useUiStore } from '../../../state/ui';
@@ -46,6 +48,7 @@ import { StageNav } from '../../layout/StageNav';
 import { BoardEventDrawer } from '../BoardEventDrawer';
 import { WorkBoard } from '../WorkBoard';
 import { resetBoardEventStore, useBoardEventStore } from '../boardEvents';
+import { transportCardKey } from '../boardModel';
 import {
   SHAPE_META,
   SHAPE_ORDER,
@@ -55,6 +58,7 @@ import {
   dispatchLabel,
   eventAriaLabel,
   formatDuration,
+  localizeBoardEvent,
   patternLabel,
   placeHoverCard,
   timeDomain,
@@ -135,10 +139,10 @@ function ev(id: string, shape: ShapeType, patch: Partial<BoardEvent> = {}): Boar
 
 const ROLE_DEFAULTS: Record<BoardLaneRole, Partial<BoardLane>> = {
   dispatcher: { alias: null, effort: null, node: null, runner: null },
-  controller: { alias: 'hydrogen', effort: 'low', node: 'local-win', runner: 'local' },
-  claude: { alias: 'opus', effort: 'xhigh', node: 'mac-1', runner: 'mac-bridge' },
-  gemini: { alias: 'carbon', effort: 'high', node: 'local-win', runner: 'local' },
-  codex: { alias: 'sol', effort: 'high', node: 'local-win', runner: 'local' },
+  controller: { alias: 'hydrogen', effort: 'low', node: 'local', runner: 'local' },
+  claude: { alias: 'opus', effort: 'xhigh', node: 'remote-mac-a', runner: 'ssh' },
+  gemini: { alias: 'carbon', effort: 'high', node: 'local', runner: 'local' },
+  codex: { alias: 'sol', effort: 'high', node: 'local', runner: 'local' },
 };
 
 function lane(key: string, role: BoardLaneRole, patch: Partial<BoardLane> = {}): BoardLane {
@@ -259,7 +263,7 @@ const SHAPES_GROUP = group('shapes', {
         ev('e-file', 'file', {
           title: '实现流式导出服务后端',
           target: 'src/x.rs',
-          node: 'local-win',
+          node: 'local',
           durationMs: 6200,
           tokensIn: 0,
           tokensOut: 1234,
@@ -319,17 +323,17 @@ const CLI: CliStatus[] = [
     apiKeyEnvMasked: [],
     runningSpans: 0,
     lastProbeAt: null,
-    detail: 'U-01：本机禁用',
+    detail: '安全策略禁止本机运行：不探测、不调用',
     localEnabled: false,
-    disabledReason: 'U-01',
+    disabledReason: POLICY_DENIED_REASON,
   },
 ];
 
 const NODES: NodeStatus[] = [
   {
-    id: 'mac-1',
-    display: 'mac-1',
-    runner: 'mac-bridge',
+    id: 'remote-mac-a',
+    display: 'remote-mac-a',
+    runner: 'ssh',
     enabled: true,
     online: true,
     agents: ['claude'],
@@ -472,19 +476,20 @@ describe('并发阶梯面积图', () => {
 
   it('派发胶囊：1 s 内同源 fanout 合并为「×2」；步骤种类映射中文；at = null 标「派发时刻未记录」', () => {
     expect(dispatchLabel({ label: 'proposal', kind: 'fanout' })).toBe('派出 · 独立提案');
-    expect(dispatchLabel({ label: 'execution', kind: 'relay' })).toBe('串行接力 · Codex 执行');
+    expect(dispatchLabel({ label: 'execution', kind: 'relay' })).toBe('串行接力 · 沙箱执行');
     expect(dispatchLabel({ label: '派出 · 单轮对话', kind: 'single' })).toBe('派出 · 单轮对话');
+    expect(dispatchLabel({ label: 'Verifying', kind: 'fanout' })).toBe('派出 · 验证中');
 
     const view = buildGroupView(MIXED, TO);
     expect(view.capsules.map((c) => [c.label, c.x, c.count, c.unrecorded])).toEqual([
       ['派出 · 独立提案 ×2', 9, 2, false],
-      ['串行接力 · Codex 执行', 60, 1, true],
+      ['串行接力 · 沙箱执行', 60, 1, true],
     ]);
 
     showBoard(snap([MIXED]));
     const capsules = within(groupCard('mixed')).getByRole('list', { name: '中控派发' });
     const items = within(capsules).getAllByRole('listitem');
-    expect(items.map((li) => li.textContent)).toEqual(['派出 · 独立提案 ×2', '串行接力 · Codex 执行 · 派发时刻未记录']);
+    expect(items.map((li) => li.textContent)).toEqual(['派出 · 独立提案 ×2', '串行接力 · 沙箱执行 · 派发时刻未记录']);
     expect(items[1].className).toContain('is-unrecorded');
   });
 });
@@ -555,6 +560,91 @@ describe('派发箭线 overlay 与泳道', () => {
   });
 });
 
+/* ───────────────────────── 验证中（后端看板投影） ───────────────────────── */
+
+/**
+ * 按 telemetry/workboard.rs 的真实投影构造：任务卡进入验证中时，后端把其锚点执行 span 的泳道状态强制为 run、
+ * segment caption 写死为 `Verifying`，并合成编排器 subtask 事件（id `verifying:<卡 id>`、title `Verifying`、
+ * target 为任务卡号、spanId 指向锚点 span、occurredAt 取任务卡更新时间）。执行 span 本身已经结束（done）。
+ */
+const VERIFYING = group('verifying', {
+  runId: 'run-verify',
+  state: 'execution',
+  concurrency: series([[1000, 1], [3000, 0]]),
+  lanes: [
+    lane('L-verify-ctrl', 'dispatcher', { state: 'run' }),
+    lane('L-verify-codex', 'codex', {
+      state: 'run',
+      segments: [seg('sp-v', 1000, 3000, { state: 'done', stepKind: 'execution', caption: 'Verifying' })],
+      events: [
+        ev('verifying:card-1', 'subtask', {
+          origin: 'orchestrator',
+          title: 'Verifying',
+          target: 'TC-01',
+          node: 'local',
+          spanId: 'sp-v',
+          occurredAt: T0 + 3200,
+        }),
+      ],
+      counts: { ...NO_COUNTS, subtask: 1 },
+    }),
+  ],
+  dispatches: [{ fromSpanId: null, toSpanId: 'sp-v', at: T0 + 900, kind: 'single', label: 'execution' }],
+});
+
+describe('验证中 · 后端看板投影的自然中文', () => {
+  it('派生模型：segment caption 与编排器 subtask 事件标题换成「验证中」，target 保留任务卡号；解析器事件不替换', () => {
+    const view = buildGroupView(VERIFYING, TO);
+    const codex = view.lanes.find((item) => item.key === 'L-verify-codex');
+    if (!codex) throw new Error('验证中泳道未生成');
+    expect(codex.segments[0].caption).toBe('验证中');
+    expect(codex.segments[0].title.startsWith('验证中 · ')).toBe(true);
+    expect(codex.summary).toBe('执行 泳道 · 在跑 · 1 个事件');
+    expect(codex.events[0].event).toMatchObject({
+      id: 'verifying:card-1',
+      origin: 'orchestrator',
+      shape: 'subtask',
+      title: '验证中',
+      target: 'TC-01',
+      spanId: 'sp-v',
+    });
+    expect(codex.events[0].label).toBe('子任务 · TC-01 · 耗时未记录');
+    // 只替换编排器合成的投影标题：解析器事件的标题是真实工具名，原样保留
+    const parser = ev('tool-verifying', 'tool', { title: 'Verifying' });
+    expect(localizeBoardEvent(parser)).toBe(parser);
+    expect(localizeBoardEvent(ev('other', 'subtask', { origin: 'orchestrator', title: 'R2 审阅' })).title).toBe('R2 审阅');
+  });
+
+  it('界面：泳道 bar、悬停详卡与事件抽屉都显示「验证中」，不透出英文投影标题', () => {
+    useWorkspaceStore.setState({ sessionsStatus: 'ready', sessions: [session('s-verifying')] });
+    showBoard(snap([VERIFYING]));
+    const card = groupCard('verifying');
+    const row = card.querySelector<HTMLElement>('.swim-row[data-role="codex"]');
+    if (!row) throw new Error('Codex 泳道未渲染');
+    const bar = row.querySelector<HTMLElement>('.swim-bar[data-span="sp-v"]');
+    if (!bar) throw new Error('验证中 segment 未渲染');
+    expect(bar.querySelector('.swim-bar-caption')?.textContent).toBe('验证中');
+    expect(bar.title).toContain('验证中');
+    expect(marker('subtask').getAttribute('aria-label')).toBe('子任务 · TC-01 · 耗时未记录');
+
+    fireEvent.mouseEnter(marker('subtask'));
+    const tip = screen.getByRole('tooltip');
+    expect(tip.querySelector('.hc-title')?.textContent).toBe('验证中');
+    expect(field(tip, 'target')).toBe('TC-01');
+    expect(tip.textContent).not.toContain('Verifying');
+    fireEvent.mouseLeave(marker('subtask'));
+
+    fireEvent.click(marker('subtask'));
+    render(<DrawerSlot />);
+    const drawer = document.querySelector<HTMLElement>('.wb-event-drawer');
+    if (!drawer) throw new Error('事件抽屉未渲染');
+    expect(drawer.querySelector('.wb-ed-event')?.textContent).toBe('验证中');
+    expect(field(drawer, 'shape')).toBe('子任务 · 编排器合成');
+    expect(drawer.textContent).not.toContain('Verifying');
+    expect(card.outerHTML).not.toMatch(/Verifying/);
+  });
+});
+
 /* ───────────────────────── 6 形状 · 悬停详卡 · 抽屉 ───────────────────────── */
 
 describe('6 形状锚点 · 全局唯一悬停详卡', () => {
@@ -617,7 +707,7 @@ describe('6 形状锚点 · 全局唯一悬停详卡', () => {
     let card = screen.getByRole('tooltip');
     expect(within(card).getByText('实现流式导出服务后端')).toBeTruthy();
     expect(field(card, 'target')).toBe('src/x.rs');
-    expect(field(card, 'node')).toBe('local-win');
+    expect(field(card, 'node')).toBe('local');
     expect(field(card, 'duration')).toBe('6.2 s');
     expect(card.querySelector('[data-token="in"]')?.textContent).toBe('输入 0');
     expect(card.querySelector('[data-token="out"]')?.textContent).toBe('输出 1,234');
@@ -655,7 +745,7 @@ describe('6 形状锚点 · 全局唯一悬停详卡', () => {
           ev('change', 'file', { title: 'file_change', occurredAt: T0 + 2400, detail: JSON.stringify({
             callId: 'change', result: { changes: [{ path: 'docs/output.md', kind: 'add' }, { path: 'docs/missing.md' }] },
           }) }),
-          ev('remote-mcp', 'mcp', { title: 'mcp__windows_files__read_file', node: 'mac-2', occurredAt: T0 + 2600 }),
+          ev('remote-mcp', 'mcp', { title: 'mcp__windows_files__read_file', node: 'remote-mac-b', occurredAt: T0 + 2600 }),
         ] }),
       ],
     };
@@ -766,7 +856,7 @@ const TABLE_WAIT = group('t-wait', {
   ],
 });
 const TABLE_RUN = group('t-run', {
-  title: 'mac-bridge 透传',
+  title: '远端传输透传',
   lanes: [lane('T-codex', 'codex', { state: 'run', counts: { file: 0, skill: null, mcp: null, tool: 0, approval: null, subtask: null } })],
 });
 
@@ -851,7 +941,8 @@ describe('表格视图 · 计数三态 · 只看等你', () => {
     // V1.1 M0：图例收敛为图标，文字说明在悬停提示（并保留读屏文字）
     const note = legend.querySelector('.leg-note') as HTMLElement;
     expect(note.getAttribute('title')).toBe('悬停形状看详情卡 · 缺失的数据显示为「—」（尚未记录）');
-    expect(legend.textContent).not.toContain('U-01');
+    // 锁定原因的原文不进入图例（策略锁定只以锁形图标 +「本机已禁用」提示）
+    expect(legend.textContent).not.toContain(POLICY_DENIED_REASON);
     for (const label of ['在跑', '等你', '已跑完', '排队', '未记录']) {
       const item = within(within(legend).getByRole('list', { name: '状态条' })).getByText(label);
       expect(item.className).toBe('sr-only');
@@ -863,7 +954,7 @@ describe('表格视图 · 计数三态 · 只看等你', () => {
 /* ───────────────────────── CLI「绑定任务」 ───────────────────────── */
 
 describe('CLI 状态矩阵 ·「绑定任务」', () => {
-  it('活跃 CLI 卡显示所属会话与阶段，点击跳转；U-01 锁定卡无任何入口', () => {
+  it('活跃 CLI 卡显示所属会话与阶段，点击跳转；本机锁定卡（安全策略）无任何入口', () => {
     useCliStatusStore.setState({ status: 'ready', cli: CLI, nodes: NODES, cliError: null, nodesError: null });
     useWorkspaceStore.setState({ sessionsStatus: 'ready', sessions: [session('s-shapes')] });
     showBoard(snap([SHAPES_GROUP]));
@@ -879,8 +970,32 @@ describe('CLI 状态矩阵 ·「绑定任务」', () => {
     const agy = document.querySelector<HTMLElement>('[data-cli="agy"]') as HTMLElement;
     expect(agy.querySelector('.wb-bind')?.textContent).toBe('绑定任务当前无活跃任务');
     const claude = document.querySelector<HTMLElement>('[data-cli="claude"]') as HTMLElement;
+    expect(claude.getAttribute('data-locked')).toBe('true');
+    expect(within(claude).getByText(/已禁用 · 安全策略/)).toBeTruthy(); // isPolicyLockReason：原因原文不直接呈现
+    expect(claude.textContent).not.toContain(POLICY_DENIED_REASON);
     expect(claude.querySelector('.wb-bind')).toBeNull();
     expect(within(claude).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('远端泳道绑定到传输通道卡与远端算力池卡（describeRemoteTransports / remotePill），不注入写死的通道', () => {
+    useCliStatusStore.setState({ status: 'ready', cli: CLI, nodes: NODES, cliError: null, nodesError: null });
+    showBoard(
+      snap([
+        group('remote', {
+          lanes: [lane('R', 'claude', { segments: [seg('sp-r', 1000, null, { state: 'running', caption: '远端综合' })] })],
+        }),
+      ]),
+    );
+    // 本机执行器行（buildLocalExecutorRows）剔除远端传输；传输卡 key = transport:<传输>，算力池卡 key = <工具>@remote
+    const keys = Array.from(document.querySelectorAll<HTMLElement>('.wb-cli-card')).map((el) => el.dataset.cli);
+    expect(keys).toEqual(['agy', 'codex', 'claude', transportCardKey('ssh'), remotePillId('claude')]);
+    for (const key of ['transport:ssh', 'claude@remote']) {
+      const bind = document.querySelector<HTMLElement>(`[data-cli="${key}"] .wb-bind`) as HTMLElement;
+      expect(bind.dataset.bind).toBe('bound');
+      expect(within(bind).getByRole('button').textContent).toBe('会话 remote · 远端综合');
+    }
+    // 远端泳道不归属本机锁定的 claude 卡
+    expect(document.querySelector('[data-cli="claude"] .wb-bind')).toBeNull();
   });
 
   it('快照未就绪 →「未记录」（不写「无任务」）；按角色默认执行器归属', () => {
@@ -900,8 +1015,12 @@ describe('CLI 状态矩阵 ·「绑定任务」', () => {
         lanes: [lane('R', 'claude', { segments: [seg('sp-r', 1000, null, { state: 'waiting_user', caption: '等你回答' })] })],
       }),
     ]);
-    expect(remote?.get('mac-bridge')?.state).toBe('waiting_user');
-    expect(remote?.get('claude@mac-1')?.stage).toBe('等你回答');
+    // 远端泳道（runner = ssh）→ 传输通道卡 transport:ssh + 远端算力池卡 claude@remote（不限定节点 ID）
+    expect(transportCardKey('ssh')).toBe('transport:ssh');
+    expect(remotePillId('claude')).toBe('claude@remote');
+    expect(remote?.get('transport:ssh')?.state).toBe('waiting_user');
+    expect(remote?.get('claude@remote')?.stage).toBe('等你回答');
+    expect(remote?.has('claude')).toBe(false);
   });
 });
 

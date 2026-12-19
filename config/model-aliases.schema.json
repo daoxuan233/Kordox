@@ -11,7 +11,23 @@
     "limits": { "$ref": "#/$defs/limits" },
     "policies": { "$ref": "#/$defs/policies" },
     "providers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/provider" } },
-    "executables": { "type": "object", "additionalProperties": { "$ref": "#/$defs/executable" } },
+    "executables": {
+      "type": "object",
+      "properties": {
+        "claude": {
+          "$ref": "#/$defs/executable",
+          "properties": { "profiles": { "properties": { "sandbox-write": { "$ref": "#/$defs/claudeWrite" } } } }
+        },
+        "agy": {
+          "$ref": "#/$defs/executable",
+          "properties": { "profiles": { "properties": { "sandbox-write": { "$ref": "#/$defs/agyWrite" } } } }
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/executable",
+        "properties": { "profiles": { "properties": { "sandbox-write": { "$ref": "#/$defs/codexWrite" } } } }
+      }
+    },
     "runners": { "type": "object", "additionalProperties": { "$ref": "#/$defs/runner" } },
     "aliases": { "type": "object", "additionalProperties": { "$ref": "#/$defs/alias" } },
     "roles": { "type": "object", "additionalProperties": { "$ref": "#/$defs/role" } },
@@ -23,7 +39,7 @@
     "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
     "efforts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/effort" } },
     "verified": { "enum": ["pending", "listed", "live"] },
-    "parser": { "enum": ["agy-stream-json", "codex-exec-json", "claude-stream-json", "plain-text", "mac-bridge-json"] },
+    "parser": { "enum": ["agy-stream-json", "codex-exec-json", "claude-stream-json", "plain-text", "transport-events"] },
     "timeout": { "type": "integer", "minimum": 30, "maximum": 7200 },
     "concurrency": { "type": "integer", "minimum": 1, "maximum": 8 },
     "limits": {
@@ -38,9 +54,10 @@
     },
     "policies": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["envStrip"],
       "properties": {
-        "allowLocalAnthropic": { "type": "boolean", "default": false },
+        "notes": { "type": ["string", "null"] },
         "envStrip": {
           "type": "object",
           "required": ["patterns", "names"],
@@ -80,9 +97,35 @@
       "required": ["extraArgs", "verified"],
       "properties": {
         "extraArgs": { "$ref": "#/$defs/strings" },
+        "carrier": { "enum": ["native", "wrap"] },
+        "nodeTail": { "$ref": "#/$defs/strings" },
+        "readsWorkspace": { "type": "boolean" },
         "verified": { "$ref": "#/$defs/verified" },
         "verifiedAt": { "type": "string" },
         "verifiedVia": { "type": "string" }
+      }
+    },
+    "codexWrite": {
+      "properties": {
+        "carrier": { "const": "native" },
+        "extraArgs": { "const": ["--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", "-c", "windows.sandbox=\"elevated\"", "-c", "approval_policy=\"never\""] },
+        "nodeTail": { "const": ["-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", "sandbox_workspace_write.exclude_slash_tmp=true"] }
+      }
+    },
+    "claudeWrite": {
+      "required": ["carrier"],
+      "properties": {
+        "carrier": { "const": "wrap" },
+        "extraArgs": { "const": ["--permission-mode", "acceptEdits", "--tools", "Read,Edit,Write,Glob,Grep", "--strict-mcp-config"] },
+        "nodeTail": { "const": [] }
+      }
+    },
+    "agyWrite": {
+      "required": ["carrier"],
+      "properties": {
+        "carrier": { "const": "wrap" },
+        "extraArgs": { "const": [] },
+        "nodeTail": { "const": [] }
       }
     },
     "executable": {
@@ -94,8 +137,8 @@
         "enabled": { "type": "boolean" },
         "localEnabled": { "type": "boolean" },
         "localDisabledReason": { "type": ["string", "null"] },
-        "bridgeAgent": { "type": ["string", "null"] },
         "supportsProviders": { "$ref": "#/$defs/strings" },
+        "readsAgentsMd": { "$ref": "#/$defs/verified" },
         "probe": {
           "type": "object",
           "required": ["versionArgs"],
@@ -120,17 +163,46 @@
           "properties": {
             "sandbox-write": {
               "$ref": "#/$defs/profile",
-              "properties": {
-                "extraArgs": {
-                  "const": ["--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", "-c", "windows.sandbox=\"elevated\"", "-c", "approval_policy=\"never\""]
-                }
-              },
-              "description": "Codex local workspace writes. V-21 binds the complete argv; execution requires live verification."
+              "properties": { "readsWorkspace": { "const": false } },
+              "description": "V-21 binds the complete driver argv; execution requires live verification and the declared sandbox carrier."
             }
           },
           "additionalProperties": { "$ref": "#/$defs/profile" }
         },
         "env": { "$ref": "#/$defs/env" },
+        "resumeArgs": {
+          "type": "array", "minItems": 1, "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "contains": { "const": "{session_ref}" }, "maxContains": 1
+        },
+        "state": {
+          "type": "object", "additionalProperties": false, "required": ["login"],
+          "anyOf": [
+            { "required": ["envVar"], "properties": { "envVar": { "minItems": 1 } } },
+            { "required": ["homeRelative"] }
+          ],
+          "properties": {
+            "envVar": {
+              "type": "array", "uniqueItems": true, "maxItems": 16,
+              "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$" }
+            },
+            "homeRelative": { "type": "string", "minLength": 1 },
+            "login": {
+              "oneOf": [
+                { "enum": ["env_credential", "os_keychain"] },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["state_file"],
+                  "properties": {
+                    "state_file": {
+                      "type": "object", "additionalProperties": false, "required": ["files"],
+                      "properties": { "files": { "type": "array", "items": { "type": "string" } } }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
         "errorHints": {
           "type": "array",
           "items": {
@@ -147,7 +219,7 @@
         "maxConcurrent": { "$ref": "#/$defs/concurrency" }
       }
     },
-    "bridgeAction": {
+    "remoteAction": {
       "type": "object",
       "required": ["args", "verified"],
       "properties": {
@@ -193,8 +265,8 @@
             "requiresConfirm": { "type": ["boolean", "null"] }
           }
         },
-        "readback": { "$ref": "#/$defs/bridgeAction" },
-        "projectsList": { "$ref": "#/$defs/bridgeAction" },
+        "readback": { "$ref": "#/$defs/remoteAction" },
+        "projectsList": { "$ref": "#/$defs/remoteAction" },
         "exitCodes": { "type": "object", "additionalProperties": { "enum": ["ok", "unclassified", "confirm-required", "result-unknown", "auth-failed", "project-unmapped", "task-failed", "node-offline"] } },
         "env": { "$ref": "#/$defs/env" },
         "timeoutSec": { "$ref": "#/$defs/timeout" },
@@ -205,6 +277,7 @@
       "type": "object",
       "required": ["display", "provider", "executable", "enabled", "efforts"],
       "properties": {
+        "account": { "type": "string", "minLength": 1, "maxLength": 64 },
         "display": { "type": "string" },
         "provider": { "type": "string" },
         "executable": { "type": "string" },
@@ -256,7 +329,6 @@
         "enabled": { "type": "boolean" },
         "providers": { "$ref": "#/$defs/strings" },
         "agents": { "$ref": "#/$defs/strings" },
-        "bridgeNode": { "type": ["string", "null"] },
         "maxConcurrent": { "$ref": "#/$defs/concurrency" }
       }
     },
@@ -264,6 +336,11 @@
       "type": "object",
       "required": ["triage", "tiers", "fallback"],
       "properties": {
+        "seatMode": {
+          "enum": ["neutral", "legacy"],
+          "default": "neutral",
+          "description": "New installations use neutral seats. Existing documents without this field retain legacy routing."
+        },
         "triage": {
           "type": "object",
           "required": ["l1Max", "l3Min", "llmReviewBands", "reviewerRole"],

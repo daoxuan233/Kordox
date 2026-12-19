@@ -38,6 +38,9 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<i32> {
     }
     let role = role.ok_or_else(|| invalid("Missing script --role"))?;
     let format = format.ok_or_else(|| invalid("Missing script --format"))?;
+    if !matches!(format.as_str(), "agy" | "codex") {
+        return Err(invalid("Invalid script format"));
+    }
     let Some(dir) = dir.or_else(scenario) else {
         // The older desktop E2E config passes a staged reply.jsonl, not a
         // scenario directory. Keep its local replay unchanged.
@@ -61,7 +64,15 @@ pub(super) fn codex(args: impl Iterator<Item = OsString>) -> io::Result<i32> {
         })
         .collect::<Result<_, _>>()?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let ["exec", "--json", "-m", _, "-c", effort, "--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", options @ .., "-"] =
+    if let ["exec", "--json", "-m", "gemini", "-c", effort, "--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config", "-"] =
+        args.as_slice()
+    {
+        let dir = scenario().ok_or_else(|| invalid("Missing ARR_FAKE_SCENARIO"))?;
+        let argv = env::args().collect::<Vec<_>>().join("\0");
+        fs::write(dir.join("review.argv"), argv)?;
+        return replay_stdin("gemini-review", "review", effort);
+    }
+    let ["exec", "--json", "-m", model, "-c", effort, "--sandbox", "workspace-write", "--skip-git-repo-check", "--ignore-user-config", options @ .., "-"] =
         args.as_slice()
     else {
         return Err(invalid("Unexpected Codex sandbox argv"));
@@ -87,6 +98,15 @@ pub(super) fn codex(args: impl Iterator<Item = OsString>) -> io::Result<i32> {
     ) {
         return Err(invalid("Unexpected Codex sandbox options"));
     }
+    let role = if *model == "gemini" {
+        "gemini"
+    } else {
+        "codex"
+    };
+    replay_stdin(role, "codex", effort)
+}
+
+fn replay_stdin(role: &str, format: &str, effort: &str) -> io::Result<i32> {
     let mut prompt = String::new();
     io::stdin()
         .lock()
@@ -96,7 +116,24 @@ pub(super) fn codex(args: impl Iterator<Item = OsString>) -> io::Result<i32> {
         return Err(invalid("Codex prompt exceeds the fixture budget"));
     }
     let dir = scenario().ok_or_else(|| invalid("Missing ARR_FAKE_SCENARIO"))?;
-    replay(&dir, "codex", "codex", &prompt, effort)
+    if format == "review" && dir.join("original.patch").is_file() {
+        // Follow only the assigned fixture manifest, from the reviewer's own cwd.
+        let work = env::current_dir()?;
+        let id = prompt
+            .lines()
+            .find_map(|s| s.strip_prefix("Full context: .kordox/ctx/"))
+            .and_then(|s| s.strip_suffix("/MANIFEST.md"))
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| invalid("Missing review bundle"))?;
+        let base = format!(".kordox/ctx/{id}");
+        let manifest = safe_path(&work, &format!("{base}/MANIFEST.md"), false)?;
+        if !fs::read_to_string(manifest)?.contains("changes/review.patch") {
+            return Err(invalid("Missing review patch"));
+        }
+        let patch = safe_path(&work, &format!("{base}/changes/review.patch"), false)?;
+        fs::write(dir.join("review.received"), fs::read(patch)?)?;
+    }
+    replay(&dir, role, format, &prompt, effort)
 }
 
 fn scenario() -> Option<PathBuf> {
@@ -108,7 +145,6 @@ fn replay(dir: &Path, role: &str, format: &str, prompt: &str, effort: &str) -> i
         || !role
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        || !matches!(format, "agy" | "codex")
     {
         return Err(invalid("Invalid script role or format"));
     }
@@ -131,7 +167,12 @@ fn replay(dir: &Path, role: &str, format: &str, prompt: &str, effort: &str) -> i
         if format != "codex" {
             return Err(invalid("Only Codex fixtures can write files"));
         }
-        if work.file_name().is_none_or(|name| name != "work")
+        let isolated = env::var_os("ARR_FAKE_WORK_ROOT")
+            .and_then(|root| fs::canonicalize(root).ok())
+            .is_some_and(|root| {
+                fs::canonicalize(&work).is_ok_and(|work| work != root && work.starts_with(root))
+            });
+        if (!isolated && work.file_name().is_none_or(|name| name != "work"))
             || !plain(&fs::symlink_metadata(&work)?)
         {
             return Err(invalid("Codex fixture requires a span work directory"));
@@ -148,6 +189,13 @@ fn replay(dir: &Path, role: &str, format: &str, prompt: &str, effort: &str) -> i
                     fs::write(target, fs::read(source)?)?;
                 }
                 ["delete", path] => fs::remove_file(safe_path(&work, path, false)?)?,
+                ["expect", path, source] => {
+                    let target = safe_path(&work, path, false)?;
+                    let source = safe_path(&dir, source, false)?;
+                    if fs::read(target)? != fs::read(source)? {
+                        return Err(invalid("Codex fixture did not inherit the expected file"));
+                    }
+                }
                 ["children"] => children.push(
                     std::process::Command::new(env::current_exe()?)
                         .args(["--spawn-children", "1", "--marker"])

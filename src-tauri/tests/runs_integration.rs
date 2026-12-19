@@ -1,5 +1,13 @@
+#![cfg(feature = "mod-drivers")]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![forbid(unsafe_code)]
+#[path = "support/exec.rs"]
+mod exec;
+
+#[path = "../../crates/arr-kernel/tests/support/policy.rs"]
+mod policy_fixture;
+use policy_fixture::PolicyFixture as _;
+
 #[path = "../../tools/test_support/mod.rs"]
 mod test_support;
 use test_support::AssertValue as _;
@@ -124,12 +132,30 @@ impl TestRun {
                 .assert_value(),
             db,
             service,
-            runners: runner::local_only(),
+            runners: runner::local_with_exec(exec::services()),
             events,
         }
     }
     fn fake(&mut self, b: &Binary, args: &[&str], parser: ParserId, arg: bool) {
         self.fake_for("agy", b, args, parser, arg);
+    }
+
+    fn add_test_transport(&mut self) {
+        let fixture: AliasConfig =
+            serde_json::from_str(include_str!("fixtures/aliases/baseline-v2.0.json"))
+                .assert_value();
+        self.config
+            .runners
+            .extend(fixture.runners.into_iter().filter(|(id, _)| id != "local"));
+        self.config
+            .nodes
+            .extend(fixture.nodes.into_iter().filter(|(id, _)| id != "local"));
+        let second = self.config.nodes.get_mut("remote-b").assert_value();
+        second.enabled = true;
+        second.agents.push("claude".into());
+        let role = self.config.roles.get_mut("claude").assert_value();
+        role.nodes = fixture.roles["claude"].nodes.clone();
+        role.default.node = "remote-a".into();
     }
 
     fn fake_for(&mut self, name: &str, b: &Binary, args: &[&str], parser: ParserId, arg: bool) {
@@ -165,6 +191,7 @@ impl TestRun {
     }
     fn req(&self, prompt: &str, refs: &[&str]) -> RunStartReq {
         RunStartReq {
+            confirm: None,
             session_id: self.session.clone(),
             prompt: prompt.into(),
             refs: refs.iter().map(|s| (*s).into()).collect(),
@@ -358,44 +385,53 @@ async fn stdin_128k_and_oversize_zero_span() {
     h.fake(&b, &["--read-stdin-until-eof"], ParserId::PlainText, false);
     let cap = 128 * 1024;
     let prompt = "x".repeat(cap - "[本轮请求]\n\n[引用文件]\n".len());
+    h.config.limits.max_prompt_bytes = 0;
     assert_eq!(
-        h.start(h.req(&(prompt.clone() + "x"), &[]))
-            .await
-            .err()
-            .assert_value()
-            .code,
+        h.start(h.req("q", &[])).await.err().assert_value().code,
         ErrorCode::PromptTooLarge
     );
     assert!(h.db.list_turns(&h.session).await.assert_value().is_empty());
     assert!(h.db.list_spans(&h.session).await.assert_value().is_empty());
-    let run = h.start(h.req(&prompt, &[])).await.assert_value();
-    let (s, _) = h.end(&run.span_id).await;
-    let received: Value =
-        serde_json::from_str(s.final_text.as_deref().assert_value()).assert_value();
-    let meta = h.meta(&s.id).await;
-    assert_eq!(
-        meta["program"],
-        serde_json::json!(dunce::canonicalize(&b.path).assert_value())
-    );
-    assert_eq!(
-        meta["programKind"],
-        if cfg!(windows) { "exe" } else { "other" }
-    );
-    let sha = hex::encode(Sha256::digest(format!(
-        "[本轮请求]\n{prompt}\n[引用文件]\n"
-    )));
-    assert_eq!(received["bytes"], cap);
-    assert_eq!(received["sha256"], sha);
-    assert_eq!(meta["promptSha256"], sha);
-    assert_eq!(meta["promptBytes"], cap);
+
+    h.config.limits.max_prompt_bytes = cap as u64;
+    h.config.limits.history_max_turns = 0;
+    for (input, prefix) in [
+        (
+            format!("{prompt}y"),
+            format!("[FileRef: prompt.txt]\nInline bytes: {cap}\n"),
+        ),
+        (prompt, String::new()),
+    ] {
+        let run = h.start(h.req(&input, &[])).await.assert_value();
+        let (s, _) = h.end(&run.span_id).await;
+        assert_eq!(s.state, SpanState::Done);
+        let received: Value =
+            serde_json::from_str(s.final_text.as_deref().assert_value()).assert_value();
+        let meta = h.meta(&s.id).await;
+        assert_eq!(
+            meta["program"],
+            serde_json::json!(dunce::canonicalize(&b.path).assert_value())
+        );
+        assert_eq!(
+            meta["programKind"],
+            if cfg!(windows) { "exe" } else { "other" }
+        );
+        let expected = format!("{prefix}[本轮请求]\n{input}\n[引用文件]\n");
+        let sha = hex::encode(Sha256::digest(&expected));
+        assert_eq!(received["bytes"], expected.len());
+        assert_eq!(received["sha256"], sha);
+        assert_eq!(meta["promptSha256"], sha);
+        assert_eq!(meta["promptBytes"], expected.len());
+    }
 }
 
 #[tokio::test]
-async fn history_discards_whole_turns_for_both_budgets() {
+async fn history_retains_selected_turns_across_budget_overflow() {
     let mut h = TestRun::new(false).await;
     let b = binary();
     h.fake(&b, &["--read-stdin-until-eof"], ParserId::PlainText, true);
     let mut ids = Vec::new();
+    let mut entries = Vec::new();
     for i in 0..8 {
         let r = h
             .start(h.req(&format!("private-{i}"), &[]))
@@ -414,21 +450,45 @@ async fn history_discards_whole_turns_for_both_budgets() {
         assert_eq!(meta["historyBytes"].as_u64().assert_value() > 0, i != 0);
         assert!(!meta.to_string().contains("private-"));
         ids.push(r.turn_id);
+        entries.push(format!(
+            "用户：private-{i}\n助手：{}\n",
+            s.final_text.assert_value()
+        ));
     }
-    let r = h
-        .start(h.req(&"z".repeat(24 * 1024 - 250), &[]))
-        .await
-        .assert_value();
-    h.end(&r.span_id).await;
-    let meta = h.meta(&r.span_id).await;
-    let kept = meta["historyTurnIds"].as_array().assert_value();
-    assert!(!kept.is_empty() && kept.len() < 6);
-    assert_eq!(*kept.last().assert_value(), *ids.last().assert_value());
-    assert!(meta["promptBytes"].as_u64().assert_value() <= 24 * 1024);
-    h.config.limits.history_max_bytes = 1;
-    let r = h.start(h.req("one", &[])).await.assert_value();
-    h.end(&r.span_id).await;
-    assert_eq!(h.meta(&r.span_id).await["historyBytes"], 0);
+
+    // Echo the span file from work/ before cleanup. Overflow the combined
+    // budget first, then only the history allowance.
+    h.fake(&b, &["--emit", "../prompt.txt"], ParserId::PlainText, true);
+    for (input, budget, allowance, inline) in [
+        ("z".repeat(24 * 1024 - 250), 24 * 1024, 12 * 1024, 24 * 1024),
+        ("one".to_owned(), 128 * 1024, 1, 1),
+    ] {
+        h.config.limits.max_prompt_bytes = budget;
+        h.config.limits.history_max_bytes = allowance;
+        let r = h.start(h.req(&input, &[])).await.assert_value();
+        let (s, _) = h.end(&r.span_id).await;
+        assert_eq!(s.state, SpanState::Done);
+        let meta = h.meta(&r.span_id).await;
+        let kept = meta["historyTurnIds"].as_array().assert_value();
+        let first = ids.len() - 6;
+        assert_eq!(kept.len(), 6);
+        assert_eq!(*kept.last().assert_value(), *ids.last().assert_value());
+        assert_eq!(meta["historyTurnIds"], serde_json::json!(&ids[first..]));
+        let history = entries[first..].concat();
+        assert_eq!(meta["historyBytes"], history.len());
+        let expected = format!(
+            "[FileRef: prompt.txt]\nInline bytes: {inline}\n[历史对话]\n{history}[本轮请求]\n{input}\n[引用文件]\n"
+        );
+        let sha = hex::encode(Sha256::digest(&expected));
+        assert_eq!(meta["promptBytes"], expected.len());
+        assert_eq!(meta["promptSha256"], sha);
+        assert_eq!(s.transcript_sha256, Some(sha));
+        ids.push(r.turn_id);
+        entries.push(format!(
+            "用户：{input}\n助手：{}\n",
+            s.final_text.assert_value()
+        ));
+    }
 }
 
 #[tokio::test]
@@ -595,7 +655,7 @@ async fn parsed_error_uses_the_hint_from_the_invocation_snapshot() {
     assert_eq!(span.error_code.as_deref(), Some("AGY_PROXY_PRECONDITION"));
     assert_eq!(span.error_message.as_deref(), Some(hint));
     assert!(events.iter().any(|e| matches!(e, RunEvent::Agent(a)
-        if matches!(&a.event, AgentEvent::Error { code, message }
+        if matches!(&a.event, AgentEvent::Error { code, message, .. }
             if code == "AGY_PROXY_PRECONDITION" && message == hint))));
     let page =
         h.db.transcript_page(&span.id, Some(0), 5)
@@ -916,15 +976,15 @@ async fn same_executable_queues_across_projects_and_aliases_without_blocking_oth
 }
 
 #[derive(Default)]
-struct HeldBridge {
+struct HeldRemote {
     active: Mutex<HashMap<String, mpsc::Sender<Result<RunnerEvent, AppError>>>>,
     stops: Mutex<Vec<(String, AbortReason)>>,
 }
 
 #[async_trait::async_trait]
-impl AgentRunner for HeldBridge {
+impl AgentRunner for HeldRemote {
     fn id(&self) -> &str {
-        "mac-bridge"
+        "test-remote"
     }
 
     async fn health_check(&self) -> Result<Vec<NodeStatus>, AppError> {
@@ -938,6 +998,7 @@ impl AgentRunner for HeldBridge {
             .assert_value()
             .insert(req.span_id.clone(), tx);
         Ok(AgentEventStream {
+            cleanup: None,
             handle: ExecutionHandle {
                 span_id: req.span_id,
             },
@@ -974,12 +1035,13 @@ impl AgentRunner for HeldBridge {
 }
 
 #[tokio::test]
-async fn bridge_slots_allow_both_macs_and_only_user_cancel_passes_user_reason() {
+async fn remote_slots_allow_both_nodes_and_only_user_cancel_passes_user_reason() {
     let mut h = TestRun::new(false).await;
-    let bridge = h.config.runners.get_mut("mac-bridge").assert_value();
-    bridge.timeout_sec = Some(6);
-    bridge.max_concurrent = Some(1);
-    let runner = Arc::new(HeldBridge::default());
+    h.add_test_transport();
+    let transport = h.config.runners.get_mut("test-remote").assert_value();
+    transport.timeout_sec = Some(6);
+    transport.max_concurrent = Some(1);
+    let runner = Arc::new(HeldRemote::default());
     h.runners
         .register(runner.clone())
         .unwrap_or_else(|err| panic!("{err}"));
@@ -988,10 +1050,10 @@ async fn bridge_slots_allow_both_macs_and_only_user_cancel_passes_user_reason() 
         role: Role::Claude,
         alias: Some("opus".into()),
         effort: Some(Effort::High),
-        node: Some("mac-1".into()),
+        node: Some("remote-a".into()),
     };
     let total = h.start(req.clone()).await.assert_value().span_id;
-    req.target.node = Some("mac-2".into());
+    req.target.node = Some("remote-b".into());
     let next = h.start(req.clone()).await.assert_value().span_id;
     h.wait_for(&next, |s| s.view.state == SpanState::Running)
         .await;
@@ -1330,11 +1392,12 @@ async fn flood_200k_lines_conserves_bytes_with_bounded_working_set() {
 #[tokio::test]
 async fn missing_transport_does_not_leave_an_active_span() {
     let h = &mut TestRun::new(false).await;
+    h.add_test_transport();
     let target = RunTarget {
         role: Role::Claude,
         alias: Some("opus".into()),
         effort: Some(Effort::High),
-        node: Some("mac-1".into()),
+        node: Some("remote-a".into()),
     };
     let err = h
         .start(RunStartReq {
@@ -1344,12 +1407,12 @@ async fn missing_transport_does_not_leave_an_active_span() {
         .await
         .err()
         .assert_value();
-    assert_eq!(err.code, ErrorCode::BridgeUnavailable);
+    assert_eq!(err.code, ErrorCode::RemoteUnavailable);
     assert_eq!(h.db.count_active_spans(None).await.assert_value(), 0);
     let spans = h.db.list_spans(&h.session).await.assert_value();
     assert_eq!(
         spans[0].view.error_code.as_deref(),
-        Some("BRIDGE_UNAVAILABLE")
+        Some("REMOTE_UNAVAILABLE")
     );
 }
 
@@ -1402,6 +1465,7 @@ async fn terminal_usage_error_rolls_back_the_whole_completion() {
                 state: SpanState::Done,
                 exit_code: Some(0),
                 error_code: None,
+                external_approval_only: false,
                 error_message: None,
                 final_text: Some("must roll back".into()),
             },
@@ -1453,15 +1517,8 @@ async fn terminal_usage_error_rolls_back_the_whole_completion() {
 }
 
 #[tokio::test]
-async fn pinned_deny_list_and_root_disclosure_fail_closed() {
+async fn readonly_run_blocks_root_disclosure() {
     let mut h = TestRun::new(false).await;
-    h.db.update_policy(PolicyUpdateReq {
-        id: PolicyPresetId::Strict,
-        rules: None,
-        passthrough_allowlist: None,
-    })
-    .await
-    .assert_value();
     let b = binary();
     h.fake(&b, &[], ParserId::PlainText, false);
     let root = h.project.to_str().assert_value().to_owned();
@@ -1478,30 +1535,63 @@ async fn pinned_deny_list_and_root_disclosure_fail_closed() {
         ErrorCode::UnsafeArgument
     );
     assert!(h.db.list_spans(&h.session).await.assert_value().is_empty());
+}
+
+#[tokio::test]
+async fn queued_run_rechecks_placement_before_dispatch() {
+    let mut h = TestRun::new(false).await;
+    let b = binary();
     h.config
         .executables
         .get_mut("agy")
         .assert_value()
-        .env
-        .set
-        .clear();
-    h.config
-        .executables
-        .get_mut("claude")
+        .max_concurrent = Some(1);
+    h.fake(
+        &b,
+        &["--read-stdin-until-eof", "--sleep", "30"],
+        ParserId::PlainText,
+        false,
+    );
+    let running = h.start(h.req("first", &[])).await.assert_value().span_id;
+    let queued = h.start(h.req("second", &[])).await.assert_value().span_id;
+    assert_eq!(
+        h.db.get_span(&queued)
+            .await
+            .assert_value()
+            .assert_value()
+            .view
+            .state,
+        SpanState::Queued
+    );
+    h.db.confirm_policy(PolicyUpdateReq {
+        confirm: None,
+        id: PolicyPresetId::Custom,
+        rules: Some(serde_json::from_value(serde_json::json!({"placementRules":[{
+            "id":"revoke-queued-placement", "enabled":true, "selector":{"executable":"agy","deviceScope":"local"},
+            "effect":"deny", "origin":"user"
+        }]})).assert_value()),
+        passthrough_allowlist: None,
+    }).await.assert_value();
+    h.cancel(&running).await;
+    let (span, _) = h.end(&queued).await;
+    assert_eq!(span.state, SpanState::Failed);
+    assert_eq!(span.error_code.as_deref(), Some("PLACEMENT_RULE_DENIED"));
+    let pid: Option<u32> = rusqlite::Connection::open(&h.paths.db_path)
         .assert_value()
-        .command = Some(b.path.to_str().assert_value().into());
-    let err = h.start(h.req("q", &[])).await.err().assert_value();
-    assert_eq!(err.code, ErrorCode::LocalAnthropicForbidden);
-    let spans = h.db.list_spans(&h.session).await.assert_value();
-    assert_eq!(spans[0].aliases_revision, h.config.revision);
-    assert_eq!(spans[0].view.state, SpanState::Failed);
+        .query_row(
+            "SELECT pid FROM execution_spans WHERE id = ?1",
+            [&queued],
+            |row| row.get(0),
+        )
+        .assert_value();
+    assert!(pid.is_none());
 }
 
 #[tokio::test]
 async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
     use arrangement_studio::{
         error::AppError,
-        ipc::dto::{BridgeProjectPatch, NodeStatus, ProjectUpdateReq},
+        ipc::dto::{NodeStatus, ProjectUpdateReq, RemoteProjectPatch},
         runner::contract::{
             AgentEventStream, AgentInvokeRequest, AgentRunner, ExitInfo, PromptDelivery,
             RunnerEvent,
@@ -1511,7 +1601,7 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
     #[async_trait::async_trait]
     impl AgentRunner for CheckFileRef {
         fn id(&self) -> &str {
-            "mac-bridge"
+            "test-remote"
         }
         async fn health_check(&self) -> Result<Vec<NodeStatus>, AppError> {
             Ok(vec![])
@@ -1524,7 +1614,7 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
             assert_eq!(r.prompt_delivery, PromptDelivery::FileRef);
             assert!(r.args.is_empty());
             assert!(r.program.as_os_str().is_empty());
-            assert_eq!(req.runtime.bridge_project.as_deref(), Some("mapped-id"));
+            assert_eq!(req.runtime.remote_project.as_deref(), Some("mapped-id"));
             assert_eq!(
                 req.cwd.file_name().and_then(std::ffi::OsStr::to_str),
                 Some("work")
@@ -1537,6 +1627,7 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
                 .await
                 .assert_value();
             Ok(AgentEventStream {
+                cleanup: None,
                 handle: ExecutionHandle {
                     span_id: req.span_id,
                 },
@@ -1545,9 +1636,10 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
         }
     }
     let mut h = TestRun::new(true).await;
+    h.add_test_transport();
     h.config
         .runners
-        .get_mut("mac-bridge")
+        .get_mut("test-remote")
         .assert_value()
         .options
         .insert("promptSuffix".into(), serde_json::json!("Read only."));
@@ -1564,7 +1656,7 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
         name: None,
         ui_collapsed: None,
         sort_order: None,
-        bridge_project_id: BridgeProjectPatch::Set("mapped-id".into()),
+        remote_project_id: RemoteProjectPatch::Set("mapped-id".into()),
     })
     .await
     .assert_value();
@@ -1575,7 +1667,7 @@ async fn file_ref_handoff_contains_a_validated_prompt_path_not_its_body() {
         role: Role::Claude,
         alias: Some("opus".into()),
         effort: Some(Effort::High),
-        node: Some("mac-1".into()),
+        node: Some("remote-a".into()),
     };
     let r = h
         .start(RunStartReq {
@@ -1593,7 +1685,7 @@ async fn batch_arg_and_junction_escape_do_not_create_spans() {
     let mut h = TestRun::new(false).await;
     let b = binary();
     h.fake(&b, &[], ParserId::PlainText, true);
-    let batch = h._dir.path().join("never.cmd");
+    let batch = h._dir.path().join("never&bad.cmd");
     fs::write(&batch, "exit /b 1").assert_value();
     h.config.executables.get_mut("agy").assert_value().command =
         Some(batch.to_str().assert_value().into());
@@ -1601,6 +1693,8 @@ async fn batch_arg_and_junction_escape_do_not_create_spans() {
         h.start(h.req("q", &[])).await.err().assert_value().code,
         ErrorCode::UnsafeArgument
     );
+    assert!(h.db.list_turns(&h.session).await.assert_value().is_empty());
+    assert!(h.db.list_spans(&h.session).await.assert_value().is_empty());
     h.fake(&b, &[], ParserId::PlainText, false);
     let external = h._dir.path().join("outside");
     fs::create_dir(&external).assert_value();
@@ -1621,6 +1715,7 @@ async fn batch_arg_and_junction_escape_do_not_create_spans() {
             .code,
         ErrorCode::PathOutsideProject
     );
+    assert!(h.db.list_turns(&h.session).await.assert_value().is_empty());
     assert!(h.db.list_spans(&h.session).await.assert_value().is_empty());
 }
 

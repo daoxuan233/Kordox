@@ -12,7 +12,7 @@
  *     · `run:agent-event`：同一原始行可派生多条事件（如 usage + result 共用 sourceSeq），textDelta 合并后以最后一行的
  *       seq 推送，Unknown / Malformed 不推送 → sourceSeq 跳号是正常的，**不**据此判定缺口。去重：sourceSeq 小于已应用
  *       的最大值 → 过期丢弃；等于 → 同 seq 内按事件指纹去重；同一负载对象被多个订阅者投递 → 按对象身份去重。
- *       `remoteTask` 记录远端任务 ID（run:span 迟到时兜底展示，见 withLiveRemote）。
+ *       `remoteJob` 记录远端任务 ID（run:span 迟到时兜底展示，见 withLiveRemote）。
  *     · `run:transcript-tick`：记录 lastSeq / lines（单调，回退的 tick 被忽略）。
  *   - 原始流分页缓存：LRU 保留 TRANSCRIPT_CACHE_SPANS 个 span；transcript_page **必传 limit**（1..=2000，G0 R3）。
  *     缺口补洞：原始流面板打开（watchTranscript）的 span 读到末尾（eof）后，只要 tick / agent-event 的 sourceSeq /
@@ -90,8 +90,8 @@ export interface SpanLive {
   tickLines: number;
   /** FE-09：lastSourceSeq 这一行已应用事件的指纹（同 seq 多事件去重）。 */
   seqKeys?: readonly string[];
-  /** FE-09：`AgentEvent::RemoteTask` 带来的远端任务 ID（run:span 迟到时兜底展示）。 */
-  remoteTaskId?: string | null;
+  /** FE-09：`AgentEvent::RemoteJob` 带来的远端任务 ID（run:span 迟到时兜底展示）。 */
+  remoteJobId?: string | null;
   remoteState?: string | null;
 }
 
@@ -442,9 +442,9 @@ export function reduceAgentEvent(live: SpanLive, spanId: string, payload: AgentE
         next.text = event.finalText;
       }
       break;
-    case 'remoteTask':
+    case 'remoteJob':
       if (typeof event.taskId === 'string' && event.taskId !== '') {
-        next.remoteTaskId = event.taskId;
+        next.remoteJobId = event.taskId;
         next.remoteState = typeof event.state === 'string' ? event.state : null;
       }
       break;
@@ -455,12 +455,12 @@ export function reduceAgentEvent(live: SpanLive, spanId: string, payload: AgentE
 }
 
 /**
- * FE-09：MacBridgeCliRunner 先推送 remoteTaskId = null 的运行中 span，拿到 taskId 后再推 `run:span` 与
- * `AgentEvent::RemoteTask`。run:span 迟到（或重载期间错过）时用 agent 事件兜底，只补空缺、不覆盖后端快照。
+ * FE-09：远端传输先推送 remoteJobId = null 的运行中 span，拿到 taskId 后再推 `run:span` 与
+ * `AgentEvent::RemoteJob`。run:span 迟到（或重载期间错过）时用 agent 事件兜底，只补空缺、不覆盖后端快照。
  */
 export function withLiveRemote(span: SpanView, live: SpanLive | undefined): SpanView {
-  if (!live?.remoteTaskId || span.remoteTaskId !== null || !isActiveSpanState(span.state)) return span;
-  return { ...span, remoteTaskId: live.remoteTaskId, remoteState: span.remoteState ?? live.remoteState ?? null };
+  if (!live?.remoteJobId || span.remoteJobId !== null || !isActiveSpanState(span.state)) return span;
+  return { ...span, remoteJobId: live.remoteJobId, remoteState: span.remoteState ?? live.remoteState ?? null };
 }
 
 /* ───────────────────────── store ───────────────────────── */

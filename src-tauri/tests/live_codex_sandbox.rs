@@ -1,6 +1,10 @@
+#![cfg(feature = "mod-drivers")]
 #![forbid(unsafe_code)]
 #![cfg(windows)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "support/exec.rs"]
+mod exec;
 
 use std::{
     env, fs,
@@ -14,7 +18,10 @@ use arrangement_studio::{
     ids::new_id,
     ipc::dto::{Effort, Role, SandboxChangeKind},
     paths::AppPaths,
-    runner::contract::{AgentEvent, ArgTemplate, ProgramKind, RunProfile, ShapeType},
+    runner::{
+        contract::{AgentEvent, ArgTemplate, ProgramKind, RunProfile, ShapeType},
+        parsers::ParserFactory,
+    },
     sandbox::{FilesystemSandboxStore, HarvestCtx, SandboxSeed, SandboxStore},
 };
 
@@ -165,8 +172,9 @@ fn live_sandbox_write_pipeline() -> Result<(), Box<dyn std::error::Error>> {
         RunProfile::SandboxWrite,
     )?;
 
-    let store = FilesystemSandboxStore::new(&paths);
+    let store = FilesystemSandboxStore::new(&paths).with_exec(exec::services());
     let seed = SandboxSeed {
+        base_head: None,
         project_root: project.clone(),
         run_id,
         card_key: "TC-01".into(),

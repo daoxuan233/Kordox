@@ -1,7 +1,7 @@
 /* ============================================================================
    Arrangement Studio · 反馈组件（FE-02）：ErrorCard / 崩溃卡 / Toast / 模态
    - 只引用 tokens.css 的变量；本文件不得出现任何颜色字面量（FA-01）。
-   - 语气色：error = --st-err，warn = --st-warn，lock（U-01 等策略锁）= --signal，info = --st-run。
+   - 语气色：error = --st-err，warn = --st-warn，lock（安全策略锁定）= --signal，info = --st-run。
    ============================================================================ */
 
 /* ── ErrorCard（统一消费 AppError） ─────────────────────────────────────── */
@@ -463,7 +463,7 @@
   max-width: 640px;
 }
 .illus-board-no-waiting,
-.illus-bridge-offline {
+.illus-remote-offline {
   width: 100%;
   max-width: 240px;
 }

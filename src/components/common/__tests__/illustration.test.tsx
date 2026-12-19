@@ -21,7 +21,7 @@ const EXPECTED_SIZE: Readonly<Record<IllustrationScene, [number, number]>> = {
   'board-empty': [320, 200],
   'board-no-waiting': [320, 200],
   'canvas-idle': [320, 200],
-  'bridge-offline': [320, 200],
+  'remote-offline': [320, 200],
 };
 
 const THEMES = ['dark', 'light'] as const;
@@ -52,7 +52,7 @@ describe('Illustration · 6 场景 × 双主题只渲染装饰性 img', () => {
       'board-empty',
       'board-no-waiting',
       'canvas-idle',
-      'bridge-offline',
+      'remote-offline',
     ]);
     for (const scene of ILLUSTRATION_SCENES) {
       expect([ILLUSTRATIONS[scene].width, ILLUSTRATIONS[scene].height]).toEqual(EXPECTED_SIZE[scene]);

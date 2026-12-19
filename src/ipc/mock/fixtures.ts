@@ -34,14 +34,35 @@ import type {
   WireSpanView,
   WireTurnView,
 } from '../types';
+import type { POLICY_DENIED_REASON } from '../../state/policy';
+import type { DEFAULT_REMOTE_TRANSPORT } from '../../state/remoteTransport';
 import type { MockUrlParams } from './params';
 
 export const MOCK_SENTINEL = '__ARR_IPC_MOCK__';
 export const FIXTURE_ROOT = 'D:\\arr-mock-fixture';
 export const MOCK_DATA_URL = `mock://${MOCK_SENTINEL}`;
 export const MOCK_TASK_PREFIX = 'mock-task-';
-export const MOCK_SCRIPT_PATH = `${FIXTURE_ROOT}\\sync-console\\skills\\mac-bridge\\scripts\\bridge.mjs`;
-/** FE-07：mac-bridge 传输的 node 解析路径（runners.mac-bridge.command = node；aliases_preview 与 cli_status 共用）。 */
+
+/* ───────────────────────── 中立的设备 / 传输样本（V1.2） ───────────────────────── */
+
+/**
+ * 缺省远端传输 ID：远端节点的 runner、cli_status 中远端通道行的 executable、传输插件 ID 都取此值。
+ * 与 state/remoteTransport.ts 的 DEFAULT_REMOTE_TRANSPORT 同值——编译期以 typeof 钉住，运行期 mock 不反向依赖 state 层。
+ */
+export const MOCK_REMOTE_TRANSPORT: typeof DEFAULT_REMOTE_TRANSPORT = 'ssh';
+/** 本机节点 ID（与 state/composer.ts 的 FALLBACK_LOCAL_NODE、放置规则中的本机设备 ID 一致）。 */
+export const MOCK_LOCAL_NODE = 'local';
+/** 中立的远端节点样本（经缺省远端传输接入，按工具声明 agents = ['claude']）；A 为 Claude 角色的默认节点。 */
+export const MOCK_REMOTE_NODE_A = 'remote-mac-a';
+export const MOCK_REMOTE_NODE_B = 'remote-mac-b';
+/**
+ * 放置规则禁止本机运行时的锁定原因（别名快照 localDisabledReason / cli_status.disabledReason）：
+ * 与 state/policy.ts 的 POLICY_DENIED_REASON（编译期以 typeof 钉住）及 ./m1Policy 的策略投影文案一致。
+ */
+export const MOCK_POLICY_DENIED_REASON: typeof POLICY_DENIED_REASON = 'The active policy denies this placement';
+/** FE-07：缺省远端传输插件的入口脚本（mock：插件宿主以 node 运行；通道行 detail 以「scriptPath <路径>」标注）。 */
+export const MOCK_SCRIPT_PATH = `${FIXTURE_ROOT}\\plugins\\remote-transport\\transport.mjs`;
+/** FE-07：缺省远端传输插件宿主的 node 解析路径（runners.<传输>.command = node；aliases_preview 与 cli_status 共用）。 */
 export const MOCK_NODE_PATH = `${FIXTURE_ROOT}\\bin\\node.exe`;
 export const MOCK_ALIASES_REVISION = '2026-11-25.m1-unified.1+mock';
 
@@ -233,14 +254,18 @@ function alias(
 }
 
 export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
-  const bridge = 'mac-bridge@mac-1';
+  /**
+   * 远端实测来源 = 实测所在的远端节点 ID（与本机实测的 'local' 对应）。verifiedVia 会原样显示在模型映射页，
+   * 故不拼接传输 ID，避免缺省通道 ID 出现在界面上。
+   */
+  const remoteVia = MOCK_REMOTE_NODE_A;
   return {
     schemaVersion: '2.0',
     revision: MOCK_ALIASES_REVISION,
     sourcePath: `${FIXTURE_ROOT}\\config\\model-aliases.json`,
     sourceSha256: sha256Hex(`${MOCK_SENTINEL}:${MOCK_ALIASES_REVISION}`),
     loadedAt: T0 - 5 * MIN,
-    bridgeFallbackAuto: true,
+    remoteFallbackAuto: true,
     issues:
       stage === 'u01-locked'
         ? [
@@ -249,12 +274,11 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
               level: 'error',
               path: 'roles.claude.nodes',
               message:
-                '（mock）把 local-win 加回 roles.claude.nodes 违反 U-01：配置被整体拒绝，已保留上一版快照。',
+                `（mock）把本机节点 ${MOCK_LOCAL_NODE} 加回 roles.claude.nodes 违反本机放置规则：配置被整体拒绝，已保留上一版快照。`,
             },
           ]
         : [],
     policies: {
-      allowLocalAnthropic: false,
       envStripPatterns: ['*_API_KEY'],
       envStripNames: ['ANTHROPIC_AUTH_TOKEN'],
     },
@@ -266,8 +290,8 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
         providers: ['google', 'custom'],
         aliases: ['hydrogen', 'flash', 'deepseek-flash'],
         efforts: ['low', 'medium'],
-        nodes: ['local-win'],
-        default: { alias: 'hydrogen', effort: 'low', node: 'local-win' },
+        nodes: [MOCK_LOCAL_NODE],
+        default: { alias: 'hydrogen', effort: 'low', node: MOCK_LOCAL_NODE },
         available: true,
         unavailableReason: null,
       },
@@ -277,8 +301,8 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
         providers: ['anthropic'],
         aliases: ['opus', 'fable', 'opus-via-agy'],
         efforts: ['high', 'xhigh', 'max'],
-        nodes: ['mac-1', 'mac-2'],
-        default: { alias: 'opus', effort: 'xhigh', node: 'mac-1' },
+        nodes: [MOCK_REMOTE_NODE_A, MOCK_REMOTE_NODE_B],
+        default: { alias: 'opus', effort: 'xhigh', node: MOCK_REMOTE_NODE_A },
         available: true,
         unavailableReason: null,
       },
@@ -288,8 +312,8 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
         providers: ['google'],
         aliases: ['neon', 'carbon', 'argon'],
         efforts: ['high', 'xhigh'],
-        nodes: ['local-win'],
-        default: { alias: 'neon', effort: 'high', node: 'local-win' },
+        nodes: [MOCK_LOCAL_NODE],
+        default: { alias: 'neon', effort: 'high', node: MOCK_LOCAL_NODE },
         available: true,
         unavailableReason: null,
       },
@@ -299,8 +323,8 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
         providers: ['openai'],
         aliases: ['sol', 'astra'],
         efforts: ['high', 'xhigh', 'max'],
-        nodes: ['local-win'],
-        default: { alias: 'sol', effort: 'high', node: 'local-win' },
+        nodes: [MOCK_LOCAL_NODE],
+        default: { alias: 'sol', effort: 'high', node: MOCK_LOCAL_NODE },
         available: true,
         unavailableReason: null,
       },
@@ -317,18 +341,18 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
       alias('flash', 'Gemini 3.8 Flash', 'google', 'agy', true, null,
         agyEfforts('gemini-3.8-flash', ['low', 'medium', 'high']), 'D-13：中控可选轻量别名'),
       alias('opus', 'Claude Opus 5.5', 'anthropic', 'claude', true, 'claude-opus-5-5', [
-        effort('high', null, 'live', bridge),
-        { ...effort('xhigh', null, 'live', 'mac-bridge@mac-2'), verifiedAt: '2026-11-30' },
-        effort('max', null, 'listed', bridge),
-      ], 'U-01：只经 mac-bridge 在 mac-1 / mac-2 运行'),
+        effort('high', null, 'live', remoteVia),
+        { ...effort('xhigh', null, 'live', MOCK_REMOTE_NODE_B), verifiedAt: '2026-11-30' },
+        effort('max', null, 'listed', remoteVia),
+      ], `安全策略禁止本机运行：只经远端传输在 ${MOCK_REMOTE_NODE_A} / ${MOCK_REMOTE_NODE_B} 运行`),
       alias('fable', 'Claude Fable 5.2', 'anthropic', 'claude', true, 'claude-fable-5-2', [
-        { ...effort('high', null, 'live', bridge), verifiedAt: '2026-11-30' },
+        { ...effort('high', null, 'live', remoteVia), verifiedAt: '2026-11-30' },
         effort('xhigh', null, 'pending'),
         effort('max', null, 'pending'),
       ]),
       alias('opus-via-agy', 'Claude Opus 5.5（经 agy · 同厂商备用通道）', 'anthropic', 'agy', false, null,
         agyEfforts('claude-opus-5-5', ['low', 'medium', 'high']),
-        'D-06 默认关闭，并受 U-01 锁定（C-3）'),
+        '默认关闭，并受本机放置规则锁定（C-3）'),
       alias('sol', 'GPT-6.2 Sol', 'openai', 'codex', true, 'gpt-6.2-sol', [
         effort('high', null, 'live', 'local'),
         effort('xhigh', null, 'pending'),
@@ -343,27 +367,28 @@ export function buildAliasSnapshot(stage: MockStage): AliasSnapshot {
         effort('low', null, 'pending'),
       ], 'ADR-08 预留槽位，V1.0 不启用'),
     ],
+    // V1.2：远端节点能承载哪些工具由节点的 agents 声明（ExecutableView 不再携带远端 agent 映射）
     executables: [
       { id: 'agy', display: 'Antigravity CLI', enabled: true, localEnabled: true, localDisabledReason: null,
-        bridgeAgent: null, supportsProviders: ['google', 'anthropic'] },
+        supportsProviders: ['google', 'anthropic'] },
       { id: 'codex', display: 'OpenAI Codex CLI', enabled: true, localEnabled: true, localDisabledReason: null,
-        bridgeAgent: null, supportsProviders: ['openai'], profiles: { 'sandbox-write': { verified: 'live' } } },
-      { id: 'claude', display: 'Claude Code CLI', enabled: true, localEnabled: false, localDisabledReason: 'U-01',
-        bridgeAgent: 'claude', supportsProviders: ['anthropic'] },
+        supportsProviders: ['openai'], profiles: { 'sandbox-write': { verified: 'live' } } },
+      { id: 'claude', display: 'Claude Code CLI', enabled: true, localEnabled: false,
+        localDisabledReason: MOCK_POLICY_DENIED_REASON, supportsProviders: ['anthropic'] },
       { id: 'custom-deepseek', display: 'DeepSeek-Flash 自定义 CLI', enabled: false, localEnabled: false,
-        localDisabledReason: null, bridgeAgent: null, supportsProviders: ['custom'] },
+        localDisabledReason: null, supportsProviders: ['custom'] },
     ],
     runners: [
       { id: 'local', display: 'LocalCliRunner（本机直调）', enabled: true },
-      { id: 'mac-bridge', display: 'MacBridgeCliRunner（sync-console mac-bridge CLI）', enabled: true },
+      { id: MOCK_REMOTE_TRANSPORT, display: 'SSH 远端传输', enabled: true },
     ],
     nodes: [
-      { id: 'local-win', display: 'Local Win', runner: 'local', enabled: true,
-        providers: ['google', 'openai', 'custom'], agents: [], bridgeNode: null },
-      { id: 'mac-1', display: 'mac-1', runner: 'mac-bridge', enabled: true,
-        providers: ['anthropic'], agents: ['claude'], bridgeNode: 'mac-1' },
-      { id: 'mac-2', display: 'mac-2', runner: 'mac-bridge', enabled: true,
-        providers: ['anthropic'], agents: ['claude'], bridgeNode: 'mac-2' },
+      { id: MOCK_LOCAL_NODE, display: 'Local', runner: 'local', enabled: true,
+        providers: ['google', 'openai', 'custom'], agents: [] },
+      { id: MOCK_REMOTE_NODE_A, display: MOCK_REMOTE_NODE_A, runner: MOCK_REMOTE_TRANSPORT, enabled: true,
+        providers: ['anthropic'], agents: ['claude'] },
+      { id: MOCK_REMOTE_NODE_B, display: MOCK_REMOTE_NODE_B, runner: MOCK_REMOTE_TRANSPORT, enabled: true,
+        providers: ['anthropic'], agents: ['claude'] },
     ],
   };
 }
@@ -415,15 +440,15 @@ export function buildCliStatus(stage: MockStage): CliStatus[] {
       apiKeyEnvMasked: [],
       runningSpans: 0,
       lastProbeAt: null,
-      detail: 'U-01：本机禁用，不探测、不调用（包括 --version）；Claude 只经 mac-bridge 在 mac-1 / mac-2 远端运行。',
+      detail: `安全策略禁止本机运行：不探测、不调用（包括 --version）；Claude 只经远端传输在 ${MOCK_REMOTE_NODE_A} / ${MOCK_REMOTE_NODE_B} 运行。`,
       localEnabled: false,
-      disabledReason: 'U-01',
+      disabledReason: MOCK_POLICY_DENIED_REASON,
     },
     {
-      // FE-07：mac-bridge 行描述传输通道本身——resolvedPath / programKind / version 是 node 的解析结果
-      // （runners.mac-bridge.command = node），detail 为 doctor 摘要并以「scriptPath <路径>」标注 bridge.mjs 位置
-      executable: 'mac-bridge',
-      display: 'sync-console mac-bridge',
+      // FE-07：远端通道行（executable = 缺省远端传输 ID）描述传输通道本身——resolvedPath / programKind / version
+      // 是插件宿主 node 的解析结果，detail 为 doctor 摘要并以「scriptPath <路径>」标注插件入口脚本位置
+      executable: MOCK_REMOTE_TRANSPORT,
+      display: 'SSH',
       resolvedPath: MOCK_NODE_PATH,
       programKind: 'exe',
       version: 'node v24.18.0 (mock)',
@@ -432,7 +457,7 @@ export function buildCliStatus(stage: MockStage): CliStatus[] {
       apiKeyEnvMasked: [],
       runningSpans: stage === 'remote-running' ? 1 : 0,
       lastProbeAt: probedAt,
-      detail: `doctor --json：ok · mac-1 / mac-2 在线 · scriptPath ${MOCK_SCRIPT_PATH}（mock）`,
+      detail: `doctor --json：ok · ${MOCK_REMOTE_NODE_A} / ${MOCK_REMOTE_NODE_B} 在线 · scriptPath ${MOCK_SCRIPT_PATH}（mock）`,
       localEnabled: true,
       disabledReason: null,
     },
@@ -443,8 +468,8 @@ export function buildNodeStatus(stage: MockStage): NodeStatus[] {
   const probedAt = T0 - 2 * MIN;
   return [
     {
-      id: 'local-win',
-      display: 'Local Win',
+      id: MOCK_LOCAL_NODE,
+      display: 'Local',
       runner: 'local',
       enabled: true,
       online: true,
@@ -455,9 +480,9 @@ export function buildNodeStatus(stage: MockStage): NodeStatus[] {
       detail: null,
     },
     {
-      id: 'mac-1',
-      display: 'mac-1',
-      runner: 'mac-bridge',
+      id: MOCK_REMOTE_NODE_A,
+      display: MOCK_REMOTE_NODE_A,
+      runner: MOCK_REMOTE_TRANSPORT,
       enabled: true,
       online: true,
       agents: ['claude'],
@@ -465,12 +490,12 @@ export function buildNodeStatus(stage: MockStage): NodeStatus[] {
       runningSpans: stage === 'remote-running' ? 1 : 0,
       lastProbeAt: probedAt,
       maxConcurrent: 2,
-      detail: 'nodes list --json：mac-1 在线（mock）',
+      detail: `nodes list --json：${MOCK_REMOTE_NODE_A} 在线（mock）`,
     },
     {
-      id: 'mac-2',
-      display: 'mac-2',
-      runner: 'mac-bridge',
+      id: MOCK_REMOTE_NODE_B,
+      display: MOCK_REMOTE_NODE_B,
+      runner: MOCK_REMOTE_TRANSPORT,
       enabled: true,
       online: true,
       agents: ['claude'],
@@ -478,7 +503,7 @@ export function buildNodeStatus(stage: MockStage): NodeStatus[] {
       runningSpans: 0,
       lastProbeAt: probedAt,
       maxConcurrent: 2,
-      detail: 'nodes list --json：mac-2 在线（mock）',
+      detail: `nodes list --json：${MOCK_REMOTE_NODE_B} 在线（mock）`,
     },
   ];
 }
@@ -511,7 +536,8 @@ export interface MockState {
   toolEvents: Map<string, SpanToolEvent[]>;
   orchestrationRuns: Map<string, OrchestrationRunView>;
   isoRefs: IsoRefView[];
-  legacySyncPaused: Set<string>;
+  /** M1-B05 · UD-10：独立存放历史遗留命名空间的隔离引用（仅由 legacy_refs_* 操作，与活跃远端 remote_iso_gc 隔离）。 */
+  legacyRefs: IsoRefView[];
   cli: CliStatus[];
   nodes: NodeStatus[];
   aliases: AliasSnapshot;
@@ -553,7 +579,7 @@ interface SpanSeed {
   errorCode?: string | null;
   errorMessage?: string | null;
   exitCode?: number | null;
-  remoteTaskId?: string | null;
+  remoteJobId?: string | null;
   remoteState?: string | null;
   /** FE-04：额外的原始流行（长日志翻页样本），插在工具调用之后、最终回复之前。 */
   extraLines?: ReadonlyArray<{ stream: 'stdout' | 'stderr'; text: string }>;
@@ -619,7 +645,8 @@ export function seedSpan(seed: SpanSeed): { span: WireSpanView; lines: Transcrip
     'meta',
     JSON.stringify({
       mock: MOCK_SENTINEL,
-      executable: seed.runner === 'mac-bridge' ? 'node' : seed.executable,
+      // 远端 span 的本机进程是传输插件宿主（node），本机 span 才是目标 CLI 本身
+      executable: seed.runner === 'local' ? seed.executable : 'node',
       cliModel: seed.cliModel,
       effort: seed.effort,
       envKeysRemoved: ['*_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
@@ -672,7 +699,7 @@ export function seedSpan(seed: SpanSeed): { span: WireSpanView; lines: Transcrip
     transcriptLines: lines.length,
     transcriptSha256: terminal ? sha256Hex(stdoutText) : null,
     parserCaps: parserCapsFor(seed.executable),
-    remoteTaskId: seed.remoteTaskId ?? null,
+    remoteJobId: seed.remoteJobId ?? null,
     remoteState: seed.remoteState ?? null,
     rev: terminal ? 3 : 1,
     dispatchedAt: null,
@@ -682,7 +709,7 @@ export function seedSpan(seed: SpanSeed): { span: WireSpanView; lines: Transcrip
   return { span, lines };
 }
 
-function project(id: string, name: string, sortOrder: number, bridgeProjectId: string | null): Project {
+function project(id: string, name: string, sortOrder: number, remoteProjectId: string | null): Project {
   return {
     id,
     name,
@@ -690,7 +717,7 @@ function project(id: string, name: string, sortOrder: number, bridgeProjectId: s
     uiCollapsed: false,
     sortOrder,
     createdAt: T0 - 3 * DAY + sortOrder * MIN,
-    bridgeProjectId,
+    remoteProjectId,
   };
 }
 
@@ -788,12 +815,12 @@ function previewSamples(at: number): MockFile[] {
     revision: MOCK_ALIASES_REVISION,
     roles: ['controller', 'claude', 'gemini', 'codex'],
     defaults: {
-      controller: 'hydrogen·low@local-win',
-      claude: 'opus·xhigh@mac-1',
-      gemini: 'neon·high@local-win',
-      codex: 'sol·high@local-win',
+      controller: `hydrogen·low@${MOCK_LOCAL_NODE}`,
+      claude: `opus·xhigh@${MOCK_REMOTE_NODE_A}`,
+      gemini: `neon·high@${MOCK_LOCAL_NODE}`,
+      codex: `sol·high@${MOCK_LOCAL_NODE}`,
     },
-    policies: { allowLocalAnthropic: false, envStripPatterns: ['*_API_KEY'], envStripNames: ['ANTHROPIC_AUTH_TOKEN'] },
+    policies: { envStripPatterns: ['*_API_KEY'], envStripNames: ['ANTHROPIC_AUTH_TOKEN'] },
     limits: { maxPromptBytes: 131072, defaultTimeoutSec: 1800, historyMaxTurns: 6, historyMaxBytes: 24576 },
     note: '单行压缩 JSON：用于验证产物抽屉文本区的长行横向滚动（不折行、行号栏横向吸附）。mock 数据，不代表真实配置。',
   });
@@ -852,7 +879,7 @@ export function buildState(params: MockUrlParams): MockState {
     toolEvents: new Map(),
     orchestrationRuns: new Map(),
     isoRefs: [],
-    legacySyncPaused: new Set(),
+    legacyRefs: [],
     cli: buildCliStatus(stage),
     nodes: buildNodeStatus(stage),
     aliases: buildAliasSnapshot(stage),
@@ -901,7 +928,7 @@ export function buildState(params: MockUrlParams): MockState {
     modelAlias: 'hydrogen',
     cliModel: 'gemini-4-hydrogen-low',
     effort: 'low' as const,
-    execNode: 'local-win',
+    execNode: MOCK_LOCAL_NODE,
     runner: 'local' as const,
     state: st,
     finalText,
@@ -928,7 +955,7 @@ export function buildState(params: MockUrlParams): MockState {
     modelAlias: 'sol',
     cliModel: 'gpt-6.2-sol',
     effort: 'high',
-    execNode: 'local-win',
+    execNode: MOCK_LOCAL_NODE,
     runner: 'local',
     state: 'done',
     finalText: REPLY_CODEX,
@@ -955,7 +982,7 @@ export function buildState(params: MockUrlParams): MockState {
       modelAlias: 'neon',
       cliModel: 'gemini-4-neon-high',
       effort: 'high',
-      execNode: 'local-win',
+      execNode: MOCK_LOCAL_NODE,
       runner: 'local',
       state: 'failed',
       exitCode: 1,
@@ -980,10 +1007,10 @@ export function buildState(params: MockUrlParams): MockState {
         modelAlias: 'opus',
         cliModel: 'claude-opus-5-5',
         effort: 'xhigh',
-        execNode: 'mac-1',
-        runner: 'mac-bridge',
+        execNode: MOCK_REMOTE_NODE_A,
+        runner: MOCK_REMOTE_TRANSPORT,
         state: running ? 'running' : 'failed',
-        remoteTaskId: `${MOCK_TASK_PREFIX}7f3a9c`,
+        remoteJobId: `${MOCK_TASK_PREFIX}7f3a9c`,
         remoteState: running ? 'running' : 'unknown',
         errorCode: running ? null : 'PROCESS_TIMEOUT',
         errorMessage: running
@@ -996,8 +1023,8 @@ export function buildState(params: MockUrlParams): MockState {
 
   if (stage === 'u01-locked') {
     // FE-04：伪造快照绕过加载器的回归场景——L5 失效后由 spawn 前断言 L6 兜底，span 以
-    // LOCAL_ANTHROPIC_FORBIDDEN 失败（没有拉起任何进程，原始流只有 meta 行）
-    const s6 = session('s-mock-6', p1.id, '本机 Claude 回归（U-01 锁定）', T0 - 2 * MIN);
+    // Placement denial: no process was started.
+    const s6 = session('s-mock-6', p1.id, '本机 Claude 回归（放置规则锁定）', T0 - 2 * MIN);
     state.sessions.push(s6);
     addTurn(s6.id, 't-mock-6', '用本机 claude 直接回答：M1 的取消语义是什么？', [], T0 - 2 * MIN, {
       id: 'sp-mock-6',
@@ -1007,11 +1034,11 @@ export function buildState(params: MockUrlParams): MockState {
       modelAlias: 'opus',
       cliModel: 'claude-opus-5-5',
       effort: 'xhigh',
-      execNode: 'local-win',
+      execNode: MOCK_LOCAL_NODE,
       runner: 'local',
       state: 'failed',
-      errorCode: 'LOCAL_ANTHROPIC_FORBIDDEN',
-      errorMessage: 'U-01：Claude（anthropic）模型禁止在本机运行（L6：spawn 前断言拒绝，未拉起任何进程）',
+      errorCode: 'PLACEMENT_RULE_DENIED',
+      errorMessage: '放置规则：Claude（anthropic）模型禁止在本机运行（L6：spawn 前断言拒绝，未拉起任何进程）',
       durationMs: 12,
       noProcess: true,
     });

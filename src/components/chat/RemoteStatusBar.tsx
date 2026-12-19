@@ -1,9 +1,9 @@
 /**
- * 远端 span 状态条（FE-04 · 定稿 §9.3）：阶段文案 + remoteTaskId（一键复制）+ 远端原始状态。
+ * 远端 span 状态条（FE-04 · 定稿 §9.3）：阶段文案 + remoteJobId（一键复制）+ 远端原始状态。
  *
  *   queued                       →「排队」
- *   running 且 remoteTaskId 为空 →「提交到 <节点>…」
- *   running 且已拿到 remoteTaskId →「远端执行中 · <节点>」
+ *   running 且 remoteJobId 为空 →「提交到 <节点>…」
+ *   running 且已拿到 remoteJobId →「远端执行中 · <节点>」
  *   终态                         → 对应终态标签（已完成 / 失败 / 已中断），remoteState 原样显示（不做枚举约束）
  */
 
@@ -13,13 +13,13 @@ import { Icon } from '../Icon';
 import { isActiveSpanState, type SpanView } from '../../ipc/types';
 import { remotePhaseText, stateTone } from './spanMeta';
 import { useCopyFeedback } from './useCopyFeedback';
-import { BridgeTaskPanel } from './BridgeTaskPanel';
+import { RemoteJobPanel } from './RemoteJobPanel';
 
 export const RemoteStatusBar = memo(function RemoteStatusBar({ span }: { span: SpanView }) {
   const phase = remotePhaseText(span);
   const active = isActiveSpanState(span.state);
   const [copyState, copy] = useCopyFeedback();
-  const taskId = span.remoteTaskId;
+  const taskId = span.remoteJobId;
 
   return (
     <>
@@ -61,7 +61,7 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({ span }: { span: S
           )}
         </span>
       </div>
-      {taskId && <BridgeTaskPanel key={taskId} taskId={taskId} transportId={span.runner} />}
+      {taskId && span.runner !== 'local' && <RemoteJobPanel key={taskId} taskId={taskId} transportId={span.runner} />}
     </>
   );
 });
