@@ -64,9 +64,12 @@ fn paths(root: &Path) -> AppPaths {
 fn aliases() -> Result<Arc<AliasConfig>> {
     let mut raw: Value =
         serde_json::from_str(include_str!("../../../config/model-aliases.e2e.json"))?;
-    for id in ["agy", "codex"] {
-        raw["executables"][id]["command"] = json!(std::env::current_exe()?);
-    }
+    let exe = std::env::current_exe()?;
+    raw["executables"]["codex"]["command"] = json!(&exe);
+    let mut reviewer = raw["executables"]["agy"].clone();
+    reviewer["command"] = json!(&exe);
+    raw["executables"]["reviewer"] = reviewer;
+    raw["aliases"]["hydrogen"]["executable"] = json!("reviewer");
     Ok(Arc::new(serde_json::from_value(raw)?))
 }
 
@@ -135,7 +138,7 @@ async fn runtime_seat_confirm_is_bound_to_run_and_card() -> Result {
         node.role_slot = Some("controller".into());
         node.binding = Some(NodeBinding {
             seats: vec![ExecutionSeat {
-                executable_id: "agy".into(),
+                executable_id: "reviewer".into(),
                 alias_id: "hydrogen".into(),
                 device_id: "local".into(),
                 effort: Effort::Low,
