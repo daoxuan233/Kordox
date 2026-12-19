@@ -34,9 +34,10 @@ pub struct Lab {
 impl Lab {
     pub fn new() -> TestResult<Self> {
         let dir = tempfile::tempdir()?;
-        let repo = dir.path().join("target project");
+        let root = dunce::canonicalize(dir.path())?;
+        let repo = root.join("target project");
         std::fs::create_dir(&repo)?;
-        let (paths, db, sql) = database::database(dir.path(), &repo)?;
+        let (paths, db, sql) = database::database(&root, &repo)?;
         let lab = Self {
             paths,
             db,

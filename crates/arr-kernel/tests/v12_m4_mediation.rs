@@ -466,6 +466,31 @@ async fn mediation_uses_host_actor_emitter_and_live_split_directory_aliases() ->
 
 #[tokio::test]
 async fn mediation_without_registry_or_data_aliases_uses_embedded_defaults() -> Result {
+    // embedded_config() points at `codex`, which is absent on clean CI runners.
+    if std::env::var_os("ARR_MEDIATION_CHILD").is_none()
+        && arr_kernel::aliases::resolve::which_path("codex").is_none()
+    {
+        let bin = tempfile::tempdir()?;
+        let exe = bin
+            .path()
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(std::env::current_exe()?, &exe)?;
+        let mut dirs = vec![bin.path().to_owned()];
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "mediation_without_registry_or_data_aliases_uses_embedded_defaults",
+                "--nocapture",
+            ])
+            .env("ARR_MEDIATION_CHILD", "1")
+            .env("PATH", std::env::join_paths(dirs)?)
+            .status()?;
+        assert!(status.success(), "mediation child failed: {status}");
+        return Ok(());
+    }
     let mut case = pending_mediation(Barrier::None).await?;
     let host = Arc::try_unwrap(case.rig.engine).map_err(|_| "shared fixture engine")?;
     case.rig.engine = Arc::new(host.with_kernel_events(case.sink.clone()));

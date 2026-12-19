@@ -62,6 +62,11 @@ pub fn setup(barrier: Barrier) -> Result<(Lab, Rig)> {
     let lab = Lab::new()?;
     set(&lab, "2026-01-05T22:00Z")?;
     engine::git(&lab.root, None, &["init"])?;
+    engine::git(
+        &lab.root,
+        None,
+        &["config", "--local", "core.autocrlf", "false"],
+    )?;
     engine::git(&lab.root, None, &["commit", "--allow-empty", "-m", "base"])?;
     let rig = rig(&lab, barrier)?;
     Ok((lab, rig))

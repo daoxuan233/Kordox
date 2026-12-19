@@ -365,6 +365,11 @@ async fn one_provider_non_default_cli_harvests_a_card_after_explicit_consent() -
     let project = root.join("project");
     fs::create_dir(&project)?;
     git(&project, None, &["init", "-b", "main"])?;
+    git(
+        &project,
+        None,
+        &["config", "--local", "core.autocrlf", "false"],
+    )?;
     fs::write(project.join("source.txt"), "base\n")?;
     git(&project, None, &["add", "source.txt"])?;
     git(&project, None, &["commit", "-m", "base"])?;
