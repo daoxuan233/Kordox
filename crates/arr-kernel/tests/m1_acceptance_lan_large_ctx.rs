@@ -39,7 +39,7 @@ async fn dispatch(root: &Path, address: SocketAddr, pin: &str, prompt: &str) -> 
     assert!(peer.paired);
     let mut session = Session::new(wire);
     session.check_hello(&peer.node).await?;
-    assert_eq!(session.protocol(), "cnp/0.2");
+    assert_eq!(session.protocol(), "cnp/0.3");
     let consent: ConsentDescription = session.call(CONSENT_DESCRIBE, ()).await?;
     assert!(!consent.granted);
     let consent: ConsentDescription = session

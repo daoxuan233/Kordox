@@ -566,6 +566,17 @@ fn launch_pins_check_case_distinct_directories_separately() -> TestResult {
     let first = put(root.path(), "Dir/first.js", [])?;
     let second = put(root.path(), "dir/second.js", [])?;
     let mut pins = LaunchPins::default();
+    if cfg!(target_os = "macos") && dunce::canonicalize(&second)? != second {
+        // Case-insensitive APFS folds "dir" to "Dir", which Unix same_path rejects fail-closed.
+        let _ = cmd_shim::pinned_local(&first, &mut pins)?;
+        assert_eq!(
+            cmd_shim::pinned_local(&second, &mut pins)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        return Ok(());
+    }
     for path in [&first, &second, &first, &second] {
         let _ = cmd_shim::pinned_local(path, &mut pins)?;
     }
