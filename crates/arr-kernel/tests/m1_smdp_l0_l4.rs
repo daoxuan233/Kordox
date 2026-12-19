@@ -294,7 +294,11 @@ async fn run_review(case: Case) -> Result {
         }
     }
     if case == Case::NoProfile {
-        config["executables"]["codex"]["profiles"]["readonly-chat"]["extraArgs"] = json!([
+        // Tamper a separate non-pinned reviewer driver so BE-N3 still allows codex's sandbox-write executor.
+        let mut reviewer = config["executables"]["codex"].clone();
+        reviewer["invoke"]["effortDelivery"] = json!("model-suffix");
+        reviewer["invoke"]["effortArgs"] = json!([]);
+        reviewer["profiles"]["readonly-chat"]["extraArgs"] = json!([
             "--sandbox",
             "read-only",
             "--resume",
@@ -306,6 +310,10 @@ async fn run_review(case: Case) -> Result {
             "old-session",
             "--resume=old-session"
         ]);
+        config["executables"]["reviewer"] = reviewer;
+        config["aliases"]["sol-review"] = config["aliases"]["sol"].clone();
+        config["aliases"]["sol-review"]["executable"] = json!("reviewer");
+        config["roles"]["codex"]["aliases"] = json!(["sol", "sol-review"]);
     }
     if xhigh {
         config["efforts"] = json!(["low", "high", "xhigh", "max"]);
@@ -346,7 +354,24 @@ async fn run_review(case: Case) -> Result {
         };
         (None, Some(review))
     } else {
-        let spec = db.save_workflow_template(template(1)).await?;
+        let mut spec = template(1);
+        if case == Case::NoProfile {
+            let r3 = spec
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == "r3")
+                .ok_or("missing r3 node")?;
+            r3.binding = Some(NodeBinding {
+                seats: vec![ExecutionSeat {
+                    executable_id: "reviewer".into(),
+                    alias_id: "sol-review".into(),
+                    device_id: "local".into(),
+                    effort: Effort::High,
+                }],
+                ..Default::default()
+            });
+        }
+        let spec = db.save_workflow_template(spec).await?;
         (Some(spec.id), None)
     };
     let config = Arc::new(serde_json::from_value::<AliasConfig>(config)?);

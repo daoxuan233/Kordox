@@ -409,12 +409,9 @@ async fn one_provider_non_default_cli_harvests_a_card_after_explicit_consent() -
         serde_json::from_str(include_str!("../../../config/model-aliases.e2e.json"))?;
     let mut worker = aliases["executables"]["codex"].take();
     worker["command"] = json!(fake);
-    aliases["executables"]
-        .as_object_mut()
-        .ok_or("catalog")?
-        .remove("codex");
-    aliases["executables"]["worker-cli"] = worker;
-    aliases["aliases"]["sol"]["executable"] = json!("worker-cli");
+    // Keep the pinned built-in executable ID so BE-N3 catalog verification passes.
+    aliases["executables"]["codex"] = worker;
+    aliases["aliases"]["sol"]["executable"] = json!("codex");
     let defaults = aliases["roles"]["codex"].clone();
     for role in aliases["roles"]
         .as_object_mut()
@@ -431,7 +428,7 @@ async fn one_provider_non_default_cli_harvests_a_card_after_explicit_consent() -
     spec.gates.clear();
     spec.nodes.retain(|node| node.id == "executor");
     let seat = ExecutionSeat {
-        executable_id: "worker-cli".into(),
+        executable_id: "codex".into(),
         alias_id: "sol".into(),
         device_id: "local".into(),
         effort: Effort::High,
@@ -451,7 +448,7 @@ async fn one_provider_non_default_cli_harvests_a_card_after_explicit_consent() -
     caps.sandbox.verified = caps.headless_edit.verified.clone();
     rusqlite::Connection::open(&paths.db_path)?.execute(
         "INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version)
-            VALUES ('worker-cli','local',?1,?2)",
+            VALUES ('codex','local',?1,?2)",
         rusqlite::params![serde_json::to_string(&caps)?, ExeCaps::PROBE_VERSION],
     )?;
     let request = OrchStartReq {
@@ -559,7 +556,13 @@ async fn cross_vendor_fallback_is_opt_in_and_audited_only_on_dispatch() -> Test 
     let session = db.create_session(&project.id, "seat".into()).await?;
     let mut raw: Value =
         serde_json::from_str(include_str!("../../../config/model-aliases.e2e.json"))?;
-    raw["executables"]["agy"]["command"] = json!(std::env::current_exe()?);
+    let exe = std::env::current_exe()?;
+    raw["executables"]["codex"]["command"] = json!(&exe);
+    let mut reviewer = raw["executables"]["agy"].clone();
+    reviewer["command"] = json!(&exe);
+    raw["executables"]["reviewer"] = reviewer;
+    raw["aliases"]["hydrogen"]["executable"] = json!("reviewer");
+    raw["aliases"]["carbon"]["executable"] = json!("reviewer");
     let mut caps = ExeCaps::default();
     caps.sandbox.declared = Some(arr_types::SandboxCap::Native {
         name: "read-only".into(),
@@ -572,7 +575,7 @@ async fn cross_vendor_fallback_is_opt_in_and_audited_only_on_dispatch() -> Test 
     });
     rusqlite::Connection::open(&paths.db_path)?.execute(
         "INSERT INTO exe_caps(executable_id,device_id,caps_json,probe_version)
-            VALUES ('agy','local',?1,?2)",
+            VALUES ('reviewer','local',?1,?2)",
         rusqlite::params![serde_json::to_string(&caps)?, ExeCaps::PROBE_VERSION],
     )?;
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();

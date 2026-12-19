@@ -77,7 +77,11 @@ async fn exercise(
     let session = db.create_session(&project.id, "seat".into()).await?;
     let mut raw: Value =
         serde_json::from_str(include_str!("../../../config/model-aliases.e2e.json"))?;
-    raw["executables"]["agy"]["command"] = json!(std::env::current_exe()?);
+    let mut reviewer = raw["executables"]["agy"].clone();
+    reviewer["command"] = json!(std::env::current_exe()?);
+    raw["executables"]["reviewer"] = reviewer;
+    raw["aliases"]["hydrogen"]["executable"] = json!("reviewer");
+    raw["aliases"]["carbon"]["executable"] = json!("reviewer");
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
     let engine = OrchestratorEngine::new(
         db.clone(),
@@ -96,7 +100,7 @@ async fn exercise(
     spec.nodes[0].role_slot = Some("controller".into());
     spec.dispatcher.enabled = false;
     let seat = |alias: &str, effort| ExecutionSeat {
-        executable_id: "agy".into(),
+        executable_id: "reviewer".into(),
         alias_id: alias.into(),
         device_id: "local".into(),
         effort,
