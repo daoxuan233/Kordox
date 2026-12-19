@@ -49,16 +49,19 @@ async fn dispatch(root: &Path, address: SocketAddr, pin: &str, prompt: &str) -> 
     let status: RunStatus = session
         .call(
             JOB_CREATE,
-            RunStart {
-                span_id: SPAN.into(),
-                driver_id: "codex".into(),
-                model: "gemini".into(),
-                effort: Effort::High,
-                prompt: prompt.into(),
-                write_scope: WriteScope::ReadOnly,
-                allowed_paths: None,
-                workspace_ref: None,
-            },
+            RunStartV3::from_start(
+                RunStart {
+                    span_id: SPAN.into(),
+                    driver_id: "codex".into(),
+                    model: "gemini".into(),
+                    effort: Effort::High,
+                    prompt: prompt.into(),
+                    write_scope: WriteScope::ReadOnly,
+                    allowed_paths: None,
+                    workspace_ref: None,
+                },
+                None,
+            ),
         )
         .await?;
     assert_eq!(status.state, RunState::Running);

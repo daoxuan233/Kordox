@@ -39,13 +39,14 @@ struct Lab {
     req: OrchDecideReq,
     project: String,
     paths: AppPaths,
+    root: std::path::PathBuf,
     _dir: TempDir,
 }
 
 impl Lab {
     async fn new() -> Result<Self> {
         let dir = tempfile::tempdir()?;
-        let p = dir.path();
+        let p = dunce::canonicalize(dir.path())?;
         let paths = AppPaths {
             data_dir: p.join("data"),
             db_path: p.join("data/db"),
@@ -142,6 +143,7 @@ impl Lab {
             req,
             project,
             engine,
+            root,
             _dir: dir,
         })
     }
@@ -675,7 +677,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 async fn legacy_refs_require_exact_selection_confirmation_and_preserve_other_refs() -> Result {
     let l = Lab::new().await?;
     let manager = WorktreeManager::new(&l.paths.data_dir).with_exec(fake_exec::fixtures(None));
-    let root = l._dir.path().join("project");
+    let root = l.root.clone();
     git(&root, &["init", "-b", "main"])?;
     let commit = |message| {
         git(
@@ -861,7 +863,7 @@ async fn discard_requires_confirm_and_audits() -> Result {
         ErrorCode::NotFound,
     );
     l.decide(desktop_owner(), l.req.clone()).await?;
-    let root = l._dir.path().join("project");
+    let root = l.root.clone();
     git(&root, &["init"])?;
     git(
         &root,
