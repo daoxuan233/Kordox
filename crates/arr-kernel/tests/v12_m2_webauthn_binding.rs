@@ -590,8 +590,8 @@ async fn decision_crosses_actor_and_replays_only_the_committed_raise() -> Result
         phone.audit(&lab, REQUEST, &expected)?;
     }
     assert!(lab.sql.query_row(
-        "SELECT json_array_length(budget_json,'$.raised')=1
-        AND json_extract(budget_json,'$.maxTokens')=20 AND state='completed'
+        "SELECT json_array_length(COALESCE(budget_v2_json, budget_json),'$.raised')=1
+        AND json_extract(COALESCE(budget_v2_json, budget_json),'$.maxTokens')=20 AND state='completed'
         FROM orchestration_runs WHERE id=?1",
         [&run],
         |r| r.get::<_, bool>(0)

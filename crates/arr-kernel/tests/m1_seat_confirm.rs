@@ -58,7 +58,7 @@ async fn exercise(
     queue: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
-    let root_dir = root.path().to_owned();
+    let root_dir = dunce::canonicalize(root.path())?;
     let paths = AppPaths {
         data_dir: root_dir.join("data"),
         db_path: root_dir.join("data/test.db"),
