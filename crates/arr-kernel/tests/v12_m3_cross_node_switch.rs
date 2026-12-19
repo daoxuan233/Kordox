@@ -404,6 +404,11 @@ pub mod harness {
         let mut runs = RunService::new(&lab.paths, |_| {});
         if let Some((_, trace)) = &writer {
             engine::git(&lab.root, None, &["init", "-q"])?;
+            engine::git(
+                &lab.root,
+                None,
+                &["config", "--local", "core.autocrlf", "false"],
+            )?;
             fs::write(lab.root.join("partial.txt"), b"before\n")?;
             fs::write(lab.root.join("finished.txt"), b"pending\n")?;
             engine::git(&lab.root, None, &["add", "."])?;

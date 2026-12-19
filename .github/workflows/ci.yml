@@ -74,7 +74,21 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --locked --workspace | tee "$RUNNER_TEMP/workspace-tests.log"
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            python3 - cargo test --locked --workspace <<'PY' | tee "$RUNNER_TEMP/workspace-tests.log"
+          import os, sys
+          for name in os.listdir("/proc/self/fd"):
+              fd = int(name)
+              if fd > 2:
+                  try:
+                      os.close(fd)
+                  except OSError:
+                      pass
+          os.execvp(sys.argv[1], sys.argv[1:])
+          PY
+          else
+            cargo test --locked --workspace | tee "$RUNNER_TEMP/workspace-tests.log"
+          fi
       - name: Require passing M1 acceptance, W4 and B13 precheck cases
         shell: bash
         run: |
