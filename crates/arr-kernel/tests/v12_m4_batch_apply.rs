@@ -1089,9 +1089,10 @@ async fn interrupted_batch_can_release_a_missing_snapshot_or_moved_project() -> 
     let f = Fixture::new()?;
     let req = interrupted_batch(&f).await?;
     let moved = tempfile::tempdir()?;
+    let moved_root = dunce::canonicalize(moved.path())?;
     f.lab.sql.execute(
         "UPDATE projects SET root_path=?1 WHERE id='p'",
-        [moved.path().to_string_lossy()],
+        [moved_root.to_string_lossy()],
     )?;
     confirm_failure_only(&f, req, None, ErrorCode::SandboxMergeStale, &[]).await?;
     assert_eq!(fs::read_dir(moved.path())?.count(), 0);
