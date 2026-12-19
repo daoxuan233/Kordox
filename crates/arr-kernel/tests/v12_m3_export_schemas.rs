@@ -93,7 +93,12 @@ fn export_schemas() -> std::io::Result<()> {
         let path = dir.join(&name);
         if regen {
             fs::write(path, expected)?;
-        } else if fs::read(path).as_deref().ok() != Some(expected.as_bytes()) {
+        } else if fs::read_to_string(path)
+            .ok()
+            .map(|text| text.replace("\r\n", "\n"))
+            .as_deref()
+            != Some(expected.as_str())
+        {
             drift.push(name);
         }
     }

@@ -18,12 +18,16 @@ fn assert_golden(source: &str, variant: &str, omit: Option<&str>) {
     let strict = strictify(schema);
     let name = format!("arrangement-{variant}.v1.strict.schema.json");
     let fixture = root.join("tests/fixtures/v12_m3/schemas").join(&name);
-    let expected = fs::read_to_string(fixture).expect("golden schema");
+    let expected = fs::read_to_string(fixture)
+        .expect("golden schema")
+        .replace("\r\n", "\n");
     let actual = serde_json::to_string_pretty(&strict).expect("strict JSON");
     pretty_assertions::assert_eq!(expected, format!("{actual}\n"));
     pretty_assertions::assert_eq!(
         expected,
-        fs::read_to_string(root.join("schemas").join(name)).expect("export")
+        fs::read_to_string(root.join("schemas").join(name))
+            .expect("export")
+            .replace("\r\n", "\n")
     );
     assert_eq!(strictify(strict.clone()), strict);
 }
