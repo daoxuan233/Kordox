@@ -52,6 +52,10 @@ impl Doctor {
         };
         let mut raw: Value = serde_json::from_str(CONFIG).assert_value();
         raw["executables"]["claude"]["localEnabled"] = json!(false);
+        raw["executables"]["claude"]["profiles"]
+            .as_object_mut()
+            .assert_value()
+            .remove("sandbox-write");
         raw["roles"]["claude"]["nodes"] = json!([]);
         raw["roles"]["claude"]["default"]["node"] = json!("");
         config(&mut raw);

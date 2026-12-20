@@ -159,7 +159,10 @@ impl TestRun {
     }
 
     fn fake_for(&mut self, name: &str, b: &Binary, args: &[&str], parser: ParserId, arg: bool) {
-        let exe = self.config.executables.get_mut(name).assert_value();
+        // Use an unpinned executable id so readonly_launch_allowed does not reject
+        // fake-cli flags against the bundled driver's pinned read-only template.
+        let id = format!("fake-{name}");
+        let mut exe = self.config.executables.get(name).assert_value().clone();
         exe.command = Some(b.path.to_str().assert_value().into());
         exe.env.inherit = false;
         exe.profiles.clear();
@@ -173,6 +176,12 @@ impl TestRun {
         };
         invoke.prompt.arg_marker = arg.then(|| "--marker".into());
         invoke.parser = parser;
+        self.config.executables.insert(id.clone(), exe);
+        for alias in self.config.aliases.values_mut() {
+            if alias.executable == name {
+                alias.executable = id.clone();
+            }
+        }
     }
 
     async fn second_session(&self) -> String {
@@ -603,7 +612,7 @@ async fn hints_timeout_cancel_and_nonzero_beat_fallback_result() {
         h.fake(&b, &args, ParserId::PlainText, false);
         h.config
             .executables
-            .get_mut("agy")
+            .get_mut("fake-agy")
             .assert_value()
             .timeout_sec = Some(timeout);
         let run = h.start(h.req("x", &[])).await.assert_value();
@@ -623,7 +632,11 @@ async fn hints_timeout_cancel_and_nonzero_beat_fallback_result() {
         if expected == "AGY_PROXY_PRECONDITION" {
             assert_eq!(
                 s.error_message.as_deref(),
-                Some(h.config.executables["agy"].error_hints[0].hint.as_str())
+                Some(
+                    h.config.executables["fake-agy"].error_hints[0]
+                        .hint
+                        .as_str()
+                )
             );
         }
     }
@@ -645,7 +658,7 @@ async fn parsed_error_uses_the_hint_from_the_invocation_snapshot() {
     let hint = "Configured proxy hint for this run";
     h.config
         .executables
-        .get_mut("agy")
+        .get_mut("fake-agy")
         .assert_value()
         .error_hints[0]
         .hint = hint.into();
@@ -912,7 +925,7 @@ async fn same_executable_queues_across_projects_and_aliases_without_blocking_oth
     h.fake_for("codex", &b, &["--sleep", "60"], ParserId::PlainText, false);
     h.config
         .executables
-        .get_mut("agy")
+        .get_mut("fake-agy")
         .assert_value()
         .max_concurrent = Some(2);
     h.config
@@ -1108,7 +1121,7 @@ async fn local_output_resets_idle_deadline_without_resetting_total_deadline() {
     h.service = h.service.clone().with_idle_timeout(Duration::from_secs(2));
     h.config
         .executables
-        .get_mut("agy")
+        .get_mut("fake-agy")
         .assert_value()
         .timeout_sec = Some(15);
     let id = h.start(h.req("q", &["beats"])).await.assert_value().span_id;
@@ -1121,7 +1134,7 @@ async fn local_output_resets_idle_deadline_without_resetting_total_deadline() {
     fs::write(h.project.join("beats"), b"line\n".repeat(60)).assert_value();
     h.config
         .executables
-        .get_mut("agy")
+        .get_mut("fake-agy")
         .assert_value()
         .timeout_sec = Some(2);
     let id = h.start(h.req("q", &["beats"])).await.assert_value().span_id;
@@ -1528,7 +1541,7 @@ async fn readonly_run_blocks_root_disclosure() {
             ErrorCode::UnsafeArgument
         );
     }
-    let exe = h.config.executables.get_mut("agy").assert_value();
+    let exe = h.config.executables.get_mut("fake-agy").assert_value();
     exe.env.set.insert("BAD_PATH".into(), root);
     assert_eq!(
         h.start(h.req("q", &[])).await.err().assert_value().code,
@@ -1567,7 +1580,7 @@ async fn queued_run_rechecks_placement_before_dispatch() {
         confirm: None,
         id: PolicyPresetId::Custom,
         rules: Some(serde_json::from_value(serde_json::json!({"placementRules":[{
-            "id":"revoke-queued-placement", "enabled":true, "selector":{"executable":"agy","deviceScope":"local"},
+            "id":"revoke-queued-placement", "enabled":true, "selector":{"executable":"fake-agy","deviceScope":"local"},
             "effect":"deny", "origin":"user"
         }]})).assert_value()),
         passthrough_allowlist: None,
@@ -1687,8 +1700,11 @@ async fn batch_arg_and_junction_escape_do_not_create_spans() {
     h.fake(&b, &[], ParserId::PlainText, true);
     let batch = h._dir.path().join("never&bad.cmd");
     fs::write(&batch, "exit /b 1").assert_value();
-    h.config.executables.get_mut("agy").assert_value().command =
-        Some(batch.to_str().assert_value().into());
+    h.config
+        .executables
+        .get_mut("fake-agy")
+        .assert_value()
+        .command = Some(batch.to_str().assert_value().into());
     assert_eq!(
         h.start(h.req("q", &[])).await.err().assert_value().code,
         ErrorCode::UnsafeArgument

@@ -407,6 +407,7 @@ fn repository(root: &Path) -> Result<(String, String, String)> {
     };
     let head = || -> Result<String> { Ok(oid(run(&["rev-parse", "HEAD"])?)?) };
     run(&["init", "-q", "--template="])?;
+    run(&["config", "--local", "core.autocrlf", "false"])?;
     put(".kordox/verify.toml", PROFILE)?;
     put("src/api.rs", API_BEFORE)?;
     put("src/caller.rs", CALLER_BASE)?;

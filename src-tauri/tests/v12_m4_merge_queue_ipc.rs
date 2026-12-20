@@ -48,7 +48,7 @@ fn registration_and_mirrors_are_in_sync() {
         .split_once(']')
         .expect("end of table")
         .0;
-    assert_eq!(rust.matches("commands::").count(), 102);
+    assert_eq!(rust.matches("commands::").count(), 123);
     let types = include_str!("../../src/ipc/types.ts");
     let mock = include_str!("../../src/ipc/mock/index.ts");
     let client = include_str!("../../src/ipc/client.ts");

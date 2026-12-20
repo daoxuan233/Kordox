@@ -298,6 +298,11 @@ impl Match {
     ) -> Test<Self> {
         let mut lab = Lab::new()?;
         engine::git(&lab.root, None, &["init"])?;
+        engine::git(
+            &lab.root,
+            None,
+            &["config", "--local", "core.autocrlf", "false"],
+        )?;
         fs::create_dir(lab.root.join(".kordox"))?;
         fs::write(lab.root.join(".kordox/verify.toml"), PROFILE)?;
         for (name, bytes) in baseline {

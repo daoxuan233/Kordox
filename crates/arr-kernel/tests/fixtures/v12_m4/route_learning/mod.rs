@@ -12,6 +12,11 @@ use std::{sync::Arc, time::Duration};
 pub fn setup() -> Result<(Lab, Rig)> {
     let lab = Lab::new()?;
     engine::git(&lab.root, None, &["init"])?;
+    engine::git(
+        &lab.root,
+        None,
+        &["config", "--local", "core.autocrlf", "false"],
+    )?;
     engine::git(&lab.root, None, &["commit", "--allow-empty", "-m", "base"])?;
     let mut rig = Rig::new(&lab, Barrier::Slot)?;
     let config = Arc::make_mut(&mut rig.config);

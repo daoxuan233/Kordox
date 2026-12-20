@@ -503,6 +503,11 @@ async fn settings_merge_persist_and_keep_unspecified_fields() {
         json!({
             "theme": "system", "sidebarCollapsed": false,
             "drawerWidth": 360, "debugDirectTarget": false,
+            "features": {
+                "astGrep": {"source": "bundled"},
+                "evidenceReport": {"enabled": true},
+                "routingLearning": {"auto": false, "mode": "suggest", "suggest": true},
+            },
             "review": {"master": true, "r1": true, "r2": true, "r3": true, "r3Limit": 2},
             "routeMode": "auto", "routePins": {}, "writeIsolation": "write_lock",
         })
