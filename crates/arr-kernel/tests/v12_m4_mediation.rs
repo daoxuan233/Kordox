@@ -347,12 +347,19 @@ async fn mediation_start_releases_project_lock_during_shutdown() -> Result {
         tokio::pin!(stop);
         // Park a keyed start at its receipt lookup with the registry locked.
         // The next start must wake on shutdown even before the registry is freed.
-        let mut holder = Box::pin(start());
+        // A fast writer can finish the lookup during the first poll. Hold its
+        // SQLite write slot until the keyed start has parked with the registry.
+        let writer = rusqlite::Transaction::new_unchecked(
+            &case.lab.sql,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let mut holder = Box::pin(tokio::task::unconstrained(start()));
         tokio::select! {
             biased;
             _ = &mut holder => panic!("expected a pending receipt lookup"),
             _ = std::future::ready(()) => {}
         }
+        writer.rollback()?;
         tokio::select! {
             biased;
             result = start() => result?,

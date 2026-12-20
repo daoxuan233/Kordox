@@ -21,7 +21,10 @@ use arr_kernel::{
     projects::write_lock::ProjectWriteLock,
     runner::{local_with_exec, ExecServices},
     runs::RunService,
-    storage::{repo::card_worktrees::State, Storage},
+    storage::{
+        repo::{card_worktrees::State, run_event_blobs},
+        Storage,
+    },
 };
 use arr_sandbox::SandboxedLauncher;
 use serde_json::{json, Value};
@@ -237,7 +240,9 @@ impl Fixture {
             let live = timeout(CHECKPOINT, self.live_tree(&db, &run, n)).await;
             // AppShutdown aborts the supervised CLI and drains its pipes, leaving
             // the span for Storage::init to classify on restart.
-            timeout(CHECKPOINT, engine.shutdown()).await?;
+            timeout(CHECKPOINT, engine.shutdown())
+                .await
+                .map_err(|_| format!("shutting down writer {n}"))?;
             let (span, tree) = live.map_err(|_| format!("waiting for live tree {n}"))??;
             tree.assert_gone().await?;
             assert!(!self.paths.span_sandbox_dir(&span)?.exists());
@@ -302,8 +307,10 @@ impl Fixture {
             }
         })
         .await;
-        timeout(CHECKPOINT, engine.shutdown()).await?;
-        let done = result??;
+        timeout(CHECKPOINT, engine.shutdown())
+            .await
+            .map_err(|_| "shutting down final rerun")?;
+        let done = result.map_err(|_| "waiting for final harvest and merge")??;
         assert_eq!(done.state, OrchestrationState::Completed, "{}", json!(done));
         let (retry, cancelled) = done.steps.split_last().ok_or("missing boundary rerun")?;
         assert_eq!(cancelled.len(), attempts.len());
@@ -335,7 +342,7 @@ impl Fixture {
             )?,
             format!("attempt {}\n", kills + 1)
         );
-        check_journal(&db, &run, &attempts, fresh, sha).await?;
+        check_journal(&db, &self.paths.db_path, &run, &attempts, fresh, sha).await?;
         Ok(attempts.len())
     }
 
@@ -457,19 +464,30 @@ impl Tree {
 
 async fn check_journal(
     db: &Storage,
+    db_path: &Path,
     run: &str,
     attempts: &[(String, String)],
     fresh: &str,
     sha: &str,
 ) -> Result {
-    let events = db.events_since(run, 0, 10_000).await?;
+    let mut events = db.events_since(run, 0, 10_000).await?;
+    let sql =
+        rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut keys = HashSet::new();
-    for (i, event) in events.iter().enumerate() {
+    for (i, event) in events.iter_mut().enumerate() {
         assert_eq!(event.seq, i as i64 + 1);
         if let Some(key) = &event.idempotency_key {
             assert!(keys.insert(key), "replayed event key {key}");
         }
+        // Longer restart histories can spill payloads to blobs. Replay the
+        // verified JSON, not the storage reference returned by events_since.
+        if let Some(blob) = event.payload["blob"].as_str() {
+            let body = run_event_blobs::get(&sql, run, blob)?.ok_or("missing journal blob")?;
+            assert_eq!(event.payload["bytes"], body.len());
+            event.payload = serde_json::from_slice(&body)?;
+        }
     }
+    drop(sql);
     let replay = fold(None, &events).map_err(|e| format!("journal replay failed: {e:?}"))?;
     assert_eq!(replay.state, OrchestrationState::Completed);
     let by_kind = |kind: &str| events.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
@@ -527,8 +545,9 @@ async fn v3_04_50_real_process_tree_kills_and_recovery() -> Result {
     let dir = tempfile::tempdir_in(scratch)?;
     let root = dunce::canonicalize(dir.path())?;
     let cli = compile_cli(&root)?;
-    // Overlap Git subprocesses, but never restart a database underneath another run.
-    let workers = std::thread::available_parallelism()?.get().clamp(2, 5);
+    // Keep enough restarts per journal to exercise blob replay, without
+    // launching five concurrent Git harvests on Windows.
+    let workers = std::thread::available_parallelism()?.get().clamp(2, 3);
     let local = tokio::task::LocalSet::new();
     let mut jobs = Vec::new();
     for worker in 0..workers {
