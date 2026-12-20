@@ -1061,10 +1061,11 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         use crate::secure_fs::sync_probe::with_failure;
         let tmp = tempfile::tempdir()?;
-        let path = tmp.path().join("task");
+        let root = tmp.path().canonicalize()?;
+        let path = root.join("task");
         let task = Dir::open(&path, true)?;
         let work = task.child("work", true)?;
-        let store = BundleStore::new(&tmp.path().join("cache"), MIN_CHUNK_BYTES);
+        let store = BundleStore::new(&root.join("cache"), MIN_CHUNK_BYTES);
         store.materialize_in(&store.build(None, vec![])?, &work, "one", &task)?;
         let retire = || store.retire_checkout(&path, "one");
         let (records, key) = store.publication_slot(&work, "one", false)?;
@@ -1144,9 +1145,10 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         use crate::secure_fs::SYNCED;
         let tmp = tempfile::tempdir()?;
-        let cache = tmp.path().join("cache");
-        let work = Dir::open(&tmp.path().join("work"), true)?;
-        let state = Dir::open(&tmp.path().join("state"), true)?;
+        let root = tmp.path().canonicalize()?;
+        let cache = root.join("cache");
+        let work = Dir::open(&root.join("work"), true)?;
+        let state = Dir::open(&root.join("state"), true)?;
         let store = BundleStore::new(&cache, MIN_CHUNK_BYTES);
         let manifest = store.build(None, vec![])?;
         SYNCED.set(Some(Vec::new()));
@@ -1179,9 +1181,10 @@ mod tests {
     fn publication_replays_only_the_created_tree() -> Result<(), Box<dyn std::error::Error>> {
         for point in [3, 1, 2, 4] {
             let temp = tempfile::tempdir()?;
-            let work = Dir::open(&temp.path().join("work"), true)?;
-            let state = Dir::open(&temp.path().join("task"), true)?;
-            let cache = temp.path().join("cache");
+            let root = temp.path().canonicalize()?;
+            let work = Dir::open(&root.join("work"), true)?;
+            let state = Dir::open(&root.join("task"), true)?;
+            let cache = root.join("cache");
             let store = BundleStore::new(&cache, MIN_CHUNK_BYTES);
             let manifest = store.build(None, vec![])?;
             PUBLICATION_STOP.set(point);
@@ -1259,9 +1262,10 @@ mod tests {
     fn expanded_inventory_is_bounded_before_creating_the_checkout_tree(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
-        let store = BundleStore::new(&temp.path().join("cache"), MIN_CHUNK_BYTES);
-        let work = Dir::open(&temp.path().join("work"), true)?;
-        let state = Dir::open(&temp.path().join("task"), true)?;
+        let root = temp.path().canonicalize()?;
+        let store = BundleStore::new(&root.join("cache"), MIN_CHUNK_BYTES);
+        let work = Dir::open(&root.join("work"), true)?;
+        let state = Dir::open(&root.join("task"), true)?;
         let mut manifest = store.build(None, vec![])?;
         for i in 0..MAX_ENTRIES {
             manifest.entries.push(ContextEntry {
