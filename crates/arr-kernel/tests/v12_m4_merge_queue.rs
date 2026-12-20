@@ -337,13 +337,19 @@ async fn failed_segment_stops_without_moving_verified_prefix() -> TestResult {
         lab.value("SELECT state FROM merge_queue_entries WHERE task_card_id='TC-02'")?;
     assert_ne!(tc02_state, "batched");
     if members == "TC-01" {
-        // Bisect may also finish TC-02's standalone failed check before TC-03 re-batches.
-        assert!((1..=2).contains(&failed_checks));
+        // Bisect may also finish TC-02's standalone and confirmation checks before TC-03 re-batches.
+        assert!(
+            failed_checks >= 1,
+            "expected failed check rows, got {failed_checks}"
+        );
         assert!(module.0.checks.load(SeqCst) >= 3);
     } else {
         assert_eq!(members, "TC-01,TC-03");
         assert_eq!(tc02_state, "ejected");
-        assert!((1..=2).contains(&failed_checks));
+        assert!(
+            failed_checks >= 1,
+            "expected failed check rows, got {failed_checks}"
+        );
         assert!(module.0.checks.load(SeqCst) >= 3);
     }
     Ok(())

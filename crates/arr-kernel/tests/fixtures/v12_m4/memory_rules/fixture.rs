@@ -28,11 +28,10 @@ pub struct Rig {
 impl Rig {
     pub fn new(module: Option<Arc<dyn KernelModule>>) -> TestResult<Self> {
         let temp = tempfile::tempdir()?;
-        let root = temp.path().join("repo");
+        let base = dunce::canonicalize(temp.path())?;
+        let root = base.join("repo");
         std::fs::create_dir(&root)?;
-        #[cfg(unix)]
-        let root = root.canonicalize()?;
-        let (paths, db, sql) = database::database(temp.path(), &root)?;
+        let (paths, db, sql) = database::database(&base, &root)?;
         let mut builder = KernelBuilder::new(db.clone());
         if let Some(module) = module {
             builder = builder.with_module(module);

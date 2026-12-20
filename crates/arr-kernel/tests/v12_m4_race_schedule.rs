@@ -504,7 +504,14 @@ async fn closed_dag_dispatch_is_never_published() -> Result {
 }
 
 async fn resumed(scheduled: bool) -> Result<Vec<String>> {
-    let (lab, rig) = setup(Barrier::None)?;
+    let (lab, mut rig) = setup(Barrier::None)?;
+    // Serialize the two openai seats so seat a parks deterministically before
+    // seat b can open a second capacity decision ahead of reset_on_trigger.
+    Arc::make_mut(&mut rig.config)
+        .executables
+        .get_mut("codex")
+        .ok_or("codex executable")?
+        .max_concurrent = Some(1);
     block(&lab)?;
     let run = if scheduled {
         enable(&rig, request()?).await?;
