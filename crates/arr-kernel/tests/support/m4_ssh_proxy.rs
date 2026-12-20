@@ -13,7 +13,10 @@ fn main() -> io::Result<std::process::ExitCode> {
             // GitHub macos-latest puts Homebrew's symlinked git ahead of /usr/bin/git.
             let mut dirs = vec![std::path::PathBuf::from("/usr/bin")];
             dirs.extend(std::env::split_paths(&path));
-            cmd.env("PATH", std::env::join_paths(dirs)?);
+            cmd.env(
+                "PATH",
+                std::env::join_paths(dirs).map_err(io::Error::other)?,
+            );
         }
         cmd.args(args)
             .arg("--work-root")
