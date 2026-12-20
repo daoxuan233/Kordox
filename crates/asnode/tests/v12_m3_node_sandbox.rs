@@ -88,11 +88,11 @@ async fn open(
         NodeInfo,
         tokio::task::JoinHandle<Result<(), AppError>>,
     ),
-    AppError,
+    Box<dyn std::error::Error>,
 > {
     let node = Node::with_sandbox_provider(
         NodeOptions {
-            work_root: root.into(),
+            work_root: dunce::canonicalize(root)?,
             display_name: "fixture".into(),
             pair_code: None,
         },

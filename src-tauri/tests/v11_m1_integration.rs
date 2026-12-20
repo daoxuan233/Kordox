@@ -409,13 +409,13 @@ async fn a_user_rule_blocks_local_probe_run_and_preflight_but_presets_do_not(
 async fn preflight_rejects_unsafe_batch_target_but_accepts_native_ampersand_path(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
-    let root = temp.path();
-    let db = Storage::init(&paths(root))?;
+    let root = dunce::canonicalize(temp.path())?;
+    let db = Storage::init(&paths(&root))?;
     db.confirm_policy(preset(PolicyPresetId::Strict)).await?;
     let project = db
         .create_project("Fixture".into(), root.to_string_lossy().into_owned())
         .await?;
-    let native = fake_cli(root, "R&D")?;
+    let native = fake_cli(&root, "R&D")?;
     let batch = root.join("not(safe)!.cmd");
     fs::write(&batch, "@echo off\r\n")?;
     for (program, ready) in [(native, true), (batch, false)] {

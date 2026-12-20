@@ -78,6 +78,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # Use the system Git for supervised tests, not Homebrew's symlink.
+          if [[ "$RUNNER_OS" == macOS ]]; then export PATH="/usr/bin:$PATH"; fi
           if [ "${{ runner.os }}" = "Linux" ]; then
             python3 - cargo test --locked --workspace <<'PY' | tee "$RUNNER_TEMP/workspace-tests.log"
           import os, sys
@@ -134,7 +136,10 @@ jobs:
             require_pass standard_shims_launch_node_with_lossless_argv_and_stdin \
               absolute_pathext_preserves_spelling_and_rejects_links
           fi
-      - run: cargo test --locked -p asnode --lib -- --nocapture
+      - shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then export PATH="/usr/bin:$PATH"; fi
+          cargo test --locked -p asnode --lib -- --nocapture
       - run: cargo test --locked -p arr-mod-context
       - run: cargo test --locked -p arr-node-wire
       - run: cargo test --locked -p arr-drivers --test m1_spawn_merge

@@ -68,6 +68,8 @@ jobs:
           KORDOX_RELAY_BIN: ${{ github.workspace }}/relay/target/debug/kordox-relay${{ runner.os == 'Windows' && '.exe' || '' }}
         shell: bash
         run: |
+          # Use the system Git for supervised tests, not Homebrew's symlink.
+          if [[ "$RUNNER_OS" == macOS ]]; then export PATH="/usr/bin:$PATH"; fi
           if [ "${{ runner.os }}" = "Linux" ]; then
             # GitHub Actions runners leave inherited fds > 2 open; close them so kordox-sandbox-exec keeps its strict fd check.
             python3 - cargo test --locked --workspace <<'PY'

@@ -182,6 +182,26 @@ impl IsolationProvider for Fixture {
         retain: bool,
     ) -> Result<(), AppError> {
         if !retain {
+            // On Windows the verifier's first remove can unregister the worktree
+            // but fail while deleting its admin directory. Check both postconditions.
+            #[cfg(windows)]
+            if matches!(fs::symlink_metadata(&card.path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            {
+                let list = git(
+                    &card.project,
+                    None,
+                    &["worktree", "list", "--porcelain", "-z"],
+                )?;
+                let path = card.path.to_str().ok_or_else(failed)?.replace('\\', "/");
+                let registered = std::str::from_utf8(&list)
+                    .map_err(|_| failed())?
+                    .split('\0')
+                    .filter_map(|field| field.strip_prefix("worktree "))
+                    .any(|entry| entry.replace('\\', "/").eq_ignore_ascii_case(&path));
+                if !registered {
+                    return Ok(());
+                }
+            }
             git(
                 &card.project,
                 None,

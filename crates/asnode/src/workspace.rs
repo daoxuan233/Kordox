@@ -655,7 +655,8 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         use arr_mod_context::secure_fs::{sync_probe::with_failure, Dir};
         let tmp = tempfile::tempdir()?;
-        let ws = Workspace::new(tmp.path(), "ssh", "one")?;
+        let root = dunce::canonicalize(tmp.path())?;
+        let ws = Workspace::new(&root, "ssh", "one")?;
         ws.discard()?; // No task directory to flush.
         let task = Dir::open(&ws.dir, true)?;
         for name in ["work", "incoming", "context-incoming"] {
@@ -719,8 +720,8 @@ mod tests {
         };
         use arr_mod_context::{secure_fs::Dir, BundleStore};
         let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let mut ws = Workspace::new(root, "ssh", "owned")?;
+        let root = dunce::canonicalize(temp.path())?;
+        let mut ws = Workspace::new(&root, "ssh", "owned")?;
         let checkout = ws.checkout();
         std::fs::create_dir_all(&checkout)?;
         let run = |args: &[&str]| -> std::io::Result<Vec<u8>> {
