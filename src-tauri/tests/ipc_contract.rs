@@ -382,7 +382,8 @@ fn smdp_sanitized_materialization_preserves_only_original_diff_identity(
     use arr_kernel_api::{context::*, HookCtx, HookOutcome};
     use arr_mod_smdp::SmdpModule;
     let dir = tempfile::tempdir()?;
-    let store = arr_mod_context::BundleStore::new(dir.path(), MIN_CHUNK_BYTES);
+    let root = dunce::canonicalize(dir.path())?;
+    let store = arr_mod_context::BundleStore::new(&root, MIN_CHUNK_BYTES);
     let identities = vec![
         "AuthorSeat".to_owned(),
         "Acme-Model".into(),
@@ -426,7 +427,7 @@ fn smdp_sanitized_materialization_preserves_only_original_diff_identity(
         rules: None,
         base_sha: None,
     })?;
-    let work = dir.path().join("work");
+    let work = root.join("work");
     std::fs::create_dir(&work)?;
     let path = store.materialize(&assembled.bundle.ok_or("not materialized")?, &work)?;
     for file in ["TASK.md", "MANIFEST.md", "manifest.json"] {

@@ -258,7 +258,13 @@ fn mt4_2_preserves_snapshot_and_only_extends_decision_constraints() -> TestResul
         ["review_rounds.authorized_by_decision_id->id"]
     );
 
-    let mut expected: String = db.query_row(DDL, [], |r| r.get(0))?;
+    // include_str! preserves checkout line endings, but the extensions below use LF.
+    let decision_ddl = || {
+        db.query_row(DDL, [], |r| {
+            Ok(r.get::<_, String>(0)?.replace("\r\n", "\n"))
+        })
+    };
+    let mut expected = decision_ddl()?;
     for (anchor, replacement) in [
         (
             "'sandbox_unavailable')), -- [M3]",
@@ -279,7 +285,7 @@ fn mt4_2_preserves_snapshot_and_only_extends_decision_constraints() -> TestResul
 
     let _storage = Storage::init(&paths)?;
     assert_eq!(scalar(&db, "PRAGMA user_version")?, 14);
-    assert_eq!(db.query_row(DDL, [], |r| r.get::<_, String>(0))?, expected);
+    assert_eq!(decision_ddl()?, expected);
     assert_eq!(rows(&db, "PRAGMA table_xinfo(decisions)")?, columns);
     assert_eq!(rows(&db, INDEXES)?, indexes);
     assert_eq!(rows(&db, DECISIONS)?, decisions);

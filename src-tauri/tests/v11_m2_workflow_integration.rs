@@ -2567,6 +2567,26 @@ async fn m1_unconfirmed_startup_fences_the_last_model_despite_a_saved_failed_spa
     Ok(())
 }
 
+#[cfg(all(feature = "mod-gates", feature = "mod-isolation"))]
+fn retained_checkout(lab: &Lab, detail: &Value) -> TestResult<PathBuf> {
+    // AppError redacts home directories in persisted diagnostics. Match the
+    // reported path against the fixture's own checkouts before reading files.
+    let reported = require(detail["retainedCheckout"].as_str())?;
+    let root = lab
+        .paths
+        .data_dir
+        .join("verifier-worktrees")
+        .join(&lab.project_id);
+    let redactor = arr_cnp::redact::Redactor::diagnostics();
+    for stage in fs::read_dir(root)? {
+        let checkout = stage?.path().join("tree");
+        if redactor.text(&checkout.to_string_lossy()) == reported {
+            return Ok(checkout);
+        }
+    }
+    Err("No verifier checkout matches the persisted cleanup error".into())
+}
+
 #[tokio::test]
 #[cfg(all(feature = "mod-gates", feature = "mod-isolation"))]
 async fn m1_verify_failed_provision_and_last_worker_write_survive_restart() -> TestResult {
@@ -2605,7 +2625,7 @@ async fn m1_verify_failed_provision_and_last_worker_write_survive_restart() -> T
     let error: AppError = serde_json::from_str(&blocked)?;
     assert!(arr_kernel_api::exec::tree_unconfirmed(&error));
     let detail = require(error.detail.as_ref())?;
-    let path = Path::new(require(detail["retainedCheckout"].as_str())?);
+    let path = retained_checkout(&lab, detail)?;
     let marker = require(path.parent())?.join("cleanup-pending.json");
     let owner: Value = serde_json::from_slice(&fs::read(&marker)?)?;
     assert_eq!(owner["runId"], run.run_id);
@@ -2998,9 +3018,7 @@ run = ["{native}", "--require-file", "{pass_path}"]
             assert!(checkpoint["cleanup_blocked"].is_object());
             assert_eq!(checkpoint["cleanup_blocked"]["code"], json!(error.code));
             if verifier_failure {
-                let retained = Path::new(require(
-                    checkpoint["cleanup_blocked"]["detail"]["retainedCheckout"].as_str(),
-                )?);
+                let retained = retained_checkout(&lab, &checkpoint["cleanup_blocked"]["detail"])?;
                 let marker = require(retained.parent())?.join("cleanup-pending.json");
                 let owner: Value = serde_json::from_slice(&fs::read(marker)?)?;
                 assert_eq!(owner["runId"], run.run_id);
