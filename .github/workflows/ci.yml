@@ -70,7 +70,11 @@ jobs:
           cargo test --locked -p kordox-ctx-mcp --test tools -- --list
           cargo test --locked -p asnode -p arr-node-wire -p arr-mod-context --lib -- --list
           cargo test --locked -p arr-mod-context --test context -- --list
+      - name: Build standalone relay for gateway tests
+        run: cargo build --locked --manifest-path relay/Cargo.toml --bin kordox-relay --target-dir relay/target
       - name: Run workspace tests
+        env:
+          KORDOX_RELAY_BIN: ${{ github.workspace }}/relay/target/debug/kordox-relay${{ runner.os == 'Windows' && '.exe' || '' }}
         shell: bash
         run: |
           set -o pipefail

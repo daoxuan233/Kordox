@@ -95,7 +95,7 @@ pub struct Project {
 impl Project {
     pub async fn create(db: &Storage) -> Result<Self> {
         // Merge targets must never overlap application data or its key store.
-        let root = tempfile::tempdir()?;
+        let root = tempfile::tempdir_in(dunce::canonicalize(std::env::temp_dir())?)?;
         let id = db
             .create_project(
                 "Companion fixture".into(),
@@ -936,6 +936,10 @@ mod tests {
         let id = tree["worktreeId"].as_str().unwrap();
         let checkout = paths.data_dir.join("worktrees").join(id);
         assert!(checkout.join(".git").is_file());
+        // Without mandatory writer exclusion, protected discard only accepts
+        // an empty checkout. Remove the fixture's untracked file before confirmation.
+        #[cfg(not(windows))]
+        fs::remove_file(checkout.join("fixture.txt"))?;
         let manager =
             arr_kernel::sandbox::worktree::WorktreeManager::new(&paths.data_dir).with_exec(exec);
         let mut req = arr_kernel::ipc::dto::ProjectWorktreeDiscardReq {

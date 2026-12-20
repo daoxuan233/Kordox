@@ -22,6 +22,7 @@ arr-mod-isolation = { path = "../../crates/modules/arr-mod-isolation" }
 arr-types = { path = "../../crates/arr-types" }
 async-trait = "0.1"
 base64 = "0.23"
+dunce = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["bundled"] }
@@ -34,6 +35,5 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 url = "2"
 
 [dev-dependencies]
-dunce = "1"
 hex = "0.4"
 snow = { version = "0.10.3", default-features = false, features = ["default-resolver", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom", "std"] }

@@ -29,6 +29,11 @@ use arrangement_studio::{
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 
+fn executable_dir() -> tempfile::TempDir {
+    // The supervisor pins each ancestor, so avoid /var aliases and Windows short names.
+    tempfile::tempdir_in(dunce::canonicalize(env::temp_dir()).assert_value()).assert_value()
+}
+
 #[tokio::test]
 async fn verifier_output_chunks_a_multi_megabyte_line_without_losing_bytes() {
     let cli = Fixture::new();
@@ -127,7 +132,7 @@ async fn native_executable_in_windows_path_with_ampersand_launches_directly() {
 async fn unsafe_batch_paths_are_discoverable_but_cannot_launch() {
     use arrangement_studio::ipc::dto::ProgramKind;
 
-    let dir = tempfile::tempdir().assert_value();
+    let dir = executable_dir();
     let supervisor = ProcessSupervisor::new().assert_value();
     for (extension, kind) in [("cmd", ProgramKind::Cmd), ("bat", ProgramKind::Bat)] {
         for name in ["R&D", "not(safe)!"] {
@@ -162,7 +167,7 @@ impl Fixture {
         if let Some(fixture) = shared.upgrade() {
             return fixture;
         }
-        let dir = tempfile::tempdir().assert_value();
+        let dir = executable_dir();
         let binary = dir
             .path()
             .join(format!("fake-cli{}", env::consts::EXE_SUFFIX));
@@ -206,7 +211,7 @@ fn spec(program: PathBuf, args: &[&str]) -> SpawnSpec {
 #[tokio::test]
 async fn verifier_program_resolution_is_root_relative_and_refuses_batch_lookup() {
     let cli = Fixture::new();
-    let dir = tempfile::tempdir().assert_value();
+    let dir = executable_dir();
     let file = format!("card-tool{}", env::consts::EXE_SUFFIX);
     let path = dir.path().join(&file);
     fs::copy(&cli.binary, &path).assert_value();
@@ -519,7 +524,7 @@ mod windows {
     #[tokio::test]
     async fn cmd_and_bat_resolution_and_argument_guard() {
         let cli = Fixture::new();
-        let dir = tempfile::tempdir().assert_value();
+        let dir = executable_dir();
         let supervisor = ProcessSupervisor::new().assert_value();
         for (extension, kind) in [("CMD", ProgramKind::Cmd), ("BAT", ProgramKind::Bat)] {
             let stem = dir.path().join("fake launcher");
@@ -558,7 +563,7 @@ mod windows {
     #[tokio::test]
     async fn env_is_cleared_or_inherited_then_removed_then_set() {
         assert!(env::var_os("USERPROFILE").is_some());
-        let dir = tempfile::tempdir().assert_value();
+        let dir = executable_dir();
         let program = dir.path().join("env-probe.cmd");
         fs::write(
             &program,

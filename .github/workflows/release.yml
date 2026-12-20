@@ -61,7 +61,11 @@ jobs:
       - run: node scripts/version-consistency.mjs --check
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build standalone relay for gateway tests
+        run: cargo build --locked --manifest-path relay/Cargo.toml --bin kordox-relay --target-dir relay/target
       - name: Run workspace tests
+        env:
+          KORDOX_RELAY_BIN: ${{ github.workspace }}/relay/target/debug/kordox-relay${{ runner.os == 'Windows' && '.exe' || '' }}
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
