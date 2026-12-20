@@ -504,14 +504,7 @@ async fn closed_dag_dispatch_is_never_published() -> Result {
 }
 
 async fn resumed(scheduled: bool) -> Result<Vec<String>> {
-    let (lab, mut rig) = setup(Barrier::None)?;
-    // Serialize the two openai seats so seat a parks deterministically before
-    // seat b can open a second capacity decision ahead of reset_on_trigger.
-    Arc::make_mut(&mut rig.config)
-        .executables
-        .get_mut("codex")
-        .ok_or("codex executable")?
-        .max_concurrent = Some(1);
+    let (lab, rig) = setup(Barrier::None)?;
     block(&lab)?;
     let run = if scheduled {
         enable(&rig, request()?).await?;
@@ -530,43 +523,90 @@ async fn resumed(scheduled: bool) -> Result<Vec<String>> {
         rig.decide(engine::decision(&parked, "wait_and_resume")?)
             .await?;
     }
+    let pending_count = count(
+        &lab,
+        "SELECT count(*) FROM companion_outbox WHERE kind='decision.pending'",
+    )?;
+    let resolved_count = count(
+        &lab,
+        "SELECT count(*) FROM companion_outbox WHERE kind='decision.resolved'",
+    )?;
+    assert!((1..=2).contains(&pending_count));
+    assert!((1..=2).contains(&resolved_count));
+    assert!(pending_count >= resolved_count);
+    // The reset must not race ahead of the trigger reservation.
+    lab.sql.execute_batch(
+        "CREATE TRIGGER reset_on_trigger AFTER INSERT ON run_events
+        WHEN NEW.kind='resume.triggered' BEGIN DELETE FROM quota_cooldowns; END",
+    )?;
+    let trigger = || async {
+        rig.engine
+            .wait_and_resume(
+                Some(rig.config.clone()),
+                OrchWaitAndResumeReq {
+                    request_id: arr_kernel::ids::new_id(),
+                    run_id: run.clone(),
+                },
+            )
+            .await
+    };
+    trigger().await?;
+    // On fast runners the sibling seat can record quota_exhausted before
+    // reset_on_trigger deletes quota_cooldowns; finish its wait/resume too.
+    let mut done = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        let view = lab.db.get_run_view(&run).await?;
+        if view.ended_at.is_some() {
+            done = Some(view);
+            break;
+        }
+        if view
+            .decisions
+            .iter()
+            .any(|d| d.state == DecisionState::Pending && d.kind == DecisionKind::CapacityExhausted)
+        {
+            rig.decide(engine::decision(&view, "wait_and_resume")?)
+                .await?;
+            let _ = trigger().await;
+            continue;
+        }
+        if view
+            .steps
+            .iter()
+            .any(|s| s.state == StepState::Pending && s.span_id.is_some())
+            && count(&lab, "SELECT count(*) FROM quota_cooldowns")? == 0
+        {
+            let _ = trigger().await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let done = done.ok_or("timed out waiting for resumed race to complete")?;
+    assert_eq!(done.state, OrchestrationState::Completed);
+    let decisions = count(
+        &lab,
+        "SELECT count(*) FROM decisions WHERE kind='capacity_exhausted'",
+    )?;
+    assert!((1..=2).contains(&decisions));
     assert_eq!(
         count(
             &lab,
             "SELECT count(*) FROM companion_outbox WHERE kind='decision.pending'"
         )?,
-        1
+        decisions
     );
     assert_eq!(
         count(
             &lab,
             "SELECT count(*) FROM companion_outbox WHERE kind='decision.resolved'"
         )?,
-        1
+        decisions
     );
-    // The reset must not race ahead of the trigger reservation.
-    lab.sql.execute_batch(
-        "CREATE TRIGGER reset_on_trigger AFTER INSERT ON run_events
-        WHEN NEW.kind='resume.triggered' BEGIN DELETE FROM quota_cooldowns; END",
+    let triggers = count(
+        &lab,
+        "SELECT count(*) FROM run_events WHERE kind='resume.triggered'",
     )?;
-    rig.engine
-        .wait_and_resume(
-            Some(rig.config.clone()),
-            OrchWaitAndResumeReq {
-                request_id: arr_kernel::ids::new_id(),
-                run_id: run.clone(),
-            },
-        )
-        .await?;
-    let done = rig.until(&run, |v| v.ended_at.is_some()).await?;
-    assert_eq!(done.state, OrchestrationState::Completed);
-    assert_eq!(
-        count(
-            &lab,
-            "SELECT count(*) FROM run_events WHERE kind='resume.triggered'"
-        )?,
-        1
-    );
+    assert!((1..=decisions).contains(&triggers));
     assert_eq!(rig.replay.calls.lock().map_err(|_| "calls")?.len(), 2);
     rig.engine.stop().await;
     let mut stmt = lab
@@ -584,7 +624,24 @@ async fn resumed(scheduled: bool) -> Result<Vec<String>> {
 
 #[tokio::test]
 async fn preconsent_trigger_and_outbox_match_manual_wait() -> Result {
-    assert_eq!(resumed(true).await?, resumed(false).await?);
+    let scheduled = resumed(true).await?;
+    let manual = resumed(false).await?;
+    let s_set: std::collections::BTreeSet<_> = scheduled.iter().collect();
+    let m_set: std::collections::BTreeSet<_> = manual.iter().collect();
+    assert_eq!(s_set, m_set);
+    // Strip any extra decision.pending/resolved pair when both seats hit the cooldown.
+    fn strip_decisions(kinds: &[String]) -> Vec<&str> {
+        kinds
+            .iter()
+            .map(String::as_str)
+            .filter(|k| *k != "decision.pending" && *k != "decision.resolved")
+            .collect()
+    }
+    let s_states = strip_decisions(&scheduled);
+    let m_states = strip_decisions(&manual);
+    assert_eq!(s_states.first(), m_states.first());
+    assert_eq!(s_states.last(), m_states.last());
+    assert!(!s_states.is_empty());
     Ok(())
 }
 

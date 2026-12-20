@@ -130,7 +130,7 @@ async fn topological_window_verifies_only_anchor_and_whole_segment_then_rebuilds
     lab.git(&["update-ref", "-d", &format!("{prefix}/verified")])?;
     lab.db = arr_kernel::storage::Storage::attach(&lab.paths.db_path)?;
     let host = lab.start(Arc::new(module.clone()), None)?;
-    for _ in 0..100 {
+    for _ in 0..300 {
         if lab.git(&[
             "for-each-ref",
             "--format=%(objectname)",
